@@ -1,0 +1,501 @@
+//! Minimal, non-normalising URL handling for tracker announce URLs and proxy URLs.
+//!
+//! General-purpose URL libraries normalise paths and re-encode queries; trackers (private ones in
+//! particular, with passkeys in the path or query) expect their announce URL back byte for byte.
+//! This parser only splits a URL into scheme / host / port / request target, validates the host,
+//! and percent-encodes the few bytes that can never appear on an HTTP request line.
+
+use std::fmt;
+use std::net::{Ipv4Addr, Ipv6Addr};
+
+/// Supported tracker URL schemes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum Scheme {
+    Http,
+    Https,
+    Udp,
+}
+
+impl Scheme {
+    pub(crate) const fn default_port(self) -> u16 {
+        match self {
+            Self::Http => 80,
+            Self::Https => 443,
+            // UDP trackers have no default port; a port is mandatory in practice.
+            Self::Udp => 0,
+        }
+    }
+
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Http => "http",
+            Self::Https => "https",
+            Self::Udp => "udp",
+        }
+    }
+}
+
+/// A validated host: DNS name (lowercased) or IP literal.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) enum Host {
+    Domain(String),
+    V4(Ipv4Addr),
+    V6(Ipv6Addr),
+}
+
+impl Host {
+    pub(crate) fn parse(text: &str) -> Result<Self, UrlError> {
+        if let Some(inner) = text.strip_prefix('[') {
+            let inner = inner.strip_suffix(']').ok_or(UrlError::InvalidHost)?;
+            return inner
+                .parse()
+                .map(Self::V6)
+                .map_err(|_| UrlError::InvalidHost);
+        }
+        if text.is_empty() || text.len() > 253 {
+            return Err(UrlError::InvalidHost);
+        }
+        if let Ok(v4) = text.parse::<Ipv4Addr>() {
+            return Ok(Self::V4(v4));
+        }
+        let valid_label = |label: &str| {
+            !label.is_empty()
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        };
+        let trimmed = text.strip_suffix('.').unwrap_or(text);
+        if !trimmed.split('.').all(valid_label) {
+            return Err(UrlError::InvalidHost);
+        }
+        Ok(Self::Domain(trimmed.to_ascii_lowercase()))
+    }
+
+    /// The host as it appears in a URL authority (IPv6 literals bracketed).
+    pub(crate) fn to_url_string(&self) -> String {
+        self.to_string()
+    }
+
+    /// The host as needed for DNS resolution / socket APIs (IPv6 without brackets).
+    pub(crate) fn to_connect_string(&self) -> String {
+        match self {
+            Self::Domain(d) => d.clone(),
+            Self::V4(ip) => ip.to_string(),
+            Self::V6(ip) => ip.to_string(),
+        }
+    }
+}
+
+impl fmt::Display for Host {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Domain(d) => f.write_str(d),
+            Self::V4(ip) => write!(f, "{ip}"),
+            Self::V6(ip) => write!(f, "[{ip}]"),
+        }
+    }
+}
+
+/// Why a URL was rejected.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum UrlError {
+    #[error("missing `scheme://`")]
+    MissingScheme,
+    #[error("unsupported scheme `{0}`")]
+    UnsupportedScheme(String),
+    #[error("invalid host")]
+    InvalidHost,
+    #[error("invalid port")]
+    InvalidPort,
+    #[error("user credentials are not allowed here")]
+    UnexpectedCredentials,
+    #[error("a path is not allowed here")]
+    UnexpectedPath,
+}
+
+/// A parsed tracker announce URL (`http`, `https` or `udp`).
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub(crate) struct TrackerUrl {
+    scheme: Scheme,
+    host: Host,
+    port: u16,
+    /// Path and query exactly as given (minus the fragment), always starting with `/`.
+    target: String,
+}
+
+impl TrackerUrl {
+    pub(crate) fn parse(text: &str) -> Result<Self, UrlError> {
+        let text = text.trim();
+        let (scheme_text, rest) = text.split_once("://").ok_or(UrlError::MissingScheme)?;
+        let scheme = match scheme_text.to_ascii_lowercase().as_str() {
+            "http" => Scheme::Http,
+            "https" => Scheme::Https,
+            "udp" => Scheme::Udp,
+            other => return Err(UrlError::UnsupportedScheme(other.to_owned())),
+        };
+        let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let (authority, tail) = rest.split_at(authority_end);
+        if authority.contains('@') {
+            return Err(UrlError::UnexpectedCredentials);
+        }
+        let (host, port) = split_host_port(authority)?;
+        let port = match port {
+            Some(port) => port,
+            None if scheme == Scheme::Udp => return Err(UrlError::InvalidPort),
+            None => scheme.default_port(),
+        };
+        let tail = tail.split('#').next().unwrap_or_default();
+        let mut target = String::with_capacity(tail.len() + 1);
+        if !tail.starts_with('/') {
+            target.push('/');
+        }
+        sanitize_target(tail, &mut target);
+        Ok(Self {
+            scheme,
+            host,
+            port,
+            target,
+        })
+    }
+
+    pub(crate) const fn scheme(&self) -> Scheme {
+        self.scheme
+    }
+
+    pub(crate) const fn host(&self) -> &Host {
+        &self.host
+    }
+
+    pub(crate) const fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Path and query (`/announce?passkey=...`), always starting with `/`.
+    pub(crate) fn target(&self) -> &str {
+        &self.target
+    }
+
+    pub(crate) fn is_http(&self) -> bool {
+        matches!(self.scheme, Scheme::Http | Scheme::Https)
+    }
+
+    /// The request target with `query` appended (`?query`, or `&query` when the announce URL
+    /// already carries a query such as a passkey).
+    pub(crate) fn target_with_query(&self, query: &str) -> String {
+        let mut target = String::with_capacity(self.target.len() + query.len() + 1);
+        target.push_str(&self.target);
+        if !query.is_empty() {
+            match self.target.find('?') {
+                None => target.push('?'),
+                Some(_) if self.target.ends_with(['?', '&']) => {}
+                Some(_) => target.push('&'),
+            }
+            target.push_str(query);
+        }
+        target
+    }
+
+    /// This URL with another request target (used for announce URLs with a query appended).
+    pub(crate) fn with_target(&self, target: String) -> Self {
+        Self {
+            scheme: self.scheme,
+            host: self.host.clone(),
+            port: self.port,
+            target,
+        }
+    }
+
+    /// `host` or `host:port` when the port is not the scheme default: what real clients send in
+    /// the `Host` header.
+    pub(crate) fn host_header(&self) -> String {
+        if self.port == self.scheme.default_port() {
+            self.host.to_url_string()
+        } else {
+            format!("{}:{}", self.host, self.port)
+        }
+    }
+
+    /// Resolves a `Location` header value against this URL (absolute, scheme-relative,
+    /// absolute-path and relative-path references).
+    pub(crate) fn join(&self, location: &str) -> Result<Self, UrlError> {
+        let location = location.trim();
+        if location.contains("://") {
+            return Self::parse(location);
+        }
+        if let Some(rest) = location.strip_prefix("//") {
+            return Self::parse(&format!("{}://{rest}", self.scheme.as_str()));
+        }
+        let base = format!("{}://{}", self.scheme.as_str(), self.host_header());
+        if location.starts_with('/') {
+            return Self::parse(&format!("{base}{location}"));
+        }
+        let path = self.target.split('?').next().unwrap_or("/");
+        let dir = &path[..=path.rfind('/').unwrap_or(0)];
+        Self::parse(&format!("{base}{dir}{location}"))
+    }
+}
+
+impl fmt::Display for TrackerUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}://{}{}",
+            self.scheme.as_str(),
+            self.host_header(),
+            self.target
+        )
+    }
+}
+
+fn split_host_port(authority: &str) -> Result<(Host, Option<u16>), UrlError> {
+    let (host_text, port_text) = if authority.starts_with('[') {
+        let end = authority.find(']').ok_or(UrlError::InvalidHost)?;
+        let (host, rest) = authority.split_at(end + 1);
+        match rest {
+            "" => (host, None),
+            _ => (
+                host,
+                Some(rest.strip_prefix(':').ok_or(UrlError::InvalidPort)?),
+            ),
+        }
+    } else {
+        match authority.rsplit_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        }
+    };
+    let host = Host::parse(host_text)?;
+    let port = match port_text {
+        None | Some("") => None,
+        Some(digits) => {
+            if !digits.bytes().all(|b| b.is_ascii_digit()) {
+                return Err(UrlError::InvalidPort);
+            }
+            match digits.parse::<u16>() {
+                Ok(0) | Err(_) => return Err(UrlError::InvalidPort),
+                Ok(port) => Some(port),
+            }
+        }
+    };
+    Ok((host, port))
+}
+
+/// Copies `tail` into `out`, percent-encoding bytes that cannot appear in a request target
+/// (controls, space, DEL, non-ASCII). Everything else is kept verbatim.
+fn sanitize_target(tail: &str, out: &mut String) {
+    for &b in tail.as_bytes() {
+        if b <= 0x20 || b >= 0x7f {
+            out.push('%');
+            out.push(char::from(b"0123456789ABCDEF"[usize::from(b >> 4)]));
+            out.push(char::from(b"0123456789ABCDEF"[usize::from(b & 0x0f)]));
+        } else {
+            out.push(char::from(b));
+        }
+    }
+}
+
+/// Kind of outbound proxy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProxyKind {
+    /// Plain HTTP proxy (absolute-form requests for `http://`, `CONNECT` for `https://`).
+    Http,
+    /// HTTP proxy reached over TLS.
+    Https,
+    /// SOCKS5 proxy (host names are resolved by the proxy).
+    Socks5,
+}
+
+/// A parsed proxy URL from `config.proxy`.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct ProxyUrl {
+    pub(crate) kind: ProxyKind,
+    pub(crate) host: Host,
+    pub(crate) port: u16,
+    pub(crate) credentials: Option<(String, String)>,
+}
+
+impl fmt::Debug for ProxyUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ProxyUrl")
+            .field("kind", &self.kind)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field(
+                "credentials",
+                &self.credentials.as_ref().map(|_| "<redacted>"),
+            )
+            .finish()
+    }
+}
+
+impl ProxyUrl {
+    /// Parses `http://`, `https://`, `socks5://` (or `socks5h://`) URLs with optional
+    /// percent-encoded `user:pass@`. Default ports: 80, 443 and 1080.
+    pub(crate) fn parse(text: &str) -> Result<Self, UrlError> {
+        let text = text.trim();
+        let (scheme, rest) = text.split_once("://").ok_or(UrlError::MissingScheme)?;
+        let (kind, default_port) = match scheme.to_ascii_lowercase().as_str() {
+            "http" => (ProxyKind::Http, 80),
+            "https" => (ProxyKind::Https, 443),
+            "socks5" | "socks5h" => (ProxyKind::Socks5, 1080),
+            other => return Err(UrlError::UnsupportedScheme(other.to_owned())),
+        };
+        let rest = rest.strip_suffix('/').unwrap_or(rest);
+        if rest.contains(['/', '?', '#']) {
+            return Err(UrlError::UnexpectedPath);
+        }
+        let (credentials, authority) = match rest.rsplit_once('@') {
+            Some((userinfo, authority)) => {
+                let (user, pass) = userinfo.split_once(':').unwrap_or((userinfo, ""));
+                (
+                    Some((percent_decode(user), percent_decode(pass))),
+                    authority,
+                )
+            }
+            None => (None, rest),
+        };
+        let (host, port) = split_host_port(authority)?;
+        Ok(Self {
+            kind,
+            host,
+            port: port.unwrap_or(default_port),
+            credentials,
+        })
+    }
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%'
+            && let (Some(hi), Some(lo)) = (
+                bytes.get(i + 1).and_then(|c| char::from(*c).to_digit(16)),
+                bytes.get(i + 2).and_then(|c| char::from(*c).to_digit(16)),
+            )
+        {
+            // Two hex digits always fit in a byte.
+            out.push(u8::try_from(hi * 16 + lo).unwrap_or_default());
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_tracker_urls_without_normalising() {
+        let url =
+            TrackerUrl::parse("https://Tracker.Example.org/an%6Eounce.php?passkey=AbC&x=1#frag")
+                .unwrap();
+        assert_eq!(url.scheme(), Scheme::Https);
+        assert_eq!(url.host(), &Host::Domain("tracker.example.org".into()));
+        assert_eq!(url.port(), 443);
+        assert_eq!(url.target(), "/an%6Eounce.php?passkey=AbC&x=1");
+        assert_eq!(url.host_header(), "tracker.example.org");
+
+        let url = TrackerUrl::parse("http://10.0.0.1:6969?a=b").unwrap();
+        assert_eq!(url.target(), "/?a=b");
+        assert_eq!(url.host_header(), "10.0.0.1:6969");
+
+        let url = TrackerUrl::parse("udp://[2001:db8::1]:1337/announce").unwrap();
+        assert_eq!(url.host(), &Host::V6("2001:db8::1".parse().unwrap()));
+        assert_eq!(url.host_header(), "[2001:db8::1]:1337");
+        assert_eq!(url.to_string(), "udp://[2001:db8::1]:1337/announce");
+    }
+
+    #[test]
+    fn explicit_default_port_is_not_repeated_in_host_header() {
+        let url = TrackerUrl::parse("http://t.example:80/announce").unwrap();
+        assert_eq!(url.host_header(), "t.example");
+    }
+
+    #[test]
+    fn rejects_bad_tracker_urls() {
+        assert_eq!(
+            TrackerUrl::parse("tracker/announce"),
+            Err(UrlError::MissingScheme)
+        );
+        assert!(matches!(
+            TrackerUrl::parse("wss://t/announce"),
+            Err(UrlError::UnsupportedScheme(_))
+        ));
+        assert_eq!(
+            TrackerUrl::parse("udp://t.example/announce"),
+            Err(UrlError::InvalidPort)
+        );
+        assert_eq!(
+            TrackerUrl::parse("http://t.example:0/"),
+            Err(UrlError::InvalidPort)
+        );
+        assert_eq!(
+            TrackerUrl::parse("http://t.example:99999/"),
+            Err(UrlError::InvalidPort)
+        );
+        assert_eq!(
+            TrackerUrl::parse("http:///announce"),
+            Err(UrlError::InvalidHost)
+        );
+        assert_eq!(
+            TrackerUrl::parse("http://bad host/"),
+            Err(UrlError::InvalidHost)
+        );
+        assert_eq!(
+            TrackerUrl::parse("http://u:p@t.example/"),
+            Err(UrlError::UnexpectedCredentials)
+        );
+    }
+
+    #[test]
+    fn sanitizes_unsendable_bytes() {
+        let url = TrackerUrl::parse("http://t.example/a b/é?q=\u{1}").unwrap();
+        assert_eq!(url.target(), "/a%20b/%C3%A9?q=%01");
+    }
+
+    #[test]
+    fn joins_redirect_locations() {
+        let base = TrackerUrl::parse("http://t.example:8080/dir/announce?x=1").unwrap();
+        assert_eq!(
+            base.join("https://o.example/a").unwrap().to_string(),
+            "https://o.example/a"
+        );
+        assert_eq!(
+            base.join("//o.example/b").unwrap().to_string(),
+            "http://o.example/b"
+        );
+        assert_eq!(
+            base.join("/c?d").unwrap().to_string(),
+            "http://t.example:8080/c?d"
+        );
+        assert_eq!(
+            base.join("e").unwrap().to_string(),
+            "http://t.example:8080/dir/e"
+        );
+    }
+
+    #[test]
+    fn parses_proxy_urls() {
+        let p = ProxyUrl::parse("socks5://user:p%40ss@127.0.0.1:9050").unwrap();
+        assert_eq!(p.kind, ProxyKind::Socks5);
+        assert_eq!(p.port, 9050);
+        assert_eq!(p.credentials, Some(("user".into(), "p@ss".into())));
+        assert!(!format!("{p:?}").contains("p@ss"));
+
+        let p = ProxyUrl::parse("http://proxy.local/").unwrap();
+        assert_eq!((p.kind, p.port, p.credentials), (ProxyKind::Http, 80, None));
+        assert_eq!(ProxyUrl::parse("https://[::1]").unwrap().port, 443);
+        assert_eq!(ProxyUrl::parse("socks5h://h").unwrap().port, 1080);
+
+        assert!(ProxyUrl::parse("ftp://h").is_err());
+        assert!(ProxyUrl::parse("http://h/path").is_err());
+        assert!(ProxyUrl::parse("h:8080").is_err());
+    }
+}

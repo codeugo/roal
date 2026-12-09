@@ -1,0 +1,32 @@
+[package]
+name = "mirage-core"
+description = "Mirage engine: BitTorrent client emulation towards trackers (domain + async engine)."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2 = "1.1.11"
+httparse = "1.10.1"
+notify = "8.2.1"
+rand = "0.10.5"
+regex-syntax = "0.8.12"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha1 = "0.11.0"
+sys-locale = "0.3.2"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "logging", "tls12"] }
+tracing = "0.1.44"
+webpki-roots = "1.0.12"
+
+[dev-dependencies]
+rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem"] }
+tempfile = "3.27.0"
+tokio = { version = "1.54.1", features = ["test-util", "macros", "rt-multi-thread"] }

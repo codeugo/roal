@@ -1,0 +1,10 @@
+* text=auto eol=lf
+
+*.png  binary
+*.ico  binary
+*.icns binary
+*.torrent binary
+
+*.client text eol=lf linguist-language=JSON
+Cargo.lock linguist-generated
+web/package-lock.json linguist-generated
