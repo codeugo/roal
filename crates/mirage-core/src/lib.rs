@@ -27,7 +27,7 @@ mod types;
 mod url;
 
 pub use config::Config;
-pub use data_dir::DataDir;
+pub use data_dir::{DATA_DIR_ENV, DataDir};
 pub use engine::{Engine, EngineHandle, EngineOptions};
 pub use error::{Error, ErrorCode, Result};
 pub use library::{LocalTorrent, list_torrents};

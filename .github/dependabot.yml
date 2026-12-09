@@ -1,0 +1,42 @@
+# Weekly dependency updates, grouped so that each ecosystem opens at most a couple of pull
+# requests per week (every pull request costs CI minutes).
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      # Tauri and its plugins must move together.
+      tauri:
+        patterns: ["tauri", "tauri-*"]
+      cargo-minor:
+        update-types: [minor, patch]
+      cargo-major:
+        update-types: [major]
+
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      # Must stay on the same minor version as the `tauri` crate.
+      tauri:
+        patterns: ["@tauri-apps/*"]
+      npm-minor:
+        update-types: [minor, patch]
+      npm-major:
+        update-types: [major]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]

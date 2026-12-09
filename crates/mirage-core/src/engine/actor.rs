@@ -326,6 +326,8 @@ pub(crate) struct Actor {
     last_total_uploaded: u64,
     scan: ScanState,
     clients_rescan_at: Option<Instant>,
+    /// When to re-read `config.json` after it changed on disk (debounced).
+    config_reload_at: Option<Instant>,
     accept_task: JoinHandle<()>,
     _watcher: Option<Watcher>,
 }
@@ -376,17 +378,10 @@ impl Actor {
         let accept_task = net::spawn_accept_loop(peer.listener);
 
         let (watch_tx, watch_rx) = mpsc::unbounded_channel();
-        let watcher = if options.watch_filesystem {
-            match Watcher::start(&data_dir.torrents_dir(), &data_dir.clients_dir(), watch_tx) {
-                Ok(watcher) => Some(watcher),
-                Err(e) => {
-                    tracing::warn!(error = %e, "file system watching unavailable; relying on periodic rescans");
-                    None
-                }
-            }
-        } else {
-            None
-        };
+        let watcher = options
+            .watch_filesystem
+            .then(|| start_watcher(&data_dir, watch_tx))
+            .flatten();
         let watch_rx = watcher.as_ref().map(|_| watch_rx);
 
         let (internal, internal_rx) = mpsc::unbounded_channel();
@@ -423,6 +418,7 @@ impl Actor {
                 next_periodic: now + options.rescan_interval,
             },
             clients_rescan_at: None,
+            config_reload_at: None,
             accept_task,
             _watcher: watcher,
             options,
@@ -786,11 +782,52 @@ impl Actor {
     }
 
     fn update_config(&mut self, config: Config) -> Result<Config> {
+        self.check_config(&config)?;
+        self.data_dir.save_config(&config)?;
+        self.apply_config(config);
+        Ok(self.config.clone())
+    }
+
+    /// What `update_config` accepts: a valid configuration whose client profile loads.
+    fn check_config(&self, config: &Config) -> Result<()> {
         config.validate()?;
         self.data_dir
             .load_client(&config.client, &self.env)
             .map_err(|e| Error::InvalidConfig(format!("client {}: {e}", config.client)))?;
-        self.data_dir.save_config(&config)?;
+        Ok(())
+    }
+
+    /// Re-reads `config.json` after it changed on disk (another front-end such as
+    /// `mirage config set`, or a manual edit) and applies it like `update_config`, without
+    /// writing it back. Our own writes read back unchanged and change nothing. An invalid file is
+    /// reported and ignored: the running configuration stays (and is what a later save writes).
+    fn reload_config(&mut self) {
+        let path = self.data_dir.config_file();
+        if !path.exists() {
+            return;
+        }
+        let loaded = self
+            .data_dir
+            .load_config()
+            .and_then(|config| self.check_config(&config).map(|()| config));
+        match loaded {
+            Ok(config) if config == self.config => {}
+            Ok(config) => {
+                tracing::info!("config.json changed on disk; applying it");
+                self.apply_config(config);
+            }
+            Err(error) => self.notice(
+                NoticeLevel::Warning,
+                format!(
+                    "{} was changed on disk but cannot be applied ({error}); the current configuration stays in effect",
+                    path.display()
+                ),
+            ),
+        }
+    }
+
+    /// Makes `config` (already checked) the current configuration and applies it to the session.
+    fn apply_config(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
         if self.session.is_some() {
             let now = Instant::now();
@@ -838,7 +875,6 @@ impl Actor {
             config: self.config.clone(),
             restart_required: self.restart_required(),
         });
-        Ok(self.config.clone())
     }
 
     fn register(&mut self, path: PathBuf, metainfo: Metainfo) -> Result<Torrent> {
@@ -1327,6 +1363,7 @@ impl Actor {
             consider(Some(self.scan.next_periodic));
             consider(self.scan.debounce_at);
             consider(self.clients_rescan_at);
+            consider(self.config_reload_at);
         }
         wake
     }
@@ -1383,6 +1420,10 @@ impl Actor {
                 });
             }
         }
+        if self.config_reload_at.is_some_and(|at| at <= now) {
+            self.config_reload_at = None;
+            self.reload_config();
+        }
     }
 
     /// Refreshes the addresses for `{ipv6}` (local lookup) and `{ip}` (in the background).
@@ -1419,6 +1460,9 @@ impl Actor {
             }
             DirChange::Clients => {
                 self.clients_rescan_at.get_or_insert(at);
+            }
+            DirChange::Config => {
+                self.config_reload_at.get_or_insert(at);
             }
         }
     }
@@ -1603,6 +1647,23 @@ fn prepare_stop(
     job.acknowledged = started_on.and_then(stopped);
     job.unconfirmed = in_flight_start.and_then(stopped);
     job
+}
+
+/// Watches the torrents and clients directories and `config.json`; `None` (periodic rescans
+/// only, no live configuration reload) if the platform refuses.
+fn start_watcher(data_dir: &DataDir, tx: mpsc::UnboundedSender<DirChange>) -> Option<Watcher> {
+    match Watcher::start(
+        &data_dir.torrents_dir(),
+        &data_dir.clients_dir(),
+        &data_dir.config_file(),
+        tx,
+    ) {
+        Ok(watcher) => Some(watcher),
+        Err(e) => {
+            tracing::warn!(error = %e, "file system watching unavailable; relying on periodic rescans");
+            None
+        }
+    }
 }
 
 async fn recv_optional<T>(receiver: &mut Option<mpsc::UnboundedReceiver<T>>) -> Option<T> {

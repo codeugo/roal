@@ -145,10 +145,26 @@ pub(crate) async fn run(ctx: &Ctx, command: ConfigCommand) -> anyhow::Result<()>
                         style::WARN,
                     ));
                 }
+            } else if ctx.engine_without_control() {
+                note_live_engine(ctx, changes.iter().map(|(key, _)| *key));
             }
             Ok(())
         }
     }
+}
+
+/// After an offline `set` while an engine without control endpoint (the desktop app) runs on
+/// the data directory: it watches `config.json` and applies the change like one made from its UI.
+fn note_live_engine<'a>(ctx: &Ctx, mut keys: impl Iterator<Item = &'a str>) {
+    let restart = keys.any(|key| matches!(key, "client" | "proxy"));
+    output::eprintln(&ctx.err.paint(
+        if restart {
+            "Mirage (the desktop app?) is running on this data directory: the new client/proxy applies when it next starts seeding."
+        } else {
+            "Mirage (the desktop app?) is running on this data directory: it applies the change live."
+        },
+        style::DIM,
+    ));
 }
 
 async fn load(ctx: &Ctx, instance: Option<&ApiClient>) -> anyhow::Result<Config> {

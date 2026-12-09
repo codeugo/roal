@@ -311,6 +311,41 @@ fn management_commands_need_an_instance() {
     assert_eq!(code, 3, "unreachable remote");
 }
 
+/// The desktop app holds the data directory's lock but publishes no `instance.json`.
+#[test]
+fn desktop_owned_data_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    stdout(&mut mirage(data, &["init"]));
+    let lock = mirage_core::InstanceLock::try_acquire(&mirage_core::DataDir::new(data)).unwrap();
+
+    for command in [&["status"][..], &["start"], &["stop"]] {
+        let (code, stderr) = failure(&mut mirage(data, command));
+        assert_eq!(code, 3, "{command:?}");
+        assert!(stderr.contains("without a control endpoint"), "{stderr}");
+        assert!(stderr.contains("desktop app"), "{stderr}");
+    }
+    let (code, stderr) = failure(&mut mirage(data, &["run", "--no-control"]));
+    assert_eq!(code, 4);
+    assert!(stderr.contains("the desktop app"), "{stderr}");
+
+    // File commands work on the directory, which that engine watches.
+    let file = dir.path().join("in.torrent");
+    std::fs::write(&file, torrent("desk", 1000)).unwrap();
+    let output = mirage(data, &["torrents", "add", file.to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("picks the change up by itself"));
+    assert!(data.join("torrents").join("in.torrent").is_file());
+    let output = mirage(data, &["config", "set", "max-upload-rate=300"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("applies the change live"));
+    drop(lock);
+}
+
 #[test]
 fn stale_instance_file_is_ignored_and_removed() {
     let dir = tempfile::tempdir().unwrap();

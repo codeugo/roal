@@ -103,6 +103,8 @@ clear_cache() {
 
 # GitHub API functions
 get_github_api_url() {
+    # Only the first page (30 most recent tags) on purpose: --batch-update must not try to
+    # generate profiles for old releases, whose sources this generator cannot analyse.
     echo "https://api.github.com/repos/qbittorrent/qBittorrent/tags"
 }
 
@@ -251,7 +253,12 @@ get_releases() {
     api_url=$(get_github_api_url)
     
     info "Fetching releases from GitHub API..."
-    curl -s "$api_url" || error_exit "Failed to fetch releases from GitHub API"
+    # Authenticated when GITHUB_TOKEN is set (e.g. in GitHub Actions): higher rate limit.
+    local auth=()
+    if [[ -n "${GITHUB_TOKEN:-}" ]]; then
+        auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
+    fi
+    curl -fsS ${auth[@]+"${auth[@]}"} "$api_url" || error_exit "Failed to fetch releases from GitHub API"
 }
 
 # Check if a release tag is a stable release (not pre-release)
@@ -664,9 +671,9 @@ run_batch_update() {
         info "Processing version: ${version}..."
         
         # Get the tarball URL for this version
+        # Tested in the `if`: under `set -e`, a bare failing `url=$(...)` would abort the run.
         local url
-        url=$(find_release_by_version "$version")
-        if [[ $? -ne 0 ]]; then
+        if ! url=$(find_release_by_version "$version"); then
             warn "Could not find URL for version $version, skipping..."
             continue
         fi
@@ -759,7 +766,7 @@ Examples:
     $0 --list-releases                          # Show available releases
     $0 --clear-cache                            # Clear download cache
     $0 --output json 5.0.4                      # Specific version with JSON output
-    $0 --batch-update /resources/clients        # Automated batch processing for GitHub Actions
+    $0 --batch-update resources/clients         # Add missing profiles (used by .github/workflows/update-clients.yml)
     $0 https://api.github.com/repos/qbittorrent/qBittorrent/tarball/refs/tags/release-4.6.2
 
 EOF

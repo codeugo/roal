@@ -130,8 +130,23 @@ export function torrentUploadedAt(t: TorrentEntry, now: number): number {
   return interpolate(t.uploaded, t.speed, t.sampledAt, t.floor, now);
 }
 
+function sumSpeeds(torrents: readonly Torrent[]): number {
+  let total = 0;
+  for (const t of torrents) if (t.active) total += t.speed;
+  return total;
+}
+
+/**
+ * What is actually being uploaded: the sum of the torrents' speeds. The engine's `globalSpeed` is
+ * the budget drawn in [minUploadRate, maxUploadRate] and split across torrents by swarm weight; it
+ * is not used up when no torrent has any weight (e.g. no leechers anywhere).
+ */
+export function uploadSpeed(s: Pick<UiState, 'seeding' | 'torrents'>): number {
+  return s.seeding ? sumSpeeds(s.torrents) : 0;
+}
+
 export function totalUploadedAt(s: UiState, now: number): number {
-  return interpolate(s.totalUploaded, s.seeding ? s.globalSpeed : 0, s.totalSampledAt, s.totalFloor, now);
+  return interpolate(s.totalUploaded, uploadSpeed(s), s.totalSampledAt, s.totalFloor, now);
 }
 
 function fresh(t: Torrent, now: number): TorrentEntry {
@@ -230,7 +245,7 @@ function applyStats(
   const totalFloor = nextFloor(
     {
       base: s.totalUploaded,
-      speed: s.seeding ? s.globalSpeed : 0,
+      speed: uploadSpeed(s),
       sampledAt: s.totalSampledAt,
       floor: s.totalFloor,
     },
@@ -244,7 +259,7 @@ function applyStats(
     totalSampledAt: now,
     totalFloor,
     torrents,
-    speedHistory: pushSpeed(s.speedHistory, now, globalSpeed),
+    speedHistory: pushSpeed(s.speedHistory, now, uploadSpeed({ seeding: s.seeding, torrents })),
   };
 }
 
@@ -266,7 +281,7 @@ export function reduce(s: UiState, msg: StreamMessage, now: number): UiState {
         totalSampledAt: now,
         totalFloor: snap.totalUploaded,
         torrents: snap.torrents.map((t) => fresh(t, now)),
-        speedHistory: pushSpeed(s.speedHistory, now, snap.seeding ? snap.globalSpeed : 0),
+        speedHistory: pushSpeed(s.speedHistory, now, snap.seeding ? sumSpeeds(snap.torrents) : 0),
       };
     }
 

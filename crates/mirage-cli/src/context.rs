@@ -26,7 +26,7 @@ impl Ctx {
     pub(crate) fn new(data_dir: Option<PathBuf>, color: ColorMode) -> anyhow::Result<Self> {
         let root = match data_dir {
             Some(dir) => dir,
-            None => default_data_dir().ok_or_else(|| {
+            None => DataDir::default_location().ok_or_else(|| {
                 Failure::usage("cannot determine the configuration directory of this system")
                     .hint("pass --data-dir <DIR> or set MIRAGE_DATA_DIR")
             })?,
@@ -77,23 +77,39 @@ impl Ctx {
         }
     }
 
-    /// The running instance; fails with exit status 3 when there is none.
+    /// The running instance; fails with exit status 3 when there is none, or when the engine on
+    /// the data directory has no control endpoint (the desktop app).
     pub(crate) async fn require_instance(
         &self,
         connect: &ConnectArgs,
     ) -> anyhow::Result<ApiClient> {
-        self.instance(connect).await?.ok_or_else(|| {
-            Failure::not_running(format!(
-                "no Mirage instance is running on {}",
+        if let Some(client) = self.instance(connect).await? {
+            return Ok(client);
+        }
+        if instance::is_running(&self.data_dir) {
+            return Err(Failure::not_running(format!(
+                "Mirage is running on {} without a control endpoint (the desktop app, or `mirage run --no-control`)",
                 self.data_dir.root().display()
             ))
-            .hint("start one with `mirage run` (or `mirage serve`), or pass --url to reach a remote one")
-            .into()
-        })
+            .hint(
+                "control it from its own window or tray icon; `mirage torrents` and `mirage config` still work on this data directory and are applied live",
+            )
+            .into());
+        }
+        Err(Failure::not_running(format!(
+            "no Mirage instance is running on {}",
+            self.data_dir.root().display()
+        ))
+        .hint(
+            "start one with `mirage run` (or `mirage serve`), or pass --url to reach a remote one",
+        )
+        .into())
     }
-}
 
-/// `<platform config dir>/mirage`.
-pub(crate) fn default_data_dir() -> Option<PathBuf> {
-    directories::BaseDirs::new().map(|dirs| dirs.config_dir().join("mirage"))
+    /// Whether an engine without control endpoint (the desktop app, `mirage run --no-control`)
+    /// runs on the data directory. Meaningful once [`Ctx::instance`] returned `None`: file
+    /// commands then change files that engine watches.
+    pub(crate) fn engine_without_control(&self) -> bool {
+        instance::is_running(&self.data_dir)
+    }
 }

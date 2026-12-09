@@ -283,9 +283,12 @@ pub(crate) fn write_new(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<Pat
 pub(crate) enum DirChange {
     Torrents,
     Clients,
+    /// `config.json` was written, replaced or removed.
+    Config,
 }
 
-/// Watches the torrents and clients directories (non-recursive). Dropping it stops watching.
+/// Watches the torrents and clients directories and the configuration file (non-recursive).
+/// Dropping it stops watching.
 pub(crate) struct Watcher {
     _inner: notify::RecommendedWatcher,
 }
@@ -301,17 +304,20 @@ impl Watcher {
     pub(crate) fn start(
         torrents_dir: &Path,
         clients_dir: &Path,
+        config_file: &Path,
         tx: mpsc::UnboundedSender<DirChange>,
     ) -> notify::Result<Self> {
         use notify::Watcher as _;
         let torrents = torrents_dir.to_path_buf();
         let clients = clients_dir.to_path_buf();
+        let config = config_file.to_path_buf();
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 let Ok(event) = event else {
-                    // On watcher errors, ask for both rescans: they are cheap and self-correcting.
+                    // On watcher errors, ask for every reload: they are cheap and self-correcting.
                     let _ = tx.send(DirChange::Torrents);
                     let _ = tx.send(DirChange::Clients);
+                    let _ = tx.send(DirChange::Config);
                     return;
                 };
                 if matches!(event.kind, notify::EventKind::Access(_)) {
@@ -319,17 +325,23 @@ impl Watcher {
                 }
                 let mut torrents_changed = false;
                 let mut clients_changed = false;
+                let mut config_changed = false;
                 for path in &event.paths {
                     let parent = path.parent();
                     if parent == Some(torrents.as_path()) || path == &torrents {
                         torrents_changed = true;
                     } else if parent == Some(clients.as_path()) || path == &clients {
                         clients_changed = true;
+                    } else if path == &config || path.file_name() == config.file_name() {
+                        // By name too: some backends report canonicalized paths. A spurious
+                        // reload is harmless (an unchanged file changes nothing).
+                        config_changed = true;
                     }
                 }
                 if event.paths.is_empty() {
                     torrents_changed = true;
                     clients_changed = true;
+                    config_changed = true;
                 }
                 if torrents_changed {
                     let _ = tx.send(DirChange::Torrents);
@@ -337,10 +349,17 @@ impl Watcher {
                 if clients_changed {
                     let _ = tx.send(DirChange::Clients);
                 }
+                if config_changed {
+                    let _ = tx.send(DirChange::Config);
+                }
             })?;
         watcher.watch(torrents_dir, notify::RecursiveMode::NonRecursive)?;
         if clients_dir.is_dir() {
             watcher.watch(clients_dir, notify::RecursiveMode::NonRecursive)?;
+        }
+        // The file itself cannot be watched: editors and `Config::save` replace it by renaming.
+        if let Some(root) = config_file.parent().filter(|root| root.is_dir()) {
+            watcher.watch(root, notify::RecursiveMode::NonRecursive)?;
         }
         Ok(Self { _inner: watcher })
     }

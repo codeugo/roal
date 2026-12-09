@@ -1,14 +1,18 @@
 //! Startup, second launches, quit and graceful shutdown.
 //!
 //! Startup (Tauri `setup`, on the main thread once the event loop runs): logging → data
-//! directory (`--data-dir`, `MIRAGE_DATA_DIR`, else the platform app-data dir) → engine
-//! (`Engine::spawn`, which also runs `DataDir::ensure`) → state, tray, event forwarder → main
-//! window → optional auto-start of seeding → files passed at launch. Any failure before the
-//! window exists is shown in a native error dialog, then the app exits with status 1.
+//! directory (`--data-dir`, `MIRAGE_DATA_DIR`, else `DataDir::default_location`, the same as the
+//! `mirage` CLI's) → engine (`Engine::spawn`, which also runs `DataDir::ensure`) → state, tray,
+//! event forwarder → main window → optional auto-start of seeding → files passed at launch. Any
+//! failure before the window exists is shown in a native dialog, then the app exits with
+//! status 1; a data directory already used by another engine (a `mirage run` daemon) gets a
+//! dialog of its own.
 //!
 //! Quit (tray "Quit", Ctrl/Cmd+Q, `--quit`, OS quit request): the first exit request is held
 //! back while the engine shuts down (sending `stopped` announces), bounded by
-//! [`SHUTDOWN_TIMEOUT`]; then the app exits for real.
+//! [`SHUTDOWN_TIMEOUT`]; then the app exits for real. When the OS ends the user session
+//! (Windows logoff / shutdown), the engine is shut down synchronously in [`on_exit`], bounded by
+//! [`SESSION_END_TIMEOUT`].
 
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
@@ -18,7 +22,7 @@ use mirage_core::{DataDir, Engine, EngineOptions};
 use tauri::{App, AppHandle, ExitRequestApi, Manager, RunEvent};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
-use crate::cli::{self, DATA_DIR_ENV, LaunchArgs};
+use crate::cli::{self, LaunchArgs};
 use crate::settings::SettingsStore;
 use crate::state::{AppState, Phase};
 use crate::{events, logging, notify, torrents, tray, window};
@@ -26,6 +30,10 @@ use crate::{events, logging, notify, torrents, tray, window};
 /// Upper bound on the graceful shutdown (the engine itself bounds its `stopped` announces to
 /// 10 s by default).
 pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Upper bound on the shutdown when the OS ends the user session: Windows reports an app that
+/// takes more than about 5 s to handle `WM_ENDSESSION` as blocking the shutdown.
+const SESSION_END_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// `.torrent` files the OS asked to open before the engine was ready (macOS can deliver the
 /// open-file event before `setup`). Managed from the start; drained by [`setup`].
@@ -59,20 +67,13 @@ pub(crate) fn setup(app: &mut App, args: LaunchArgs) {
         return;
     }
 
-    let cwd = std::env::current_dir().unwrap_or_default();
-    let root =
-        match cli::resolve_data_dir(args.data_dir, std::env::var_os(DATA_DIR_ENV), &cwd, || {
-            handle.path().app_data_dir()
-        }) {
-            Ok(root) => root,
-            Err(error) => {
-                fail_startup(
-                    &handle,
-                    &format!("Cannot determine the data directory: {error}"),
-                );
-                return;
-            }
-        };
+    let Some(root) = cli::resolve_data_dir(args.data_dir, DataDir::default_location) else {
+        fail_startup(
+            &handle,
+            "Cannot determine the data directory of this system: start Mirage with --data-dir <dir> or set MIRAGE_DATA_DIR.",
+        );
+        return;
+    };
     let data_dir = DataDir::new(root);
     tracing::info!(data_dir = %data_dir.root().display(), "starting the engine");
 
@@ -80,6 +81,17 @@ pub(crate) fn setup(app: &mut App, args: LaunchArgs) {
         tauri::async_runtime::block_on(Engine::spawn(data_dir.clone(), EngineOptions::default()));
     let engine = match spawned {
         Ok(engine) => engine,
+        Err(mirage_core::Error::Conflict(_)) => {
+            // Another engine holds the directory: a second desktop instance never gets here (the
+            // single-instance plugin forwards it), so it is a `mirage run` daemon or a container.
+            show_and_exit(
+                &handle,
+                "Mirage is already running",
+                &already_running_message(&data_dir),
+                MessageDialogKind::Warning,
+            );
+            return;
+        }
         Err(error) => {
             fail_startup(&handle, &engine_failure_message(&data_dir, &error));
             return;
@@ -138,6 +150,7 @@ pub(crate) fn on_second_instance(app: &AppHandle, argv: Vec<String>, cwd: &str) 
 pub(crate) fn on_run_event(app: &AppHandle, event: RunEvent) {
     match event {
         RunEvent::ExitRequested { code, api, .. } => on_exit_requested(app, code, &api),
+        RunEvent::Exit => on_exit(app),
         #[cfg(target_os = "macos")]
         RunEvent::Opened { urls } => {
             let paths = urls
@@ -183,6 +196,43 @@ fn on_exit_requested(app: &AppHandle, code: Option<i32>, api: &ExitRequestApi) {
     }
 }
 
+/// The event loop is ending. After a quit, the graceful shutdown is done (`Phase::Done`) and
+/// there is nothing left to do. Otherwise the OS is ending the user session: on Windows, tao
+/// answers `WM_ENDSESSION` (logoff, shutdown, restart, Restart Manager) by emitting this event
+/// and terminates the process as soon as the handler returns, without any `ExitRequested`.
+/// The engine is shut down here, synchronously, so the `stopped` announces still go out; the
+/// wait is bounded by [`SESSION_END_TIMEOUT`] because Windows only grants a few seconds.
+fn on_exit(app: &AppHandle) {
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
+    let wait = async {
+        match state.phase() {
+            Phase::Done => {}
+            Phase::Running => {
+                if state.begin_shutdown() {
+                    tracing::info!("the session is ending: stopping the engine");
+                    if let Err(error) = state.engine.clone().shutdown().await {
+                        tracing::warn!(%error, "engine shutdown failed");
+                    }
+                    state.finish_shutdown();
+                }
+            }
+            // A quit is already shutting the engine down in the background: let it finish.
+            Phase::ShuttingDown => {
+                while state.phase() != Phase::Done {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        }
+    };
+    // The timer must be created inside the runtime (this is the main thread, outside of it).
+    let bounded = async { tokio::time::timeout(SESSION_END_TIMEOUT, wait).await };
+    if tauri::async_runtime::block_on(bounded).is_err() {
+        tracing::warn!(timeout = ?SESSION_END_TIMEOUT, "engine shutdown cut short by the session end");
+    }
+}
+
 async fn shutdown(app: AppHandle, code: i32) {
     tracing::info!("shutting down");
     window::hide(&app);
@@ -199,14 +249,51 @@ async fn shutdown(app: AppHandle, code: i32) {
 
 /// Shows a blocking-style error dialog (no window exists yet) and exits when it is dismissed.
 fn fail_startup(app: &AppHandle, message: &str) {
+    show_and_exit(
+        app,
+        "Mirage could not start",
+        message,
+        MessageDialogKind::Error,
+    );
+}
+
+/// Shows a native message dialog, then exits with status 1 once it is dismissed.
+fn show_and_exit(app: &AppHandle, title: &str, message: &str, kind: MessageDialogKind) {
     tracing::error!("startup failed: {message}");
     let exit = app.clone();
     app.dialog()
         .message(message)
-        .title("Mirage could not start")
-        .kind(MessageDialogKind::Error)
+        .title(title)
+        .kind(kind)
         .buttons(MessageDialogButtons::Ok)
         .show(move |_| exit.exit(1));
+}
+
+/// The dialog shown when another engine (a `mirage run` daemon, typically) holds the data
+/// directory. Names it when its `instance.json` (written by `mirage run`) tells who it is.
+fn already_running_message(data_dir: &DataDir) -> String {
+    let owner = std::fs::read(data_dir.instance_file())
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .and_then(|info| {
+            let pid = info.get("pid")?.as_u64()?;
+            let url = info.get("url")?.as_str()?.to_owned();
+            let web_ui = info.get("webUi").and_then(serde_json::Value::as_bool) == Some(true);
+            Some((pid, url, web_ui))
+        });
+    let who = match owner {
+        Some((pid, url, true)) => format!(
+            "It is used by a Mirage daemon (`mirage serve`, process {pid}), whose web UI is at {url}"
+        ),
+        Some((pid, url, false)) => format!(
+            "It is used by a Mirage daemon (`mirage run`, process {pid}, control endpoint {url})."
+        ),
+        None => "It is used by a Mirage daemon (`mirage run` or `mirage serve`) or a container sharing this directory.".to_owned(),
+    };
+    format!(
+        "Mirage is already running on this data directory:\n\n{}\n\n{who}\n\nOnly one Mirage may announce from a data directory at a time. Stop the other one first (Ctrl-C in its terminal, or stop its service), or start the desktop app with --data-dir <another directory>.",
+        data_dir.root().display()
+    )
 }
 
 fn engine_failure_message(data_dir: &DataDir, error: &mirage_core::Error) -> String {
@@ -238,6 +325,38 @@ mod tests {
 
         let other = engine_failure_message(&data_dir, &mirage_core::Error::EngineStopped);
         assert!(other.contains("Data directory: conf"));
+    }
+
+    #[test]
+    fn already_running_names_the_daemon_when_it_can() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = DataDir::new(dir.path());
+        let generic = already_running_message(&data_dir);
+        assert!(generic.contains(&dir.path().display().to_string()));
+        assert!(generic.contains("mirage run"), "{generic}");
+        assert!(generic.contains("--data-dir"), "{generic}");
+
+        std::fs::write(
+            data_dir.instance_file(),
+            r#"{"pid":4242,"url":"http://127.0.0.1:8080/","token":"secret","webUi":true}"#,
+        )
+        .unwrap();
+        let named = already_running_message(&data_dir);
+        assert!(named.contains("process 4242"), "{named}");
+        assert!(
+            named.contains("web UI is at http://127.0.0.1:8080/"),
+            "{named}"
+        );
+        assert!(!named.contains("secret"), "the token is never shown");
+
+        std::fs::write(
+            data_dir.instance_file(),
+            r#"{"pid":7,"url":"http://127.0.0.1:5000/","webUi":false}"#,
+        )
+        .unwrap();
+        assert!(
+            already_running_message(&data_dir).contains("control endpoint http://127.0.0.1:5000/")
+        );
     }
 
     #[test]

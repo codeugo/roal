@@ -2542,7 +2542,6 @@ dependencies = [
  "assert_cmd",
  "clap",
  "clap_complete",
- "directories",
  "futures-util",
  "getrandom 0.4.4",
  "http-body-util",
@@ -2568,6 +2567,7 @@ dependencies = [
 name = "mirage-core"
 version = "0.1.0"
 dependencies = [
+ "directories",
  "flate2",
  "httparse",
  "notify",

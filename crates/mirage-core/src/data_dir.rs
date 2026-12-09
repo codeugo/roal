@@ -1,11 +1,20 @@
 //! The data directory layout (JOAL-compatible) and offline helpers.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::library::{self, LocalTorrent};
+use crate::metainfo::Metainfo;
 use crate::profile::{self, ClientProfile, HeaderEnvironment};
+
+/// Environment variable naming the data directory; it overrides the platform default (see
+/// [`DataDir::default_location`]). Front-ends let an explicit `--data-dir` override it in turn.
+pub const DATA_DIR_ENV: &str = "MIRAGE_DATA_DIR";
+
+/// Name of the Mirage folder inside the platform configuration directory.
+const APP_DIR_NAME: &str = "mirage";
 
 /// A data directory:
 ///
@@ -28,6 +37,29 @@ impl DataDir {
     /// A data directory rooted at `root` (nothing is touched on disk).
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
+    }
+
+    /// The data directory used when none is given explicitly, the same for every front-end (the
+    /// `mirage` CLI and the desktop app share one library):
+    ///
+    /// 1. `MIRAGE_DATA_DIR` ([`DATA_DIR_ENV`]) when set and not empty, made absolute against the
+    ///    current directory;
+    /// 2. otherwise [`DataDir::platform_default`].
+    ///
+    /// `None` only when neither is available (no home directory).
+    pub fn default_location() -> Option<PathBuf> {
+        resolve_default_location(
+            std::env::var_os(DATA_DIR_ENV),
+            std::env::current_dir().ok().as_deref(),
+            Self::platform_default,
+        )
+    }
+
+    /// `<platform configuration directory>/mirage`: `%APPDATA%\mirage` on Windows,
+    /// `$XDG_CONFIG_HOME/mirage` (`~/.config/mirage`) on Linux,
+    /// `~/Library/Application Support/mirage` on macOS. `None` without a home directory.
+    pub fn platform_default() -> Option<PathBuf> {
+        directories::BaseDirs::new().map(|dirs| dirs.config_dir().join(APP_DIR_NAME))
     }
 
     /// The root directory.
@@ -124,6 +156,41 @@ impl DataDir {
     pub fn load_client(&self, name: &str, env: &HeaderEnvironment) -> Result<ClientProfile> {
         profile::load_profile(&self.clients_dir(), name, env)
     }
+
+    /// Writes a validated `.torrent` into the torrents directory without an engine, the way
+    /// [`EngineHandle::add_torrent`](crate::EngineHandle::add_torrent) does: `file_name` is
+    /// sanitized, a unique name is chosen on collision, and the file only appears under its final
+    /// name once complete, so an engine watching the directory (in another process) never reads
+    /// it half-written. Returns the path written.
+    ///
+    /// Duplicates (same info hash) are not checked here: see [`DataDir::list_torrents`].
+    pub fn add_torrent_file(
+        &self,
+        file_name: &str,
+        metainfo: &Metainfo,
+        bytes: &[u8],
+    ) -> Result<PathBuf> {
+        let name = library::sanitize_file_name(file_name, metainfo.name());
+        library::write_new(&self.torrents_dir(), &name, bytes)
+    }
+}
+
+/// [`DataDir::default_location`] with its inputs made explicit (for tests).
+fn resolve_default_location(
+    from_env: Option<OsString>,
+    cwd: Option<&Path>,
+    platform: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match from_env.filter(|value| !value.is_empty()) {
+        Some(dir) => {
+            let dir = PathBuf::from(dir);
+            Some(match cwd {
+                Some(cwd) if dir.is_relative() => cwd.join(dir),
+                _ => dir,
+            })
+        }
+        None => platform(),
+    }
 }
 
 #[cfg(test)]
@@ -155,6 +222,58 @@ mod tests {
         assert_eq!(data.load_config().unwrap().simultaneous_seed, 9);
         assert!(data.list_torrents().unwrap().is_empty());
         assert!(data.available_clients().len() >= 96);
+    }
+
+    #[test]
+    fn default_location_prefers_the_environment() {
+        let cwd = std::env::temp_dir();
+        let platform = || Some(PathBuf::from("platform"));
+        assert_eq!(
+            resolve_default_location(None, Some(&cwd), platform),
+            Some(PathBuf::from("platform"))
+        );
+        assert_eq!(
+            resolve_default_location(Some(OsString::new()), Some(&cwd), platform),
+            Some(PathBuf::from("platform")),
+            "an empty variable is ignored"
+        );
+        assert_eq!(
+            resolve_default_location(Some("conf".into()), Some(&cwd), platform),
+            Some(cwd.join("conf"))
+        );
+        assert_eq!(
+            resolve_default_location(Some(cwd.clone().into_os_string()), None, || None),
+            Some(cwd.clone())
+        );
+        assert_eq!(resolve_default_location(None, Some(&cwd), || None), None);
+
+        let platform = DataDir::platform_default();
+        if let Some(platform) = platform {
+            assert!(platform.is_absolute());
+            assert!(platform.ends_with(APP_DIR_NAME));
+        }
+    }
+
+    #[test]
+    fn torrent_files_are_added_atomically_under_a_safe_unique_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        let bytes = crate::metainfo::testing::torrent_bytes("demo", 1000, &["http://127.0.0.1/a"]);
+        let metainfo = Metainfo::from_bytes(&bytes).unwrap();
+        let first = data
+            .add_torrent_file("../evil:name.torrent", &metainfo, &bytes)
+            .unwrap();
+        assert_eq!(first, data.torrents_dir().join("evilname.torrent"));
+        let second = data
+            .add_torrent_file("evilname.torrent", &metainfo, &bytes)
+            .unwrap();
+        assert_eq!(second, data.torrents_dir().join("evilname (2).torrent"));
+        assert_eq!(std::fs::read(&first).unwrap(), bytes);
+        let names: Vec<_> = std::fs::read_dir(data.torrents_dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names.len(), 2, "no temporary file left: {names:?}");
     }
 
     #[test]

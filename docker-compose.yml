@@ -1,0 +1,67 @@
+# Example Docker Compose setup for Mirage. Copy it, adjust it, then: docker compose up -d
+#
+# The image is published to the GitHub Container Registry; while the repository is private,
+# log in first: echo <PAT with read:packages> | docker login ghcr.io -u <user> --password-stdin
+#
+# Environment variables read by `mirage serve`:
+#   MIRAGE_TOKEN        API / web UI token (without it a random token is generated at every
+#                       start and printed in the logs); use 16+ random characters
+#   MIRAGE_PATH_PREFIX  optional secret path segment: the UI is then at http://host:8080/<prefix>/
+#                       and every other path answers a bare 404
+#   MIRAGE_DATA_DIR     data directory (preset to /data in the image)
+#   MIRAGE_LOG          log filter, e.g. `debug` or `mirage_core=trace,info`
+#   MIRAGE_LOG_FORMAT   `text` (default) or `json`
+#
+# Open the UI at http://localhost:8080/<prefix>/#token=<token> (the fragment signs the browser in).
+
+services:
+  mirage:
+    image: ghcr.io/codeugo/mirage:latest
+    container_name: mirage
+    restart: unless-stopped
+    environment:
+      MIRAGE_TOKEN: "change-me-to-a-long-random-string"
+      MIRAGE_PATH_PREFIX: "change-me"
+    volumes:
+      # Your data directory (an existing JOAL `joal-conf` works as is). The container runs as
+      # uid/gid 65532: `sudo chown -R 65532:65532 ./mirage-data` once, or set `user:` below to the
+      # owner of the directory.
+      - ./mirage-data:/data
+    # user: "1000:1000"
+    ports:
+      # Loopback only: put a TLS-terminating reverse proxy in front to reach it from elsewhere.
+      - "127.0.0.1:8080:8080"
+    # Leaves time for the `stopped` announces sent on shutdown.
+    stop_grace_period: 30s
+
+# --- Variant: tracker traffic through a VPN container ------------------------------------------
+#
+# Mirage shares the network namespace of the VPN container (Gluetun here), so every announce
+# leaves through the tunnel; the UI port is published by the VPN container. Alternatively, keep
+# Mirage on its own network and set the `proxy` key of config.json to a proxy that the VPN
+# container exposes (e.g. Gluetun's HTTP proxy, enabled with HTTPPROXY=on:
+# "proxy": "http://gluetun:8888"); note that UDP trackers cannot be used through a proxy.
+#
+# services:
+#   gluetun:
+#     image: qmcgaw/gluetun
+#     cap_add: [NET_ADMIN]
+#     devices: [/dev/net/tun:/dev/net/tun]
+#     environment:
+#       VPN_SERVICE_PROVIDER: "your-provider"
+#       # ... provider credentials, see the Gluetun documentation
+#     ports:
+#       - "127.0.0.1:8080:8080"   # Mirage web UI
+#     restart: unless-stopped
+#
+#   mirage:
+#     image: ghcr.io/codeugo/mirage:latest
+#     network_mode: "service:gluetun"
+#     depends_on: [gluetun]
+#     environment:
+#       MIRAGE_TOKEN: "change-me-to-a-long-random-string"
+#       MIRAGE_PATH_PREFIX: "change-me"
+#     volumes:
+#       - ./mirage-data:/data
+#     stop_grace_period: 30s
+#     restart: unless-stopped

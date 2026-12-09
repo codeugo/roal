@@ -8,17 +8,14 @@
 //! mirage-desktop [--data-dir <dir>] [--quit] [--] [<file.torrent> | file:///…/x.torrent]...
 //! ```
 //!
-//! - `--data-dir <dir>` (or `--data-dir=<dir>`): data directory, overrides `MIRAGE_DATA_DIR`.
-//!   Only honoured by the first instance.
+//! - `--data-dir <dir>` (or `--data-dir=<dir>`): data directory, overrides `MIRAGE_DATA_DIR`
+//!   and the default location shared with the CLI. Only honoured by the first instance.
 //! - `--quit`: asks the running instance to quit gracefully (no-op when none is running).
 //! - Positional arguments ending in `.torrent` (case-insensitive) are added to the library.
 //!   Other unknown flags are ignored: launchers add their own (macOS `-psn_…`, for instance).
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-
-/// Environment variable naming the data directory (overridden by `--data-dir`).
-pub(crate) const DATA_DIR_ENV: &str = "MIRAGE_DATA_DIR";
 
 /// Parsed launch arguments (program name excluded).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -80,21 +77,14 @@ impl LaunchArgs {
     }
 }
 
-/// Picks the data directory: `--data-dir`, then `MIRAGE_DATA_DIR` (made absolute against
-/// `cwd`; ignored when empty), then `default` (the platform's app-data location).
-pub(crate) fn resolve_data_dir<E>(
+/// Picks the data directory: `--data-dir`, else `default` — in production
+/// [`mirage_core::DataDir::default_location`] (`MIRAGE_DATA_DIR`, else the platform location the
+/// `mirage` CLI uses too, so both front-ends share one library).
+pub(crate) fn resolve_data_dir(
     from_args: Option<PathBuf>,
-    from_env: Option<OsString>,
-    cwd: &Path,
-    default: impl FnOnce() -> Result<PathBuf, E>,
-) -> Result<PathBuf, E> {
-    if let Some(dir) = from_args {
-        return Ok(dir);
-    }
-    match from_env.filter(|value| !value.is_empty()) {
-        Some(dir) => Ok(absolute(Path::new(&dir), cwd)),
-        None => default(),
-    }
+    default: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    from_args.or_else(default)
 }
 
 /// A `.torrent` path or `file://` URL as an absolute path; `None` for anything else.
@@ -203,28 +193,15 @@ mod tests {
 
     #[test]
     fn data_dir_precedence() {
-        let default = || Ok::<_, ()>(PathBuf::from("default"));
-        let arg = Some(cwd().join("arg"));
-        let env = Some(OsString::from("env"));
+        let default = || Some(PathBuf::from("default"));
         assert_eq!(
-            resolve_data_dir(arg.clone(), env.clone(), &cwd(), default),
-            Ok(cwd().join("arg"))
+            resolve_data_dir(Some(cwd().join("arg")), default),
+            Some(cwd().join("arg"))
         );
         assert_eq!(
-            resolve_data_dir(None, env, &cwd(), default),
-            Ok(cwd().join("env"))
+            resolve_data_dir(None, default),
+            Some(PathBuf::from("default"))
         );
-        assert_eq!(
-            resolve_data_dir(None, Some(OsString::new()), &cwd(), default),
-            Ok(PathBuf::from("default"))
-        );
-        assert_eq!(
-            resolve_data_dir(None, None, &cwd(), default),
-            Ok(PathBuf::from("default"))
-        );
-        assert_eq!(
-            resolve_data_dir(None, None, &cwd(), || Err("boom")),
-            Err("boom")
-        );
+        assert_eq!(resolve_data_dir(None, || None), None);
     }
 }

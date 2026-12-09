@@ -11,6 +11,8 @@ build = "build.rs"
 workspace = true
 
 [dependencies]
+# The default data directory (`DataDir::default_location`), shared by the CLI and the desktop app.
+directories = "6.0.0"
 flate2 = "1.1.11"
 httparse = "1.10.1"
 notify = "8.2.1"

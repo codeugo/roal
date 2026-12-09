@@ -351,3 +351,60 @@ async fn full_engine_against_mock_trackers() {
         "{ports:?} vs {saved}"
     );
 }
+
+/// `config.json` written by another process (`mirage config set` while the desktop app runs, a
+/// manual edit) is applied live; an invalid one is reported and ignored.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn config_changed_on_disk_is_applied_live() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = DataDir::new(dir.path());
+    data.ensure().unwrap();
+    let mut options = EngineOptions::default();
+    options.ip_discovery = false;
+    options.listen_port = Some(0);
+    let engine = Engine::spawn(data.clone(), options).await.unwrap();
+    let mut events = engine.subscribe();
+    let initial = engine.snapshot().await.unwrap().config;
+
+    // Another writer changes the rates.
+    let mut edited = initial.clone();
+    edited.min_upload_rate = 77;
+    edited.max_upload_rate = 99;
+    edited.save(&data.config_file()).unwrap();
+    wait_for(
+        &mut events,
+        "configChanged from disk",
+        |e| matches!(e, Event::ConfigChanged { config, .. } if config.max_upload_rate == 99),
+    )
+    .await;
+    assert_eq!(engine.snapshot().await.unwrap().config, edited);
+
+    // An invalid file is reported, not applied, and not overwritten.
+    std::fs::write(
+        data.config_file(),
+        r#"{"minUploadRate": 50, "maxUploadRate": 10}"#,
+    )
+    .unwrap();
+    wait_for(
+        &mut events,
+        "notice about the invalid file",
+        |e| matches!(e, Event::Notice { message, .. } if message.contains("config.json")),
+    )
+    .await;
+    assert_eq!(engine.snapshot().await.unwrap().config, edited);
+
+    // The engine's own saves read back unchanged: no spurious configChanged.
+    let mut ours = edited.clone();
+    ours.simultaneous_seed = 2;
+    engine.update_config(ours.clone()).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let mut changes = 0;
+    while let Ok(event) = events.try_recv() {
+        if matches!(event, Event::ConfigChanged { .. }) {
+            changes += 1;
+        }
+    }
+    assert_eq!(changes, 1, "only the update itself");
+    assert_eq!(data.load_config().unwrap(), ours);
+    engine.shutdown().await.unwrap();
+}

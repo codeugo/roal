@@ -105,30 +105,38 @@ pub(crate) fn terminal_width() -> Option<usize> {
 // Units
 // ---------------------------------------------------------------------------------------------
 
-/// `1536` → `1.5 KiB`.
+/// `1536` → `1.5 KiB`: sizes and counters in binary units, like BitTorrent clients.
 pub(crate) fn bytes(value: u64) -> String {
-    const UNITS: [&str; 6] = ["B", "KiB", "MiB", "GiB", "TiB", "PiB"];
-    if value < 1024 {
-        return format!("{value} B");
+    scaled(value, 1024, &["B", "KiB", "MiB", "GiB", "TiB", "PiB"])
+}
+
+/// `51200` → `51.2 kB/s`: speeds in decimal kB/s, the unit of the configured upload rates
+/// (1 kB/s = 1000 bytes/s, as in JOAL), like the web UI.
+pub(crate) fn speed(bytes_per_second: u64) -> String {
+    scaled(
+        bytes_per_second,
+        1000,
+        &["B/s", "kB/s", "MB/s", "GB/s", "TB/s"],
+    )
+}
+
+fn scaled(value: u64, base: u64, units: &[&str]) -> String {
+    if value < base {
+        return format!("{value} {}", units[0]);
     }
     // Precision loss is irrelevant for display.
     #[allow(clippy::cast_precision_loss)]
-    let mut scaled = value as f64;
+    let (mut scaled, base) = (value as f64, base as f64);
     let mut unit = 0;
-    while scaled >= 1024.0 && unit < UNITS.len() - 1 {
-        scaled /= 1024.0;
+    while scaled >= base && unit < units.len() - 1 {
+        scaled /= base;
         unit += 1;
     }
     if scaled >= 100.0 {
-        format!("{scaled:.0} {}", UNITS[unit])
+        format!("{scaled:.0} {}", units[unit])
     } else {
-        format!("{scaled:.1} {}", UNITS[unit])
+        format!("{scaled:.1} {}", units[unit])
     }
-}
-
-/// `1536` → `1.5 KiB/s`.
-pub(crate) fn speed(bytes_per_second: u64) -> String {
-    format!("{}/s", bytes(bytes_per_second))
 }
 
 /// `3725` → `1h 2m`, `125` → `2m 5s`, `9` → `9s`.
@@ -307,7 +315,10 @@ mod tests {
         assert_eq!(bytes(1536), "1.5 KiB");
         assert_eq!(bytes(6_114_656_256), "5.7 GiB");
         assert_eq!(bytes(200 * 1024 * 1024), "200 MiB");
-        assert_eq!(speed(51_200), "50.0 KiB/s");
+        assert_eq!(speed(51_200), "51.2 kB/s");
+        assert_eq!(speed(160_000), "160 kB/s");
+        assert_eq!(speed(999), "999 B/s");
+        assert_eq!(speed(2_500_000), "2.5 MB/s");
         assert_eq!(duration(9), "9s");
         assert_eq!(duration(125), "2m 5s");
         assert_eq!(duration(3725), "1h 2m");

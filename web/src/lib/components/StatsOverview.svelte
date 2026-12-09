@@ -1,6 +1,6 @@
 <script lang="ts">
   import { app } from '../state/app.svelte';
-  import { totalUploadedAt } from '../state/reducer';
+  import { totalUploadedAt, uploadSpeed } from '../state/reducer';
   import { formatBytes, formatNumber, formatSpeed } from '../format';
   import { i18n, t } from '../i18n/index.svelte';
   import Icon from './Icon.svelte';
@@ -13,7 +13,7 @@
     return i < 0 ? [formatted, ''] : [formatted.slice(0, i), formatted.slice(i + 1)];
   }
 
-  const speed = $derived(split(formatSpeed(ui.seeding ? ui.globalSpeed : 0, i18n.locale)));
+  const speed = $derived(split(formatSpeed(uploadSpeed(ui), i18n.locale)));
   const uploaded = $derived(split(formatBytes(totalUploadedAt(ui, app.now), i18n.locale)));
   const activeCount = $derived(ui.torrents.reduce((n, tr) => n + (tr.active ? 1 : 0), 0));
 

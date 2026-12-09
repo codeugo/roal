@@ -206,9 +206,11 @@ fn parse_config(value: serde_json::Value) -> CommandResult<Config> {
     })
 }
 
-/// Parses an info hash; a malformed one cannot name a known torrent.
+/// Parses an info hash (case-insensitive, like the HTTP API); a malformed one cannot name a
+/// known torrent.
 fn parse_info_hash(text: &str) -> CommandResult<InfoHash> {
-    text.parse()
+    text.to_ascii_lowercase()
+        .parse()
         .map_err(|_| CommandError::new(ErrorCode::NotFound, format!("torrent {text} not found")))
 }
 
@@ -247,6 +249,12 @@ mod tests {
         assert_eq!(parse_info_hash("xyz").unwrap_err().code(), "not_found");
         let hash = "c12fe1c06bba254a9dc9f519b335aa7c1367a88a";
         assert_eq!(parse_info_hash(hash).unwrap().to_string(), hash);
+        assert_eq!(
+            parse_info_hash(&hash.to_ascii_uppercase())
+                .unwrap()
+                .to_string(),
+            hash
+        );
     }
 
     #[test]

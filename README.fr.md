@@ -1,0 +1,554 @@
+<p align="center">
+  <img src="assets/banner-readme.png" alt="Mirage : une illusion fidèle pour vos trackers" width="100%">
+</p>
+
+<p align="center">
+  <a href="https://github.com/codeugo/mirage/actions/workflows/ci.yml"><img src="https://github.com/codeugo/mirage/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
+  <a href="https://github.com/codeugo/mirage/actions/workflows/release.yml"><img src="https://github.com/codeugo/mirage/actions/workflows/release.yml/badge.svg" alt="Release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="Licence : Apache-2.0"></a>
+</p>
+
+<p align="center"><a href="README.md">English</a> · <b>Français</b></p>
+
+Mirage imite de vrais clients BitTorrent auprès des trackers. Il annonce vos torrents exactement
+comme le font qBittorrent, Deluge, Transmission, µTorrent et d'autres, et déclare un envoi crédible
+qui suit chaque essaim, **sans jamais transférer la moindre donnée**. C'est une réécriture complète
+en Rust de [JOAL](https://github.com/anthonyraymond/joal) : un binaire autonome, pas de JVM, le même
+dossier de données `joal-conf`, et trois façons de l'utiliser : sans interface, avec une interface
+web, ou en application de bureau.
+
+> [!IMPORTANT]
+> **Avertissement.** Mirage n'est pas conçu pour vous aider ou vous inciter à télécharger du
+> contenu illégal. Vous devez respecter la loi applicable dans votre pays et les règles des
+> trackers que vous utilisez. Les auteurs ne sauraient être tenus responsables d'activités
+> illégales réalisées avec Mirage.
+
+## Sommaire
+
+- [Fonctionnalités](#fonctionnalités)
+- [Captures d'écran](#captures-décran)
+- [Installation](#installation)
+- [Démarrage rapide](#démarrage-rapide)
+- [Dossier de données](#dossier-de-données)
+- [Configuration](#configuration)
+- [Référence de la ligne de commande](#référence-de-la-ligne-de-commande)
+- [Exposer l'interface web en sécurité](#exposer-linterface-web-en-sécurité)
+- [Migrer depuis JOAL](#migrer-depuis-joal)
+- [Clients pris en charge](#clients-pris-en-charge)
+- [Compiler depuis les sources](#compiler-depuis-les-sources)
+- [Organisation du dépôt](#organisation-du-dépôt)
+- [Licence et remerciements](#licence-et-remerciements)
+
+Documentation complémentaire (en anglais) : [API HTTP et WebSocket](docs/api.md) ·
+[Architecture](docs/architecture.md) · [Journal des modifications](CHANGELOG.md)
+
+## Fonctionnalités
+
+**Par rapport à JOAL**
+
+- **Un seul binaire autonome.** Le moteur, l'interface web et les 96 profils de clients fournis
+  sont compilés dans un unique exécutable `mirage` (lié statiquement sous Linux). Pas de Java,
+  aucun fichier à décompresser.
+- **Annonces à l'octet près.** Les requêtes HTTP sont écrites telles quelles : la ligne de
+  requête, `Host`, puis exactement les en-têtes du profil, dans son ordre et sa casse. Les URL
+  d'annonce ne sont jamais normalisées : les passkeys du chemin ou de la requête arrivent au
+  tracker octet pour octet.
+- **Trackers UDP** ([BEP 15](https://www.bittorrent.org/beps/bep_0015.html), avec les données d'URL
+  de la BEP 41) en plus de HTTP et HTTPS. JOAL n'utilise que les trackers HTTP(S).
+- **Proxy intégré.** Une clé `proxy` dans `config.json` fait passer tout le trafic vers les
+  trackers et la découverte de l'IP externe par un proxy HTTP, HTTPS ou SOCKS5, avec
+  identifiants facultatifs. Les trackers UDP sont refusés tant qu'un proxy est défini, pour ne
+  pas divulguer votre adresse.
+- **Trois interfaces.** Un démon sans interface (`mirage run`), l'interface web (`mirage serve`) et
+  une application de bureau (icône de zone de notification, notifications, glisser-déposer,
+  association des fichiers `.torrent`, lancement à l'ouverture de session).
+- **Pilotage complet en ligne de commande.** `status` (avec une vue en direct `--watch`), `start`,
+  `stop`, `torrents`, `config` et `clients` agissent sur l'instance en cours, sur une instance
+  distante (`--url`), ou directement sur le dossier de données quand rien ne tourne. Sortie
+  `--json` pour les scripts.
+- **Configuration à chaud.** Débits, nombre de torrents simultanés, objectif de ratio et règle des
+  essaims sans leecher s'appliquent immédiatement ; seul un changement de client ou de proxy
+  attend le prochain démarrage.
+
+**Et aussi**
+
+- Dossier de données et format de profil `.client` compatibles avec JOAL ; vos propres profils
+  dans `clients/` remplacent ceux fournis.
+- Un vrai port pair : un port TCP en écoute (entre 49152 et 65534, choisi une fois et conservé
+  d'un démarrage à l'autre) qui accepte puis ferme les connexions, comme un client actif.
+- Arrêt propre : les annonces `stopped` sont envoyées quand le partage s'arrête ou que le
+  programme se termine.
+- Interface web mise à jour en direct par WebSocket, en anglais et en français, thèmes sombre et
+  clair, utilisable sur téléphone.
+- Sécurité de l'interface web : jeton aléatoire de 256 bits par défaut, frein contre la force
+  brute, préfixe de chemin secret facultatif, Content Security Policy stricte, cadres interdits.
+- Image conteneur multi-architecture (amd64, arm64) sur `scratch`, exécutée par un utilisateur
+  non privilégié.
+- Les nouvelles versions de qBittorrent reçoivent automatiquement un profil (workflow planifié).
+
+## Captures d'écran
+
+| Tableau de bord (sombre) | Tableau de bord (clair) |
+|---|---|
+| ![Tableau de bord, thème sombre](docs/screenshots/dashboard-dark.png) | ![Tableau de bord, thème clair](docs/screenshots/dashboard-light.png) |
+
+| Réglages | Téléphone |
+|---|---|
+| ![Panneau des réglages](docs/screenshots/settings.png) | <img src="docs/screenshots/mobile.png" alt="Affichage sur téléphone" width="260"> |
+
+## Installation
+
+Chaque [version publiée](https://github.com/codeugo/mirage/releases) fournit :
+
+| Quoi | Fichiers |
+|---|---|
+| CLI, Linux x86_64 / arm64 (statique) | `mirage-<version>-x86_64-unknown-linux-musl.tar.gz`, `mirage-<version>-aarch64-unknown-linux-musl.tar.gz` |
+| CLI, macOS Apple Silicon / Intel | `mirage-<version>-aarch64-apple-darwin.tar.gz`, `mirage-<version>-x86_64-apple-darwin.tar.gz` |
+| CLI, Windows x64 | `mirage-<version>-x86_64-pc-windows-msvc.zip` |
+| Application de bureau, Windows 10/11 | `mirage-desktop-<version>-windows-x64-setup.exe` (installation par utilisateur), `mirage-desktop-<version>-windows-x64.msi` |
+| Application de bureau, macOS 11+ (universelle) | `mirage-desktop-<version>-macos-universal.dmg` |
+| Application de bureau, Linux | `mirage-desktop-<version>-linux-amd64.deb`, `…-linux-x86_64.rpm`, `…-linux-amd64.AppImage` |
+| Image conteneur | `ghcr.io/codeugo/mirage:<version>` et `:latest` (linux/amd64, linux/arm64) |
+| Sommes de contrôle | `SHA256SUMS` |
+
+> [!NOTE]
+> Les binaires et installeurs **ne sont pas signés**. Windows SmartScreen avertit d'un éditeur
+> inconnu (« Informations complémentaires » › « Exécuter quand même »). Sous macOS, après avoir
+> copié Mirage.app dans Applications, retirez une fois l'attribut de quarantaine :
+> `xattr -dr com.apple.quarantine /Applications/Mirage.app` (de même pour le binaire `mirage` si
+> Gatekeeper le bloque).
+
+### CLI
+
+Décompressez l'archive et placez `mirage` (ou `mirage.exe`) dans un dossier de votre `PATH` :
+
+```sh
+tar -xzf mirage-<version>-x86_64-unknown-linux-musl.tar.gz
+sudo install mirage-<version>-x86_64-unknown-linux-musl/mirage /usr/local/bin/
+mirage --version
+```
+
+Complétion du shell : `mirage completions <bash|zsh|fish|powershell|elvish>`, par exemple
+`mirage completions bash | sudo tee /etc/bash_completion.d/mirage`.
+
+### Application de bureau
+
+Lancez l'installeur correspondant à votre système. L'application embarque le moteur et la même
+interface web ; elle reste active dans la zone de notification quand sa fenêtre est fermée. Sous
+Linux, l'icône a besoin de la bibliothèque AppIndicator (`libayatana-appindicator3-1` sous
+Debian/Ubuntu, installée avec le `.deb`).
+
+### Docker
+
+Tant que le dépôt est privé, connectez-vous d'abord au registre avec un jeton d'accès personnel
+disposant de la portée `read:packages` : `docker login ghcr.io -u <utilisateur>`.
+
+```sh
+docker run -d --name mirage \
+  -p 127.0.0.1:8080:8080 \
+  -v mirage-data:/data \
+  -e MIRAGE_TOKEN='une-longue-chaine-aleatoire' \
+  -e MIRAGE_PATH_PREFIX='s3cret' \
+  --stop-timeout 30 --restart unless-stopped \
+  ghcr.io/codeugo/mirage:latest
+```
+
+Ouvrez ensuite `http://localhost:8080/s3cret/` et connectez-vous avec le jeton. Voir
+[`docker-compose.yml`](docker-compose.yml) pour un fichier Compose, avec une variante qui fait
+passer tout le trafic vers les trackers par un conteneur VPN (Gluetun).
+
+À propos de l'image :
+
+- Base `scratch` : uniquement le binaire statique `mirage`, `/etc/passwd` et `/data`. Elle
+  s'exécute avec l'uid/gid **65532**, avec `MIRAGE_DATA_DIR=/data` (un volume) et l'interface web
+  sur le port **8080**. La commande par défaut est `serve --bind 0.0.0.0:8080` ; n'importe quels
+  arguments de `mirage` peuvent la remplacer.
+- Un **volume nommé** est initialisé avec le bon propriétaire. Un **montage de dossier** garde le
+  propriétaire de l'hôte : `sudo chown -R 65532:65532 /chemin/vers/donnees`, ou lancez le
+  conteneur avec `--user <uid>:<gid>` du propriétaire du dossier. Un dossier `joal-conf` existant
+  peut être monté tel quel.
+- Le `HEALTHCHECK` exécute `mirage status`, qui interroge l'instance en cours avec le jeton
+  enregistré dans `/data/instance.json`.
+- Pilotez-la avec la CLI à l'intérieur du conteneur : `docker exec mirage mirage status`,
+  `docker exec mirage mirage config set max-upload-rate=200`.
+- Lors d'un `docker stop`, Mirage envoie les annonces `stopped` avant de se terminer ;
+  `--stop-timeout 30` (Compose : `stop_grace_period: 30s`) lui en laisse le temps.
+- `docker build -t mirage .` construit l'image depuis les sources pour l'architecture de l'hôte.
+
+### Depuis les sources
+
+Voir [Compiler depuis les sources](#compiler-depuis-les-sources).
+
+## Démarrage rapide
+
+### Sans interface (CLI)
+
+```sh
+mirage init                                  # crée le dossier de données et un config.json par défaut
+mirage torrents add ~/Downloads/*.torrent    # ou déposez les .torrent dans <dossier>/torrents/
+mirage run                                   # partage au premier plan jusqu'à Ctrl-C / SIGTERM
+```
+
+`mirage run` commence à partager immédiatement (sauf avec `--paused`) et ouvre un point de
+contrôle local (boucle locale, port et jeton aléatoires, inscrits dans
+`<dossier>/instance.json`). Depuis un autre terminal :
+
+```sh
+mirage status --watch                        # vue en direct
+mirage config set max-upload-rate=200        # appliqué à chaud
+mirage torrents rm ubuntu                    # préfixe unique d'un nom ou d'un info hash
+mirage stop                                  # met le partage en pause (envoie les annonces `stopped`)
+mirage start
+```
+
+Pour l'utiliser comme service, lancez `mirage run` depuis systemd (ou tout autre superviseur),
+avec `--log-format json` si votre collecteur préfère des journaux structurés. Il se termine avec
+un code non nul si le moteur s'arrête de façon inattendue, ce qui permet au superviseur de le
+relancer.
+
+### Interface web
+
+```sh
+mirage serve
+```
+
+La bannière affiche l'URL à ouvrir, `http://127.0.0.1:8080/#token=…` : le fragment connecte le
+navigateur puis disparaît de la barre d'adresse. Sans `--token` (ni `MIRAGE_TOKEN`), un nouveau
+jeton aléatoire est généré à chaque démarrage. Ajoutez des torrents en les glissant sur la page,
+modifiez les réglages depuis le panneau latéral, et démarrez ou arrêtez le partage depuis
+l'en-tête.
+
+`mirage serve` équivaut à `mirage run --web` : le même démon, avec l'interface servie sur son point
+d'accès (127.0.0.1:8080 par défaut ; `--bind` pour le changer). Lisez
+[Exposer l'interface web en sécurité](#exposer-linterface-web-en-sécurité) avant d'écouter sur
+autre chose que la boucle locale.
+
+### Application de bureau
+
+Lancez Mirage depuis le menu des applications. La fenêtre affiche le même tableau de bord que
+l'interface web, sans jeton ni port : l'interface parle directement au moteur intégré. Déposez
+des fichiers `.torrent` sur la fenêtre, ou ouvrez-les avec Mirage depuis votre gestionnaire de
+fichiers. Le menu de la zone de notification affiche l'état du partage et permet d'afficher la
+fenêtre, de démarrer ou d'arrêter le partage, d'ouvrir le dossier de données et de quitter (les
+annonces `stopped` sont d'abord envoyées). Le panneau des réglages propose des options propres au
+bureau : lancement à l'ouverture de session, démarrage réduit dans la zone de notification,
+partage dès le lancement.
+
+Un seul moteur peut utiliser un dossier de données à la fois : quittez l'application de bureau
+avant de lancer `mirage run` sur le même dossier, et inversement.
+
+## Dossier de données
+
+Emplacement par défaut (commun à la CLI et à l'application de bureau) :
+
+| Système | Chemin |
+|---|---|
+| Linux | `$XDG_CONFIG_HOME/mirage`, soit `~/.config/mirage` par défaut |
+| macOS | `~/Library/Application Support/mirage` |
+| Windows | `%APPDATA%\mirage`, par exemple `C:\Users\<vous>\AppData\Roaming\mirage` |
+
+Changez-le avec `--data-dir <DOSSIER>` ou la variable d'environnement `MIRAGE_DATA_DIR` (pour la
+CLI comme pour l'application de bureau). L'organisation est celle de JOAL, plus quelques fichiers
+propres à Mirage :
+
+```text
+<dossier>/
+├─ config.json        configuration (voir ci-dessous)
+├─ clients/           vos propres profils .client ; remplacent les profils fournis de même nom
+├─ torrents/          surveillé : déposez-y des .torrent, ils sont pris en compte en quelques secondes
+│  └─ archived/       les torrents retirés, terminés ou en échec y sont déplacés
+├─ state.json         état du moteur conservé entre les démarrages (le port pair)
+├─ instance.lock      verrouillé par le moteur en cours (un moteur par dossier de données)
+├─ instance.json      écrit par `mirage run`/`serve` : URL de contrôle et jeton (supprimé à l'arrêt)
+└─ desktop.json       préférences de l'application de bureau
+```
+
+`instance.json` contient le jeton de l'API ; sous Unix il est créé avec les droits `0600`.
+
+## Configuration
+
+`config.json` reprend les clés et la sémantique de JOAL. Mirage l'écrit indenté et conserve les
+clés qu'il ne connaît pas. Modifiez-le depuis l'interface web, avec `mirage config set`, via l'API,
+ou à la main (quand aucune instance ne tourne, ou suivi d'un arrêt/démarrage).
+
+```json
+{
+  "minUploadRate": 30,
+  "maxUploadRate": 160,
+  "simultaneousSeed": 5,
+  "client": "qbittorrent-5.3.0.client",
+  "keepTorrentWithZeroLeechers": true,
+  "uploadRatioTarget": -1.0,
+  "proxy": null
+}
+```
+
+| Clé | Type | Défaut | Signification | Validation |
+|---|---|---|---|---|
+| `minUploadRate` | entier, ko/s | `30` | Borne basse du débit d'envoi global. 1 ko = 1000 octets. | ≥ 0 |
+| `maxUploadRate` | entier, ko/s | `160` | Borne haute du débit d'envoi global. | ≥ `minUploadRate` |
+| `simultaneousSeed` | entier | `5` | Nombre de torrents annoncés en même temps ; les autres attendent leur tour. | ≥ 1 |
+| `client` | chaîne | profil qBittorrent fourni le plus récent | Nom du fichier de profil du client imité, cherché dans `<dossier>/clients/`, puis parmi les profils fournis. | un nom de fichier `.client` ; doit exister au démarrage du partage |
+| `keepTorrentWithZeroLeechers` | booléen | `true` | Continuer à partager (à 0 o/s) les torrents dont l'essaim n'a aucun leecher ou aucun autre seeder. Avec `false`, ces torrents sont archivés. | |
+| `uploadRatioTarget` | nombre | `-1.0` | Archiver un torrent dès qu'il a envoyé ce multiple de sa taille pendant la session en cours. `-1` désactive la limite. | ≥ 0, ou `-1` |
+| `proxy` | chaîne ou `null` | `null` | Proxy sortant pour le trafic vers les trackers et la découverte d'IP (ajout de Mirage, voir ci-dessous). | URL `http://`, `https://`, `socks5://` ou `socks5h://` |
+
+Simulation de l'envoi : au début d'une session, puis toutes les 20 minutes, Mirage tire un débit
+global uniformément entre `minUploadRate` et `maxUploadRate`. Ce débit est réparti entre les
+torrents actifs en proportion de la demande de leur essaim (beaucoup de leechers par rapport aux
+seeders pèse plus) ; un torrent dont l'essaim n'a aucun leecher, ou aucun autre seeder, ne reçoit
+rien. L'envoi déclaré à chaque tracker est l'intégrale de ce débit dans le temps.
+
+Un torrent est aussi archivé (déplacé dans `torrents/archived/`) après 5 annonces échouées
+d'affilée.
+
+**Application des changements.** Tout s'applique à chaud à une session en cours, sauf `client` et
+`proxy` : la session en cours garde son client et son transport jusqu'au prochain démarrage, et
+l'état indique `restartRequired: true` d'ici là (`mirage stop` puis `mirage start`, ou les boutons
+de l'interface).
+
+**Proxy.** Exemples : `http://proxy.lan:3128`, `https://utilisateur:motdepasse@proxy.example.org`,
+`socks5://127.0.0.1:1080`. Les identifiants sont décodés (encodage pourcent). Ports par défaut :
+80, 443 et 1080. Avec un proxy HTTP, les trackers `http://` sont interrogés via le proxy et les
+trackers `https://` via un tunnel `CONNECT` ; avec SOCKS5, les noms d'hôte sont résolus par le
+proxy (`socks5` et `socks5h` se comportent de la même façon). Les trackers UDP ne peuvent pas
+passer par un proxy : leurs annonces échouent au lieu de le contourner.
+
+**Profils personnalisés.** `mirage clients export [NOM...]` écrit des profils fournis dans
+`<dossier>/clients/` (ou `--dir`) pour que vous les modifiiez ; un fichier présent là remplace le
+profil fourni de même nom. `mirage clients show <nom>` affiche ce qu'un profil envoie. Le format
+est celui de JOAL.
+
+## Référence de la ligne de commande
+
+```text
+mirage [OPTIONS GLOBALES] <COMMANDE>
+```
+
+| Commande | Description |
+|---|---|
+| `init` | Crée le dossier de données (`config.json` par défaut, `torrents/`, `clients/`). Sans effet s'il existe déjà. |
+| `run` | Exécute le moteur au premier plan jusqu'à Ctrl-C / SIGTERM. |
+| `serve` | Exécute avec l'interface web (alias de `run --web`). |
+| `status [--json] [-w, --watch]` | Affiche l'état de l'instance en cours ; `--watch` rafraîchit à chaque changement (`--json --watch` : un événement JSON par ligne). |
+| `start` / `stop` | Démarre (reprend) ou arrête (met en pause) le partage de l'instance en cours ; l'arrêt envoie les annonces `stopped`. |
+| `torrents list [--json]` (`ls`) | Liste les torrents. |
+| `torrents add <FICHIER>...` | Ajoute des fichiers `.torrent`. |
+| `torrents remove <TORRENT>...` (`rm`) | Retire des torrents (déplacés dans `torrents/archived/`) : info hash, ou préfixe unique d'un nom ou d'un info hash. |
+| `config show [--json]` | Affiche la configuration. |
+| `config get <CLÉ>` | Affiche une valeur. |
+| `config set <CLÉ=VALEUR>...` | Modifie des valeurs ; validées ensemble, appliquées à chaud si une instance tourne. |
+| `config path` | Affiche le chemin de `config.json`. |
+| `clients list [--json]` (`ls`) | Liste les profils disponibles (fournis et personnels). |
+| `clients show <NOM> [--json]` | Montre ce qu'un profil envoie aux trackers (`.client` peut être omis). |
+| `clients export [NOM...] [--dir DOSSIER] [--force]` | Écrit des profils fournis dans un dossier (par défaut `<dossier>/clients`). |
+| `completions <SHELL>` | Affiche un script de complétion (bash, elvish, fish, powershell, zsh). |
+
+Les commandes de gestion (`status`, `start`, `stop`, `torrents`, `config`) s'adressent à l'instance
+qui tourne sur le dossier de données s'il y en a une (trouvée grâce à `instance.json`), et
+agissent sinon directement sur le dossier de données (`start`, `stop` et `status` exigent une
+instance en cours). Avec `--url <URL> --token <JETON>`, elles pilotent plutôt une instance
+distante, par exemple `mirage status --url https://seedbox.example.org/s3cret/ --token …`.
+
+`config set` accepte les clés sous toutes leurs graphies (`maxUploadRate`, `max-upload-rate`,
+`max_upload_rate`), les booléens sous la forme `true/false/yes/no/on/off/1/0`, `none` pour `proxy`
+et pour `uploadRatioTarget` (= `-1`), et les noms de profil avec ou sans `.client` :
+`mirage config set client=deluge-2.1.1 proxy=none`.
+
+**Options globales**
+
+| Option | Environnement | Description |
+|---|---|---|
+| `--data-dir <DOSSIER>` | `MIRAGE_DATA_DIR` | Dossier de données (par défaut : voir [Dossier de données](#dossier-de-données)). |
+| `-v`, `-vv` | | Journaux de débogage, de trace. |
+| `-q`, `--quiet` | | N'afficher que les erreurs. |
+| `--log-format <text\|json>` | `MIRAGE_LOG_FORMAT` | Format des journaux (`text` par défaut). Les journaux vont sur la sortie d'erreur. |
+| `--color <auto\|always\|never>` | `NO_COLOR` (en mode `auto`) | Couleurs. |
+| | `MIRAGE_LOG` | Filtre de journalisation prioritaire sur `-v`/`-q`, par exemple `debug` ou `mirage_core=trace,info`. |
+
+**Options de `run` / `serve`**
+
+| Option | Environnement | Description |
+|---|---|---|
+| `--web` (`run` uniquement) | | Servir aussi l'interface web. |
+| `--paused` | | Ne pas démarrer le partage au lancement. |
+| `--bind <ADRESSE[:PORT]>` | | Adresse d'écoute. Par défaut `127.0.0.1:8080` avec l'interface, `127.0.0.1:<aléatoire>` sinon. Une adresse seule utilise le port 8080, par exemple `--bind 0.0.0.0`. |
+| `--token <JETON>` | `MIRAGE_TOKEN` | Jeton de l'API : 1 à 512 caractères ASCII imprimables, sans espace. Par défaut : un jeton aléatoire de 256 bits, affiché au démarrage. |
+| `--path-prefix <PRÉFIXE>` | `MIRAGE_PATH_PREFIX` | Tout servir sous `/<PRÉFIXE>/` (1 à 128 caractères parmi `A-Z a-z 0-9 - _`) ; tout autre chemin reçoit une 404 vide. |
+| `--allow-iframe` | | Autoriser l'intégration de l'interface dans des cadres (interdite par défaut). |
+| `--no-control` (`run` uniquement) | | Aucun point de contrôle : l'instance ne peut pas être pilotée. |
+
+**Options de pilotage à distance** (`status`, `start`, `stop`, `torrents`, `config`)
+
+| Option | Environnement | Description |
+|---|---|---|
+| `--url <URL>` | `MIRAGE_URL` | URL de base de l'instance (racine de son interface, préfixe compris). |
+| `--token <JETON>` | `MIRAGE_TOKEN` | Son jeton. |
+
+**Codes de sortie :** `0` succès, `1` échec, `2` utilisation ou entrée invalide (arguments
+incorrects, configuration ou torrent invalide, nom inconnu), `3` aucune instance en cours ou
+instance injoignable, `4` une autre instance tourne déjà sur ce dossier de données.
+
+## Exposer l'interface web en sécurité
+
+Par défaut, l'interface n'écoute que sur la boucle locale. Avant de l'exposer :
+
+1. **Choisissez un jeton solide** (`--token`/`MIRAGE_TOKEN`, au moins 16 caractères aléatoires ;
+   Mirage signale les jetons plus courts sur une adresse non locale), ou gardez celui qui est
+   généré. Chaque appel à l'API doit le fournir sous la forme `Authorization: Bearer <jeton>` ;
+   l'interface le conserve dans le stockage local du navigateur. Après 10 jetons erronés en une
+   minute, un client (une adresse IPv4 ou un /64 IPv6) est refusé avec `429` jusqu'à la fin de
+   cette minute.
+2. **Définissez un préfixe de chemin** (`--path-prefix`/`MIRAGE_PATH_PREFIX`). Tout est alors servi
+   sous `/<préfixe>/` et tout autre chemin reçoit une 404 vide : un balayage de ports ne révèle
+   pas Mirage.
+3. **Terminez le TLS dans un proxy inverse.** Mirage ne parle que HTTP en clair. Gardez-le sur la
+   boucle locale (ou un réseau privé) et placez Caddy, nginx, Traefik… devant. Le proxy doit
+   transmettre l'en-tête `Host` d'origine (le WebSocket du flux d'événements vérifie que son
+   `Origin` correspond à `Host`) et prendre en charge les mises à niveau WebSocket.
+
+Caddy (transmet `Host` et les WebSockets par défaut) :
+
+```caddyfile
+seedbox.example.org {
+	reverse_proxy /s3cret/* 127.0.0.1:8080
+}
+```
+
+nginx :
+
+```nginx
+location /s3cret/ {
+    proxy_pass http://127.0.0.1:8080;          # sans partie URI : le chemin est transmis tel quel
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 1h;                     # flux d'événements de longue durée
+}
+```
+
+avec `mirage serve --bind 127.0.0.1:8080 --path-prefix s3cret`. Derrière un proxy, toutes les
+requêtes semblent venir du proxy : le frein contre la force brute s'applique alors à tous les
+clients ensemble.
+
+D'autres protections sont toujours actives : une Content Security Policy stricte,
+`X-Frame-Options: DENY` et `frame-ancestors 'none'` (sauf avec `--allow-iframe`),
+`Referrer-Policy: no-referrer`, `nosniff`, COOP/CORP same-origin, `Cache-Control: no-store` sur les
+réponses de l'API, ainsi que des limites de taille et de durée des requêtes.
+
+## Migrer depuis JOAL
+
+Indiquez à Mirage votre dossier `joal-conf` existant ; rien n'est à convertir :
+
+```sh
+mirage --data-dir /chemin/vers/joal-conf serve
+```
+
+- `config.json`, `torrents/` et `torrents/archived/` sont utilisés tels quels. Mirage ajoute une
+  clé `proxy` quand il réécrit `config.json` (JOAL ignore les clés inconnues : vous pouvez
+  revenir en arrière) et crée `state.json`, `instance.lock` et `instance.json` à côté.
+- Le dossier `clients/` d'une version de JOAL contient des copies des profils que Mirage fournit.
+  Un fichier présent là remplace le profil fourni de même nom : vous pouvez supprimer les copies
+  que vous n'avez pas modifiées pour profiter des mises à jour des profils fournis.
+- Les options de JOAL correspondent à celles de Mirage comme suit :
+
+| JOAL | Mirage |
+|---|---|
+| `--joal-conf=CHEMIN` | `--data-dir CHEMIN` ou `MIRAGE_DATA_DIR` |
+| `--spring.main.web-environment=true --server.port=PORT` | `serve --bind 0.0.0.0:PORT` |
+| `--joal.ui.path.prefix=PRÉFIXE` | `--path-prefix PRÉFIXE` ou `MIRAGE_PATH_PREFIX` |
+| `--joal.ui.secret-token=JETON` | `--token JETON` ou `MIRAGE_TOKEN` |
+| `--joal.iframe.enabled=true` | `--allow-iframe` |
+| `JAVA_TOOL_OPTIONS=-Dhttp.proxyHost=…` | `"proxy": "http://hôte:port"` dans `config.json` |
+| Interface sur `http://hôte:PORT/PRÉFIXE/ui/` | Interface sur `http://hôte:PORT/PRÉFIXE/` |
+
+Avec Docker, remplacez l'image de JOAL et ses arguments par l'image de Mirage et ses variables
+d'environnement, en gardant le même volume sur `/data` (et un `chown` en 65532 s'il s'agit d'un
+montage de dossier). L'application de bureau de JOAL est remplacée par celle de Mirage.
+
+## Clients pris en charge
+
+96 profils sont fournis (`mirage clients list`), repris de JOAL :
+
+| Client | Profils | Versions |
+|---|---|---|
+| qBittorrent | 72 | 3.3.1 – 5.3.0 |
+| µTorrent | 8 | 3.2.2 – 3.5.4 |
+| Deluge | 5 | 1.3.13 – 2.1.1 |
+| Transmission | 5 | 2.82 – 3.00 |
+| BitTorrent | 3 | 7.10.1 – 7.10.3 |
+| rTorrent | 1 | 0.9.6 (libtorrent 0.13.6) |
+| Vuze | 1 | 5.7.5.0 |
+| Vuze Leap | 1 | 2.6.0.1 |
+
+Un workflow planifié ouvre une pull request quand une nouvelle version de qBittorrent n'a pas
+encore de profil. BitComet ne peut pas être imité (comme avec JOAL). N'importe quel client peut
+être ajouté sous forme de fichier `.client` dans `<dossier>/clients/`.
+
+## Compiler depuis les sources
+
+Prérequis :
+
+- [Rust](https://rustup.rs/) stable (sélectionné par `rust-toolchain.toml`). Minimum : 1.89 pour la
+  CLI et les bibliothèques, 1.94 pour l'application de bureau.
+- [Node.js](https://nodejs.org/) 22.12 ou plus récent (24 LTS recommandé), pour l'interface web.
+- Pour l'application de bureau uniquement, les
+  [prérequis de Tauri](https://v2.tauri.app/start/prerequisites/) :
+  - Debian/Ubuntu : `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential curl wget file patchelf`
+  - Windows : les Microsoft C++ Build Tools (« Développement Desktop en C++ ») ; WebView2 fait
+    partie de Windows 10/11.
+  - macOS : les Xcode Command Line Tools (`xcode-select --install`).
+
+La CLI n'a besoin ni d'OpenSSL ni d'aucune autre bibliothèque système : le TLS est assuré par
+rustls avec ring.
+
+```sh
+# 1. L'interface web (intégrée aux binaires à la compilation)
+npm ci --prefix web
+npm --prefix web run build
+
+# 2. La CLI : target/release/mirage
+cargo build --release
+
+# 3. L'application de bureau : installeurs dans target/release/bundle/
+npm --prefix web run tauri -- build
+#    Version universelle pour macOS :
+#    rustup target add aarch64-apple-darwin x86_64-apple-darwin
+#    npm --prefix web run tauri -- build --target universal-apple-darwin
+```
+
+Si `web/dist` n'existe pas au moment de `cargo build`, le binaire intègre une page provisoire qui
+explique comment compiler l'interface (l'API fonctionne quand même). `MIRAGE_WEB_DIST=<dossier>`
+fait intégrer un autre dossier.
+
+Développement : `cargo test` (cœur, serveur, CLI), `cargo test -p mirage-desktop`,
+`npm --prefix web run dev` (serveur de développement Vite, relayé vers un Mirage tournant sur
+127.0.0.1:8080 ; `npm --prefix web run dev:mock` lance l'interface sur des données fictives),
+`npm --prefix web run check`, `npm --prefix web run lint`, `npm --prefix web test`.
+
+## Organisation du dépôt
+
+```text
+crates/
+├─ mirage-core/       bibliothèque moteur : torrents, profils, trackers (HTTP/UDP), proxy, acteur
+├─ mirage-server/     API REST + WebSocket (axum) et interface web intégrée
+├─ mirage-cli/        le binaire `mirage`
+└─ mirage-desktop/    l'application de bureau Tauri v2 (hors des membres par défaut du workspace)
+web/                  application monopage Svelte 5 + TypeScript, partagée par le serveur et le bureau
+resources/clients/    profils d'émulation fournis (intégrés à la compilation)
+scripts/client-update-detector/   générateurs de profils (repris de JOAL)
+assets/               logo, icônes, bannières
+docs/                 référence de l'API, notes d'architecture, captures d'écran
+.github/              workflows de CI, de publication et de mise à jour des profils
+```
+
+## Licence et remerciements
+
+Mirage est distribué sous [licence Apache 2.0](LICENSE).
+
+Mirage est une réimplémentation indépendante inspirée de
+[JOAL](https://github.com/anthonyraymond/joal), d'Anthony Raymond et ses contributeurs, également
+sous licence Apache 2.0. Les profils de clients de `resources/clients/` et les scripts de
+génération de `scripts/client-update-detector/` proviennent de JOAL ; voir [NOTICE](NOTICE). Merci
+au projet JOAL pour des années de travail sur l'émulation de clients.

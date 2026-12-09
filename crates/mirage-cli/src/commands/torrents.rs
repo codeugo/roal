@@ -1,6 +1,6 @@
 //! `mirage torrents list|add|remove`: through the running instance, or on the data directory.
 
-use std::io::{IsTerminal as _, Write as _};
+use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
@@ -46,12 +46,27 @@ pub(crate) async fn run(ctx: &Ctx, command: TorrentsCommand) -> anyhow::Result<(
             if instance.is_none() {
                 ctx.data_dir.ensure()?;
             }
-            add(ctx, instance.as_ref(), &files).await
+            add(ctx, instance.as_ref(), &files).await?;
+            note_live_engine(ctx, instance.as_ref());
+            Ok(())
         }
         TorrentsCommand::Remove { torrents, connect } => {
             let instance = ctx.instance(&connect).await?;
-            remove(ctx, instance.as_ref(), &torrents).await
+            remove(ctx, instance.as_ref(), &torrents).await?;
+            note_live_engine(ctx, instance.as_ref());
+            Ok(())
         }
+    }
+}
+
+/// After an offline change: tells that the engine running without control endpoint (the
+/// desktop app) picks it up by itself, by watching the torrents directory.
+fn note_live_engine(ctx: &Ctx, instance: Option<&ApiClient>) {
+    if instance.is_none() && ctx.engine_without_control() {
+        output::eprintln(&ctx.err.paint(
+            "Mirage (the desktop app?) is running on this data directory: it picks the change up by itself.",
+            style::DIM,
+        ));
     }
 }
 
@@ -139,46 +154,10 @@ async fn add_one(ctx: &Ctx, instance: Option<&ApiClient>, path: &Path) -> anyhow
         ))
         .into());
     }
-    write_unique(&ctx.data_dir.torrents_dir(), &file_name, &bytes)?;
+    // Complete files only: an engine without control endpoint (the desktop app) may be watching.
+    ctx.data_dir
+        .add_torrent_file(&file_name, &metainfo, &bytes)?;
     Ok(Torrent::from_metainfo(&metainfo))
-}
-
-/// Writes `bytes` as `<dir>/<stem>.torrent`, or `<stem> (2).torrent`... if taken.
-fn write_unique(dir: &Path, file_name: &str, bytes: &[u8]) -> anyhow::Result<PathBuf> {
-    let stem = Path::new(file_name).file_stem().map_or_else(
-        || "torrent".to_owned(),
-        |s| s.to_string_lossy().into_owned(),
-    );
-    for n in 1..1000 {
-        let name = if n == 1 {
-            format!("{stem}.torrent")
-        } else {
-            format!("{stem} ({n}).torrent")
-        };
-        let path = dir.join(name);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-        {
-            Ok(mut file) => {
-                file.write_all(bytes)
-                    .and_then(|()| file.sync_all())
-                    .with_context(|| format!("cannot write {}", path.display()))?;
-                return Ok(path);
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-            Err(e) => {
-                return Err(
-                    anyhow::Error::new(e).context(format!("cannot create {}", path.display()))
-                );
-            }
-        }
-    }
-    Err(anyhow::anyhow!(
-        "too many files named {stem} in {}",
-        dir.display()
-    ))
 }
 
 async fn remove(ctx: &Ctx, instance: Option<&ApiClient>, targets: &[String]) -> anyhow::Result<()> {
@@ -322,14 +301,5 @@ mod tests {
         let ambiguous = resolve(&torrents, "ubuntu").unwrap_err().to_string();
         assert!(ambiguous.contains("matches 2 torrents"), "{ambiguous}");
         assert!(resolve(&torrents, "fedora").is_err());
-    }
-
-    #[test]
-    fn writes_unique_file_names() {
-        let dir = tempfile::tempdir().unwrap();
-        let a = write_unique(dir.path(), "x.torrent", b"1").unwrap();
-        let b = write_unique(dir.path(), "x.torrent", b"2").unwrap();
-        assert_eq!(a.file_name().unwrap(), "x.torrent");
-        assert_eq!(b.file_name().unwrap(), "x (2).torrent");
     }
 }

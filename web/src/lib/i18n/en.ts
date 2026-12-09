@@ -45,7 +45,7 @@ export const en = {
 
   'stats.speed': 'Upload speed',
   'stats.speedIdle': 'Seeding is stopped',
-  'stats.speedRange': 'Configured {min} – {max} per torrent',
+  'stats.speedRange': 'Global budget {min} – {max}, split across torrents',
   'stats.uploaded': 'Session upload',
   'stats.torrents': 'Torrents',
   'stats.torrentsDetail': '{active} active of {total}',
@@ -125,7 +125,8 @@ export const en = {
     'Rates and limits apply live. Changing the client or proxy takes effect at the next start.',
   'settings.minRate': 'Minimum upload rate',
   'settings.maxRate': 'Maximum upload rate',
-  'settings.rateHint': 'Per seeding torrent, randomised between these bounds (1 kB/s = 1000 bytes/s).',
+  'settings.rateHint':
+    'Bounds of the total upload speed: a random value in this range is shared across the seeding torrents, favouring swarms with more leechers (1 kB/s = 1000 bytes/s).',
   'settings.seeds': 'Simultaneous seeds',
   'settings.seedsHint': 'How many torrents are announced at the same time.',
   'settings.client': 'Emulated client',

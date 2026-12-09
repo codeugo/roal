@@ -202,6 +202,26 @@ fn summary_line(snapshot: &Snapshot) -> String {
     )
 }
 
+/// What the torrents upload, and the global budget they share (drawn between the configured
+/// rates and split by swarm weight: torrents without leechers get none of it).
+fn speed_summary(snapshot: &Snapshot) -> String {
+    let uploading: u64 = snapshot
+        .torrents
+        .iter()
+        .filter(|t| t.active)
+        .map(|t| t.speed.get())
+        .sum();
+    if snapshot.seeding {
+        format!(
+            "{} (global budget {})",
+            output::speed(uploading),
+            output::speed(snapshot.global_speed.get())
+        )
+    } else {
+        output::speed(0)
+    }
+}
+
 /// The human-readable status.
 pub(crate) fn render(
     snapshot: &Snapshot,
@@ -234,7 +254,7 @@ pub(crate) fn render(
         format!("  Client    {client}"),
         format!(
             "  Speed     {}   uploaded this session: {}",
-            output::speed(snapshot.global_speed.get()),
+            speed_summary(snapshot),
             output::bytes(snapshot.total_uploaded)
         ),
         format!(
@@ -402,6 +422,22 @@ mod tests {
         assert_eq!(s.torrents.len(), 1);
         apply(&mut s, Event::SeedingStopped);
         assert!(!s.seeding && s.client.is_none());
+    }
+
+    #[test]
+    fn speed_shows_what_is_uploaded_and_the_budget() {
+        let mut s = snapshot();
+        assert_eq!(speed_summary(&s), "0 B/s");
+        s.seeding = true;
+        s.global_speed = BytesPerSecond(150_000);
+        let mut busy = torrent("a", 1);
+        busy.active = true;
+        busy.speed = BytesPerSecond(120_000);
+        // No leechers: active, but none of the budget.
+        let mut starved = torrent("c", 3);
+        starved.active = true;
+        s.torrents.extend([busy, starved]);
+        assert_eq!(speed_summary(&s), "120 kB/s (global budget 150 kB/s)");
     }
 
     #[test]

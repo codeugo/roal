@@ -99,6 +99,9 @@ export class MockTransport implements Transport {
     proxy: null,
   };
   #activeClient = this.#config.client;
+  /** Global upload budget (bytes/s), drawn in [minUploadRate, maxUploadRate] like the engine. */
+  #budget = 0;
+  #ticksUntilRedraw = 0;
   #torrents: Torrent[] = [];
   #listeners = new Set<(msg: StreamMessage) => void>();
   #timers: ReturnType<typeof setInterval>[] = [];
@@ -150,15 +153,35 @@ export class MockTransport implements Transport {
     };
   }
 
+  /** Like the engine's snapshot: the current global budget, 0 when stopped. */
   #globalSpeed(): number {
-    return this.#torrents.reduce((s, t) => s + t.speed, 0);
+    return this.#seeding ? this.#budget : 0;
   }
 
-  #pickSpeed(t: Torrent): number {
-    if (!t.leechers) return 0;
+  /** A new random budget, as the engine draws one at start, on rate changes and every 20 min. */
+  #drawBudget(): void {
     const lo = this.#config.minUploadRate * 1000;
     const hi = this.#config.maxUploadRate * 1000;
-    return Math.round(rand(lo, hi));
+    this.#budget = Math.floor(rand(lo, hi));
+    this.#ticksUntilRedraw = 150; // 5 minutes of 2 s ticks: faster than the engine, for demos
+  }
+
+  /** JOAL's peers-aware weight (see `bandwidth.rs`): favours swarms with many leechers. */
+  static #weight(t: Torrent): number {
+    const seeders = t.seeders ?? 0;
+    const leechers = t.leechers ?? 0;
+    if (seeders === 0 || leechers === 0) return 0;
+    const ratio = leechers / (seeders + leechers);
+    return ratio * 100 * ratio * leechers;
+  }
+
+  /** Splits the budget across the active torrents by weight, like the engine. */
+  #distribute(): void {
+    const active = this.#torrents.filter((t) => t.active);
+    const total = active.reduce((s, t) => s + MockTransport.#weight(t), 0);
+    for (const t of this.#torrents) {
+      t.speed = t.active && total > 0 ? Math.floor((this.#budget * MockTransport.#weight(t)) / total) : 0;
+    }
   }
 
   #announce(t: Torrent, event: AnnounceEvent): void {
@@ -189,7 +212,6 @@ export class MockTransport implements Transport {
 
   #activate(t: Torrent): void {
     t.active = true;
-    t.speed = this.#pickSpeed(t);
     this.#announce(t, 'started');
     if (t.tracker?.startsWith('flaky')) {
       t.consecutiveFailures = 2;
@@ -225,6 +247,7 @@ export class MockTransport implements Transport {
         if (emit) this.#emit({ type: 'torrentUpdated', torrent: structuredClone(t) });
       }
     }
+    this.#distribute();
   }
 
   #doStart(emit: boolean): void {
@@ -232,6 +255,7 @@ export class MockTransport implements Transport {
     this.#seeding = true;
     this.#restartRequired = false;
     this.#activeClient = this.#config.client;
+    this.#drawBudget();
     if (emit) {
       this.#emit({
         type: 'seedingStarted',
@@ -262,13 +286,6 @@ export class MockTransport implements Transport {
     const now = Date.now();
     for (const t of this.#torrents) {
       if (!t.active) continue;
-      if (t.leechers) {
-        const lo = this.#config.minUploadRate * 1000;
-        const hi = this.#config.maxUploadRate * 1000;
-        t.speed = Math.round(Math.min(hi, Math.max(lo, t.speed + rand(-0.12, 0.12) * (hi - lo))));
-      } else {
-        t.speed = 0;
-      }
       t.uploaded += t.speed * 2;
       const next = t.nextAnnounceAt ? Date.parse(t.nextAnnounceAt) : Infinity;
       if (now >= next) {
@@ -276,6 +293,10 @@ export class MockTransport implements Transport {
         this.#emit({ type: 'torrentUpdated', torrent: structuredClone(t) });
       }
     }
+    // Announces changed the swarms; the budget is redrawn now and then.
+    this.#ticksUntilRedraw -= 1;
+    if (this.#ticksUntilRedraw <= 0) this.#drawBudget();
+    this.#distribute();
 
     // Ratio target and zero-leecher rules.
     for (const t of [...this.#torrents]) {
@@ -339,7 +360,11 @@ export class MockTransport implements Transport {
     }
     const restart =
       this.#seeding && (config.client !== this.#activeClient || config.proxy !== this.#config.proxy);
+    const ratesChanged =
+      config.minUploadRate !== this.#config.minUploadRate ||
+      config.maxUploadRate !== this.#config.maxUploadRate;
     this.#config = { ...config };
+    if (ratesChanged) this.#drawBudget();
     this.#restartRequired = restart || (this.#restartRequired && this.#seeding);
     this.#emit({ type: 'configChanged', config: { ...config }, restartRequired: this.#restartRequired });
     if (this.#seeding) this.#fillSlots(true);

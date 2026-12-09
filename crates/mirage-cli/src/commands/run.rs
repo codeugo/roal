@@ -31,9 +31,12 @@ pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
     let engine = match Engine::spawn(data.clone(), EngineOptions::default()).await {
         Ok(engine) => engine,
         Err(Error::Conflict(_)) => {
-            let detail = instance::read(&data)
-                .map(|info| format!(" (pid {}, {})", info.pid, info.url))
-                .unwrap_or_default();
+            // Without instance.json, the owner has no control endpoint: most likely the desktop
+            // app (a `mirage run` publishes the file right after taking the lock).
+            let detail = instance::read(&data).map_or_else(
+                || " (the desktop app, or `mirage run --no-control`)".to_owned(),
+                |info| format!(" (pid {}, {})", info.pid, info.url),
+            );
             return Err(Failure::new(
                 Kind::AlreadyRunning,
                 format!(

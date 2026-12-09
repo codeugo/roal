@@ -44,7 +44,7 @@ export const fr: Record<MessageKey, string> = {
 
   'stats.speed': 'Vitesse d’envoi',
   'stats.speedIdle': 'Le seed est arrêté',
-  'stats.speedRange': 'Réglé entre {min} et {max} par torrent',
+  'stats.speedRange': 'Budget global de {min} à {max}, réparti entre les torrents',
   'stats.uploaded': 'Envoyé (session)',
   'stats.torrents': 'Torrents',
   'stats.torrentsDetail': '{active} actifs sur {total}',
@@ -124,7 +124,8 @@ export const fr: Record<MessageKey, string> = {
     'Les débits et limites s’appliquent en direct. Un changement de client ou de proxy prend effet au prochain démarrage.',
   'settings.minRate': 'Débit d’envoi minimum',
   'settings.maxRate': 'Débit d’envoi maximum',
-  'settings.rateHint': 'Par torrent en seed, tiré au hasard entre ces bornes (1 ko/s = 1000 octets/s).',
+  'settings.rateHint':
+    'Bornes de la vitesse d’envoi totale : une valeur tirée au hasard dans cet intervalle est répartie entre les torrents en seed, en favorisant les essaims qui ont le plus de leechers (1 ko/s = 1000 octets/s).',
   'settings.seeds': 'Seeds simultanés',
   'settings.seedsHint': 'Nombre de torrents annoncés en même temps.',
   'settings.client': 'Client émulé',

@@ -10,6 +10,7 @@ import {
   reduce,
   torrentUploadedAt,
   totalUploadedAt,
+  uploadSpeed,
   type UiState,
 } from './reducer';
 
@@ -205,6 +206,31 @@ describe('reduce', () => {
     expect(torrentUploadedAt(t, T0 + 3000)).toBe(900);
     expect(totalUploadedAt(s, T0 + 2000)).toBe(700);
     expect(s.speedHistory.at(-1)).toEqual({ t: T0 + 1000, v: 200 });
+  });
+
+  it('shows what the torrents upload, not the unused part of the global budget', () => {
+    // A budget of 100 B/s but no torrent with a weight (e.g. no leechers): nothing is uploaded.
+    let s = synced(snapshot({ globalSpeed: 100, torrents: [torrent({ speed: 0, leechers: 0 })] }));
+    expect(uploadSpeed(s)).toBe(0);
+    expect(s.speedHistory.at(-1)).toEqual({ t: T0, v: 0 });
+    expect(totalUploadedAt(s, T0 + 5000)).toBe(0);
+
+    // Two torrents share the budget: the total is their sum; inactive torrents do not count.
+    s = synced(
+      snapshot({
+        globalSpeed: 100,
+        torrents: [
+          torrent({ speed: 60 }),
+          torrent({ infoHash: 'b'.repeat(40), speed: 39 }),
+          torrent({ infoHash: 'c'.repeat(40), active: false, speed: 0 }),
+        ],
+      }),
+    );
+    expect(uploadSpeed(s)).toBe(99);
+    s = reduce(s, { type: 'stats', globalSpeed: 100, totalUploaded: 0, torrents: [] }, T0 + 1000);
+    expect(s.speedHistory.at(-1)).toEqual({ t: T0 + 1000, v: 99 });
+    s = reduce(s, { type: 'seedingStopped' }, T0 + 2000);
+    expect(uploadSpeed(s)).toBe(0);
   });
 
   it('keeps the displayed counter monotonic across slightly late stats', () => {

@@ -1,0 +1,186 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+  pull_request:
+    paths-ignore:
+      - "**/*.md"
+      - "docs/**"
+  # Run everything by hand, on any branch (e.g. on the pull requests opened by the
+  # update-clients workflow, whose GITHUB_TOKEN-created events do not trigger CI).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+  # Pinned in .github/workflows/*.yml only; bump together.
+  NODE_VERSION: "24"
+  ACTIONLINT_VERSION: "1.7.12"
+
+jobs:
+  web:
+    name: Web UI
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run build
+      # Consumed by the Rust jobs that embed the UI (mirage-server) or need it at compile time
+      # (mirage-desktop's `tauri::generate_context!`).
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+          if-no-files-found: error
+      - run: npm run check
+      - run: npm run lint
+      - run: npm test
+
+  hygiene:
+    name: Format and workflow lint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+      - name: actionlint
+        run: |
+          bash <(curl -fsSL "https://raw.githubusercontent.com/rhysd/actionlint/v${ACTIONLINT_VERSION}/scripts/download-actionlint.bash") "$ACTIONLINT_VERSION"
+          ./actionlint -color
+
+  linux:
+    name: Clippy and tests (Linux)
+    needs: web
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Default members only (core, server, cli); the desktop app has its own job.
+      - run: cargo clippy --all-targets --locked -- -D warnings
+      - run: cargo test --locked
+      - name: Smoke test (debug binary, embedded UI)
+        run: bash .github/scripts/smoke-test.sh target/debug/mirage
+
+  # Windows and macOS build without web/dist on purpose: they exercise the placeholder-UI code
+  # path (the Linux job covers the embedded UI) and start without waiting for the web job.
+  windows:
+    name: Tests (Windows)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --locked
+
+  macos:
+    name: Tests (macOS)
+    # macOS minutes cost 10x: only on main.
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: macos
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo test --locked
+
+  desktop:
+    name: Desktop app (Linux)
+    needs: web
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            build-essential curl wget file patchelf
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: desktop-linux
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - run: cargo clippy -p mirage-desktop --all-targets --locked -- -D warnings
+      - run: cargo test -p mirage-desktop --locked
+
+  docker:
+    name: Container image (from source)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # A full Rust build inside Docker takes minutes: only when the container files changed,
+      # or on a manual run.
+      - name: Detect container changes
+        id: changes
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          changed=true
+          if [ "$EVENT" != workflow_dispatch ] && [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            if ! grep -qE '^(Dockerfile|\.dockerignore|\.github/scripts/smoke-test-image\.sh)$' <<< "$(git diff --name-only "$BASE" HEAD)"; then
+              changed=false
+            fi
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+          echo "Container files changed: $changed"
+      - if: steps.changes.outputs.changed == 'true'
+        uses: docker/setup-buildx-action@v4
+      - if: steps.changes.outputs.changed == 'true'
+        name: Build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: mirage:ci
+          cache-from: type=gha,scope=ci-docker
+          cache-to: type=gha,mode=max,scope=ci-docker
+      - if: steps.changes.outputs.changed == 'true'
+        name: Smoke test
+        run: bash .github/scripts/smoke-test-image.sh mirage:ci

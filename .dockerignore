@@ -1,0 +1,18 @@
+# Allow-list: only what the Dockerfile copies is sent to the builder.
+*
+
+!Cargo.toml
+!Cargo.lock
+!crates/
+!resources/
+!web/
+# Prebuilt binaries used by the release workflow (BINARY_SOURCE=prebuilt).
+!dist/docker/
+
+# Build outputs and local state inside the allowed directories.
+**/target/
+web/node_modules/
+web/dist/
+crates/mirage-desktop/gen/
+**/*.log
+**/.DS_Store

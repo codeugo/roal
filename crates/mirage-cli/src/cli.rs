@@ -14,12 +14,15 @@ const GLOBAL: &str = "Global options";
 
 const AFTER_HELP: &str = "\
 Data directory:
-  Defaults to the platform configuration directory (e.g. ~/.config/mirage, %APPDATA%\\mirage).
+  Defaults to the platform configuration directory (~/.config/mirage, %APPDATA%\\mirage,
+  ~/Library/Application Support/mirage), the same as the desktop app's.
   It is JOAL-compatible: `--data-dir /path/to/joal-conf` uses an existing JOAL setup as is.
 
 Management commands (status, start, stop, torrents, config) talk to the instance running on the
 data directory when there is one (found through <data-dir>/instance.json), and otherwise work on
 the data directory directly. `--url` and `--token` control a remote instance instead.
+While the desktop app runs on the data directory, `status`, `start` and `stop` are not available
+(it has no control endpoint); `torrents` and `config` changes are picked up by it live.
 
 Exit status:
   0  success

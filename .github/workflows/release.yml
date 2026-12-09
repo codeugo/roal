@@ -1,0 +1,475 @@
+name: Release
+
+# Builds every deliverable, then publishes them together:
+#
+#   prepare ──┬─────────────────────────────┐
+#   web ──────┴─► build (Linux | macOS | Windows) ─► publish
+#
+# - prepare: checks that the tag matches the workspace version; decides whether to publish.
+# - web: builds the SPA once; every build leg embeds that exact web/dist.
+# - build: per OS, the `mirage` CLI archives and the desktop installers (one runner per OS, so
+#   dependencies are compiled once per platform).
+# - publish: SHA256SUMS, multi-arch container image (from the musl binaries, no QEMU), GitHub
+#   Release. Nothing is published unless every leg succeeded.
+#
+# Manual runs (Actions > Release > Run workflow) build everything; with "dry run" (the default)
+# nothing is pushed or released. A non-dry manual run from main releases the workspace version,
+# creating its tag.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Expected version, e.g. 0.1.0 (must match the workspace version; empty = workspace version)
+        required: false
+        type: string
+      dry_run:
+        description: Dry run (build everything, publish nothing)
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  NODE_VERSION: "24"
+  # Zig drives the Linux musl cross-compilation (cargo-zigbuild); 0.17.0 is in cargo-zigbuild's
+  # CI matrix, including rustls/ring builds for aarch64.
+  ZIG_VERSION: "0.17.0"
+
+jobs:
+  prepare:
+    name: Version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: version
+        name: Resolve the version
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+          tag="v$version"
+          if [ "$EVENT" = push ]; then
+            if [ "$REF_NAME" != "$tag" ]; then
+              echo "::error::Tag $REF_NAME does not match the workspace version $version (expected $tag)."
+              exit 1
+            fi
+            publish=true
+          else
+            expected=${INPUT_VERSION#v}
+            if [ -n "$expected" ] && [ "$expected" != "$version" ]; then
+              echo "::error::Requested version $expected, but the workspace version is $version."
+              exit 1
+            fi
+            publish=false
+            if [ "$DRY_RUN" = false ]; then
+              if [ "$REF" != refs/heads/main ]; then
+                echo "::error::Publishing from a manual run is only allowed on main (this run is on $REF)."
+                exit 1
+              fi
+              if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null; then
+                echo "::error::Tag $tag already exists: releases of existing tags come from the tag push."
+                exit 1
+              fi
+              publish=true
+            fi
+          fi
+          web_version=$(python3 -c 'import json; print(json.load(open("web/package.json"))["version"])')
+          if [ "$web_version" != "$version" ]; then
+            echo "::warning::web/package.json is at $web_version, the workspace at $version."
+          fi
+          prerelease=false
+          case "$version" in *-*) prerelease=true ;; esac
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "prerelease=$prerelease"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "### Mirage $version"
+            echo "- tag: \`$tag\`"
+            echo "- prerelease: $prerelease"
+            echo "- publish: $publish"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  web:
+    name: Web UI
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: web
+      - run: npm run build
+        working-directory: web
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+          retention-days: 1
+          if-no-files-found: error
+
+  build:
+    name: Build (${{ matrix.name }})
+    needs: [prepare, web]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # No partial release is ever published: stop spending minutes as soon as a leg fails.
+      fail-fast: true
+      matrix:
+        include:
+          - name: Linux
+            # The desktop bundles link against the runner's glibc (2.39 on 24.04).
+            os: ubuntu-24.04
+            cargo: zigbuild
+            cli-targets: x86_64-unknown-linux-musl aarch64-unknown-linux-musl
+            rust-targets: x86_64-unknown-linux-musl,aarch64-unknown-linux-musl
+          - name: macOS
+            os: macos-latest
+            cargo: build
+            cli-targets: aarch64-apple-darwin x86_64-apple-darwin
+            rust-targets: aarch64-apple-darwin,x86_64-apple-darwin
+          - name: Windows
+            os: windows-latest
+            cargo: build
+            cli-targets: x86_64-pc-windows-msvc
+            rust-targets: x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+      CLI_TARGETS: ${{ matrix.cli-targets }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      # Only for the Tauri CLI (a devDependency of web/); the SPA itself comes from the artifact.
+      - run: npm ci --prefix web --no-audit --no-fund
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.rust-targets }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.name }}
+          # Caches written by tag runs are only visible to that tag: save from main only (a
+          # manual dry run on main warms the cache for the next tagged release).
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
+            build-essential curl wget file patchelf qemu-user-static
+      - if: runner.os == 'Linux'
+        uses: mlugg/setup-zig@v2
+        with:
+          version: ${{ env.ZIG_VERSION }}
+          use-cache: false
+      - if: runner.os == 'Linux'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-zigbuild
+
+      # ---------------------------------------------------------------- CLI
+      - name: Build the CLI
+        env:
+          # Self-contained Windows binary: no dependency on the Visual C++ runtime DLLs.
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          args=()
+          for target in $CLI_TARGETS; do
+            args+=(--target "$target")
+          done
+          cargo ${{ matrix.cargo }} --release --locked -p mirage-cli "${args[@]}"
+
+      - name: Check the CLI binaries
+        run: |
+          case "$RUNNER_OS" in
+            Linux)
+              for target in $CLI_TARGETS; do
+                info=$(file "target/$target/release/mirage")
+                echo "$info"
+                grep -Eq 'statically linked|static-pie linked' <<< "$info"
+              done
+              qemu-aarch64-static target/aarch64-unknown-linux-musl/release/mirage --version
+              bash .github/scripts/smoke-test.sh target/x86_64-unknown-linux-musl/release/mirage
+              ;;
+            macOS)
+              [ "$(lipo -archs target/x86_64-apple-darwin/release/mirage)" = x86_64 ]
+              bash .github/scripts/smoke-test.sh target/aarch64-apple-darwin/release/mirage
+              ;;
+            Windows)
+              exe=target/x86_64-pc-windows-msvc/release/mirage.exe
+              "$exe" --version
+              "$exe" --data-dir "$RUNNER_TEMP/mirage-check" init
+              "$exe" --data-dir "$RUNNER_TEMP/mirage-check" config show
+              "$exe" --data-dir "$RUNNER_TEMP/mirage-check" clients list >/dev/null
+              ;;
+          esac
+
+      - name: Package the CLI
+        env:
+          COPYFILE_DISABLE: "1"
+        run: |
+          mkdir -p dist staging
+          for target in $CLI_TARGETS; do
+            name="mirage-$VERSION-$target"
+            mkdir -p "staging/$name"
+            case "$target" in
+              *windows*)
+                cp "target/$target/release/mirage.exe" README.md LICENSE NOTICE "staging/$name/"
+                (cd staging && 7z a -tzip -bso0 -bsp0 "../dist/$name.zip" "$name")
+                ;;
+              *)
+                cp "target/$target/release/mirage" README.md LICENSE NOTICE "staging/$name/"
+                tar -C staging -czf "dist/$name.tar.gz" "$name"
+                ;;
+            esac
+          done
+          ls -l dist
+
+      # ------------------------------------------------------------ Desktop
+      - name: Build the desktop app
+        env:
+          # linuxdeploy (AppImage) is itself an AppImage: run it without FUSE, and do not let its
+          # old `strip` choke on binaries produced by the current toolchain.
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          NO_STRIP: "true"
+        run: |
+          # Bundle the web/dist downloaded above instead of letting Tauri rebuild it.
+          cfg="$RUNNER_TEMP/tauri-release.json"
+          if command -v cygpath >/dev/null; then cfg=$(cygpath -m "$cfg"); fi
+          echo '{"build":{"beforeBuildCommand":null}}' > "$cfg"
+          rm -rf target/release/bundle target/universal-apple-darwin/release/bundle
+          case "$RUNNER_OS" in
+            Linux) tauri_args=(--bundles "deb,rpm,appimage") ;;
+            macOS) tauri_args=(--target universal-apple-darwin --bundles "app,dmg") ;;
+            Windows)
+              # WiX (MSI) only accepts numeric versions: pre-releases ship the NSIS installer only.
+              if [ "$PRERELEASE" = true ]; then
+                tauri_args=(--bundles nsis)
+              else
+                tauri_args=(--bundles "nsis,msi")
+              fi
+              ;;
+          esac
+          npm --prefix web run tauri -- build --config "$cfg" "${tauri_args[@]}" -- --locked
+
+      - name: Collect the desktop bundles
+        run: |
+          shopt -s nullglob
+          take() { # <glob> <destination name>
+            # shellcheck disable=SC2206 # the pattern is meant to be expanded
+            local matches=($1)
+            if [ "${#matches[@]}" -ne 1 ]; then
+              echo "::error::expected exactly one file for $1, found ${#matches[@]}: ${matches[*]}"
+              exit 1
+            fi
+            cp "${matches[0]}" "dist/$2"
+          }
+          base="mirage-desktop-$VERSION"
+          case "$RUNNER_OS" in
+            Linux)
+              take 'target/release/bundle/deb/*.deb' "$base-linux-amd64.deb"
+              take 'target/release/bundle/rpm/*.rpm' "$base-linux-x86_64.rpm"
+              take 'target/release/bundle/appimage/*.AppImage' "$base-linux-amd64.AppImage"
+              ;;
+            macOS)
+              take 'target/universal-apple-darwin/release/bundle/dmg/*.dmg' "$base-macos-universal.dmg"
+              ;;
+            Windows)
+              take 'target/release/bundle/nsis/*-setup.exe' "$base-windows-x64-setup.exe"
+              if [ "$PRERELEASE" != true ]; then
+                take 'target/release/bundle/msi/*.msi' "$base-windows-x64.msi"
+              fi
+              ;;
+          esac
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.name }}
+          path: dist/*
+          retention-days: 7
+          if-no-files-found: error
+
+  publish:
+    name: Publish
+    needs: [prepare, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the release (and its tag on manual runs)
+      packages: write # push to ghcr.io
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      TAG: ${{ needs.prepare.outputs.tag }}
+      PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
+      PUBLISH: ${{ needs.prepare.outputs.publish }}
+      IMAGE: ghcr.io/${{ github.repository_owner }}/mirage
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: release
+
+      - name: Checksums
+        run: |
+          cd release
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+
+      # ------------------------------------------------------ Container image
+      - name: Stage the musl binaries for the image
+        run: |
+          for pair in amd64:x86_64 arm64:aarch64; do
+            arch=${pair%%:*}
+            triple="${pair#*:}-unknown-linux-musl"
+            mkdir -p "dist/docker/linux-$arch"
+            tar -xzf "release/mirage-$VERSION-$triple.tar.gz" -C "dist/docker/linux-$arch" \
+              --strip-components=1 "mirage-$VERSION-$triple/mirage"
+          done
+          ls -lR dist/docker
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build the image for the smoke test (amd64)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64
+          build-args: BINARY_SOURCE=prebuilt
+          load: true
+          tags: mirage:smoke
+      - name: Smoke test the image
+        run: bash .github/scripts/smoke-test-image.sh mirage:smoke
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=${{ env.VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ env.TAG }},enable=${{ env.PRERELEASE == 'false' }}
+            type=raw,value=latest,enable=${{ env.PRERELEASE == 'false' }}
+
+      - if: env.PUBLISH == 'true'
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push the image (amd64 + arm64)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          build-args: |
+            BINARY_SOURCE=prebuilt
+            VERSION=${{ env.VERSION }}
+            REVISION=${{ github.sha }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          push: ${{ env.PUBLISH == 'true' }}
+
+      # ------------------------------------------------------- GitHub Release
+      - name: Write the release notes
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          ## Install
+
+          | Platform | File |
+          |---|---|
+          | Linux x86_64 / arm64 (static CLI) | \`mirage-$VERSION-x86_64-unknown-linux-musl.tar.gz\`, \`mirage-$VERSION-aarch64-unknown-linux-musl.tar.gz\` |
+          | macOS Apple Silicon / Intel (CLI) | \`mirage-$VERSION-aarch64-apple-darwin.tar.gz\`, \`mirage-$VERSION-x86_64-apple-darwin.tar.gz\` |
+          | Windows x64 (CLI) | \`mirage-$VERSION-x86_64-pc-windows-msvc.zip\` |
+          | Desktop app, Windows | \`mirage-desktop-$VERSION-windows-x64-setup.exe\` (per-user installer)$( [ "$PRERELEASE" = true ] || printf '%s' ", \`mirage-desktop-$VERSION-windows-x64.msi\`" ) |
+          | Desktop app, macOS 11+ (universal) | \`mirage-desktop-$VERSION-macos-universal.dmg\` |
+          | Desktop app, Linux | \`.deb\`, \`.rpm\`, \`.AppImage\` |
+          | Container (amd64, arm64) | \`docker pull $IMAGE:$VERSION\` |
+
+          The CLI archives contain a single self-contained \`mirage\` binary: extract it somewhere on
+          your \`PATH\` and run \`mirage serve\` (web UI on http://127.0.0.1:8080) or \`mirage run\`
+          (headless). See the README for the details.
+
+          > [!WARNING]
+          > The binaries and installers are **not code-signed**. Windows SmartScreen will warn
+          > about an unknown publisher ("More info" > "Run anyway"). On macOS, after moving
+          > Mirage.app to Applications, clear the quarantine flag once:
+          > \`xattr -dr com.apple.quarantine /Applications/Mirage.app\`.
+
+          Verify downloads with \`SHA256SUMS\`: \`sha256sum --check --ignore-missing SHA256SUMS\`.
+          While the repository is private, \`docker login ghcr.io\` (a token with \`read:packages\`)
+          is required before pulling the image.
+
+          EOF
+          cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create the GitHub Release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          flags=(--title "Mirage $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes)
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            flags+=(--verify-tag)
+          else
+            flags+=(--target "$GITHUB_SHA")
+          fi
+          if [ "$PRERELEASE" = true ]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$TAG" "${flags[@]}" release/*
+
+      - name: Dry-run summary
+        if: env.PUBLISH != 'true'
+        run: |
+          {
+            echo "### Dry run: nothing was published"
+            echo '```'
+            ls -l release
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
