@@ -425,16 +425,6 @@ export class MockTransport implements Transport {
       this.#listeners.add(onMessage);
       onMessage({ type: 'snapshot', snapshot: this.#snapshot() });
       onStatus({ state: 'open' });
-      // A little history so the activity feed is not empty in demos.
-      onMessage({ type: 'notice', level: 'info', message: 'Loaded 96 client profiles (0 user overrides)' });
-      onMessage({
-        type: 'seedingStarted',
-        client: { file: this.#activeClient, userAgent: userAgentOf(this.#activeClient) },
-      });
-      for (const t of this.#torrents.filter((x) => x.active)) {
-        onMessage({ type: 'torrentUpdated', torrent: { ...structuredClone(t), lastAnnounce: null } });
-        onMessage({ type: 'torrentUpdated', torrent: structuredClone(t) });
-      }
     });
     return () => {
       live = false;

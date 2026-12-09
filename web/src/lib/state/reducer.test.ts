@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import type { Snapshot, Torrent } from '../api/types';
 import {
-  ACTIVITY_LIMIT,
   INTERPOLATION_HORIZON_MS,
-  SPEED_WINDOW_MS,
   initialState,
   interpolate,
+  isFailing,
   nextFloor,
   reduce,
   torrentUploadedAt,
@@ -91,6 +90,18 @@ describe('nextFloor', () => {
   });
 });
 
+describe('isFailing', () => {
+  it('looks at the last announce and the failure count', () => {
+    expect(isFailing(torrent())).toBe(false);
+    expect(isFailing(torrent({ consecutiveFailures: 2 }))).toBe(true);
+    expect(
+      isFailing(
+        torrent({ lastAnnounce: { at: '2026-12-09T10:00:00Z', event: 'none', ok: false, error: 'x' } }),
+      ),
+    ).toBe(true);
+  });
+});
+
 describe('reduce', () => {
   it('applies a snapshot', () => {
     const s = synced();
@@ -98,14 +109,6 @@ describe('reduce', () => {
     expect(s.seeding).toBe(true);
     expect(s.torrents).toHaveLength(1);
     expect(s.torrents[0]!.sampledAt).toBe(T0);
-    expect(s.speedHistory).toEqual([{ t: T0, v: 100 }]);
-  });
-
-  it('keeps the activity log across re-sync snapshots', () => {
-    let s = synced();
-    s = reduce(s, { type: 'notice', level: 'info', message: 'hello' }, T0 + 1);
-    s = reduce(s, { type: 'snapshot', snapshot: snapshot() }, T0 + 2);
-    expect(s.activity).toHaveLength(1);
   });
 
   it('handles seeding start / stop', () => {
@@ -114,14 +117,12 @@ describe('reduce', () => {
     expect(s.seeding).toBe(true);
     expect(s.client?.userAgent).toBe('X/1');
     expect(s.restartRequired).toBe(false);
-    expect(s.activity[0]!.kind).toBe('seedingStarted');
 
     s = reduce(s, { type: 'seedingStopped' }, T0 + 2);
     expect(s.seeding).toBe(false);
     expect(s.client).toBeNull();
-    expect(s.globalSpeed).toBe(0);
+    expect(uploadSpeed(s)).toBe(0);
     expect(s.torrents.every((t) => !t.active && t.speed === 0 && t.nextAnnounceAt === null)).toBe(true);
-    expect(s.speedHistory.at(-1)).toEqual({ t: T0 + 2, v: 0 });
   });
 
   it('applies config and client list changes', () => {
@@ -139,52 +140,23 @@ describe('reduce', () => {
     const other = torrent({ infoHash: 'b'.repeat(40), name: 'debian.iso' });
     s = reduce(s, { type: 'torrentAdded', torrent: other }, T0 + 1);
     expect(s.torrents).toHaveLength(2);
-    expect(s.activity[0]).toMatchObject({ kind: 'torrentAdded', subject: 'debian.iso' });
-    // Replayed / duplicated add is treated as an update: no duplicate row, no duplicate log.
-    s = reduce(s, { type: 'torrentAdded', torrent: other }, T0 + 2);
+    // Replayed / duplicated add is treated as an update: no duplicate row.
+    s = reduce(s, { type: 'torrentAdded', torrent: { ...other, seeders: 99 } }, T0 + 2);
     expect(s.torrents).toHaveLength(2);
-    expect(s.activity).toHaveLength(1);
-  });
-
-  it('logs failed and recovered announces', () => {
-    let s = synced();
-    const failed = torrent({
-      lastAnnounce: { at: '2026-12-09T10:30:00Z', event: 'none', ok: false, error: 'timeout' },
-      consecutiveFailures: 1,
-    });
-    s = reduce(s, { type: 'torrentUpdated', torrent: failed }, T0 + 1);
-    expect(s.activity[0]).toMatchObject({ kind: 'announceFailed', level: 'error', detail: 'timeout' });
-
-    // Same announce re-sent: nothing new.
-    s = reduce(s, { type: 'torrentUpdated', torrent: failed }, T0 + 2);
-    expect(s.activity).toHaveLength(1);
-
-    const ok = torrent({
-      lastAnnounce: { at: '2026-12-09T10:31:00Z', event: 'none', ok: true, error: null },
-    });
-    s = reduce(s, { type: 'torrentUpdated', torrent: ok }, T0 + 3);
-    expect(s.activity[0]).toMatchObject({ kind: 'announceRecovered', level: 'success' });
-
-    // Routine successful announce: not logged.
-    const routine = torrent({
-      lastAnnounce: { at: '2026-12-09T11:01:00Z', event: 'none', ok: true, error: null },
-    });
-    s = reduce(s, { type: 'torrentUpdated', torrent: routine }, T0 + 4);
-    expect(s.activity).toHaveLength(2);
+    expect(s.torrents[1]!.seeders).toBe(99);
   });
 
   it('removes torrents and ignores unknown removals', () => {
     let s = synced();
+    const before = s;
     s = reduce(s, { type: 'torrentRemoved', infoHash: 'f'.repeat(40), name: 'x', reason: 'deleted' }, T0 + 1);
-    expect(s.torrents).toHaveLength(1);
-    expect(s.activity).toHaveLength(0);
+    expect(s).toBe(before);
     s = reduce(
       s,
       { type: 'torrentRemoved', infoHash: 'a'.repeat(40), name: 'ubuntu.iso', reason: 'ratioReached' },
       T0 + 2,
     );
     expect(s.torrents).toHaveLength(0);
-    expect(s.activity[0]).toMatchObject({ kind: 'torrentRemoved', level: 'success', reason: 'ratioReached' });
   });
 
   it('applies stats and interpolates between them', () => {
@@ -205,14 +177,12 @@ describe('reduce', () => {
     expect(torrentUploadedAt(t, T0 + 1000)).toBe(500);
     expect(torrentUploadedAt(t, T0 + 3000)).toBe(900);
     expect(totalUploadedAt(s, T0 + 2000)).toBe(700);
-    expect(s.speedHistory.at(-1)).toEqual({ t: T0 + 1000, v: 200 });
   });
 
   it('shows what the torrents upload, not the unused part of the global budget', () => {
     // A budget of 100 B/s but no torrent with a weight (e.g. no leechers): nothing is uploaded.
     let s = synced(snapshot({ globalSpeed: 100, torrents: [torrent({ speed: 0, leechers: 0 })] }));
     expect(uploadSpeed(s)).toBe(0);
-    expect(s.speedHistory.at(-1)).toEqual({ t: T0, v: 0 });
     expect(totalUploadedAt(s, T0 + 5000)).toBe(0);
 
     // Two torrents share the budget: the total is their sum; inactive torrents do not count.
@@ -227,8 +197,6 @@ describe('reduce', () => {
       }),
     );
     expect(uploadSpeed(s)).toBe(99);
-    s = reduce(s, { type: 'stats', globalSpeed: 100, totalUploaded: 0, torrents: [] }, T0 + 1000);
-    expect(s.speedHistory.at(-1)).toEqual({ t: T0 + 1000, v: 99 });
     s = reduce(s, { type: 'seedingStopped' }, T0 + 2000);
     expect(uploadSpeed(s)).toBe(0);
   });
@@ -249,25 +217,9 @@ describe('reduce', () => {
     expect(torrentUploadedAt(s.torrents[0]!, T0 + 4000)).toBeGreaterThanOrEqual(shownBefore);
   });
 
-  it('bounds the activity log and the speed history', () => {
-    let s = synced();
-    for (let i = 0; i < ACTIVITY_LIMIT + 50; i++) {
-      s = reduce(s, { type: 'notice', level: 'warning', message: `n${i}` }, T0 + i);
-    }
-    expect(s.activity).toHaveLength(ACTIVITY_LIMIT);
-    expect(s.activity[0]!.subject).toBe(`n${ACTIVITY_LIMIT + 49}`);
-
-    for (let i = 1; i <= 400; i++) {
-      s = reduce(s, { type: 'stats', globalSpeed: i, totalUploaded: 0, torrents: [] }, T0 + i * 2000);
-    }
-    const last = s.speedHistory.at(-1)!;
-    const first = s.speedHistory[0]!;
-    expect(last.t - s.speedHistory[1]!.t).toBeLessThanOrEqual(SPEED_WINDOW_MS);
-    expect(first.t).toBeLessThanOrEqual(last.t - SPEED_WINDOW_MS);
-  });
-
-  it('ignores unknown event types', () => {
+  it('leaves the state alone on notices and unknown event types', () => {
     const s = synced();
+    expect(reduce(s, { type: 'notice', level: 'warning', message: 'hello' }, T0 + 1)).toBe(s);
     // @ts-expect-error — forward compatibility with newer servers
     expect(reduce(s, { type: 'somethingNew' }, T0 + 1)).toBe(s);
   });

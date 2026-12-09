@@ -2,19 +2,25 @@ import {
   ApiError,
   createTransport,
   TOKEN_STORAGE_KEY,
-  type AppInfo,
   type Config,
   type ConnectionStatus,
   type StreamMessage,
   type Transport,
   type TransportKind,
 } from '../api';
-import { t, type MessageKey } from '../i18n/index.svelte';
-import { prefs } from '../prefs.svelte';
-import { toasts } from '../toasts.svelte';
+import { t, tn, type MessageKey } from '../i18n/index.svelte';
 import { initialState, reduce, type UiState } from './reducer';
 
 export type Phase = 'init' | 'auth' | 'app';
+
+/** An error shown in the message area under the toolbar until dismissed. */
+export interface Message {
+  id: number;
+  text: string;
+}
+
+/** How long a transient notice stays in the status bar. */
+const NOTICE_MS = 8000;
 
 function readToken(): string | null {
   try {
@@ -33,7 +39,7 @@ function writeToken(token: string | null): void {
   }
 }
 
-/** `#token=...` in the URL fragment (first load only), stripped from the address bar. */
+/** `#token=...` in the URL fragment, stripped from the address bar. */
 function takeTokenFromHash(): string | null {
   const hash = window.location.hash.replace(/^#/, '');
   if (!hash) return null;
@@ -58,19 +64,18 @@ class AppStore {
   kind = $state<TransportKind | null>(null);
   connection = $state<ConnectionStatus>({ state: 'connecting' });
   ui = $state.raw<UiState>(initialState());
-  /** Shared clock driving countdowns and interpolated counters. */
+  /** Shared 1 Hz clock driving the interpolated counters and countdowns. */
   now = $state(Date.now());
   busy = $state<'starting' | 'stopping' | null>(null);
   authMessage = $state<{ key: MessageKey; detail?: string } | null>(null);
-  appInfo = $state<AppInfo | null>(null);
+  messages = $state<Message[]>([]);
+  notice = $state<string | null>(null);
 
   #transport: Transport | null = null;
   #token: string | null = null;
   #unsubscribe: (() => void) | null = null;
-
-  get transport(): Transport | null {
-    return this.#transport;
-  }
+  #nextMessage = 1;
+  #noticeTimer: ReturnType<typeof setTimeout> | undefined;
 
   async init(): Promise<void> {
     const fromHash = takeTokenFromHash();
@@ -80,7 +85,7 @@ class AppStore {
     const transport = await createTransport(() => this.#token);
     this.#transport = transport;
     this.kind = transport.kind;
-    this.#startClock();
+    setInterval(() => (this.now = Date.now()), 1000);
 
     // A `#token=` link opened in an already-loaded tab only changes the fragment.
     window.addEventListener('hashchange', () => {
@@ -98,46 +103,6 @@ class AppStore {
     }
     this.phase = 'app';
     this.#connect();
-    this.#wireDesktop(transport);
-    if (transport.getAppInfo) {
-      transport
-        .getAppInfo()
-        .then((info) => (this.appInfo = info))
-        .catch(() => {});
-    }
-  }
-
-  /** Desktop shell niceties: the native title bar follows the theme, Ctrl/Cmd+Q quits. */
-  #wireDesktop(transport: Transport): void {
-    if (transport.setWindowTheme) {
-      const setWindowTheme = transport.setWindowTheme.bind(transport);
-      $effect.root(() => {
-        $effect(() => {
-          const theme = prefs.theme;
-          setWindowTheme(theme === 'system' ? null : theme).catch(() => {});
-        });
-      });
-    }
-    if (transport.quit) {
-      const quit = transport.quit.bind(transport);
-      window.addEventListener('keydown', (e) => {
-        if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'q') {
-          e.preventDefault();
-          quit().catch(() => {});
-        }
-      });
-    }
-  }
-
-  #startClock(): void {
-    $effect.root(() => {
-      $effect(() => {
-        // Smooth ticking while bytes flow, 1 Hz otherwise (countdowns) or with reduced motion.
-        const period = this.ui.seeding && !prefs.reducedMotion ? 250 : 1000;
-        const id = setInterval(() => (this.now = Date.now()), period);
-        return () => clearInterval(id);
-      });
-    });
   }
 
   #connect(): void {
@@ -157,7 +122,26 @@ class AppStore {
     const now = Date.now();
     this.now = now;
     this.ui = reduce(this.ui, msg, now);
-    if (msg.type === 'notice' && msg.level !== 'info') toasts.push(msg.level, msg.message);
+    if (msg.type === 'notice') {
+      if (msg.level === 'error') this.error(msg.message);
+      else this.flash(msg.message);
+    }
+  }
+
+  /** Shows `text` in the status bar for a few seconds. */
+  flash(text: string): void {
+    clearTimeout(this.#noticeTimer);
+    this.notice = text;
+    this.#noticeTimer = setTimeout(() => (this.notice = null), NOTICE_MS);
+  }
+
+  /** Adds an error to the message area (kept until dismissed). */
+  error(text: string): void {
+    this.messages = [...this.messages, { id: this.#nextMessage++, text }].slice(-20);
+  }
+
+  dismiss(id?: number): void {
+    this.messages = id === undefined ? [] : this.messages.filter((m) => m.id !== id);
   }
 
   /** Validates a token against the server, then stores it and goes live. */
@@ -191,6 +175,8 @@ class AppStore {
     this.#token = null;
     writeToken(null);
     this.ui = initialState();
+    this.messages = [];
+    this.notice = null;
     this.connection = { state: 'closed' };
     this.authMessage = reason ? { key: reason } : null;
     if (this.kind === 'http') this.phase = 'auth';
@@ -200,45 +186,26 @@ class AppStore {
     this.#connect();
   }
 
-  /** Normalises an error, signs out on 401, and returns it for display. */
+  /** Normalises an error and signs out on 401. */
   #fail(err: unknown): ApiError {
     const e = ApiError.from(err);
     if (e.unauthorized && this.kind === 'http') this.signOut('auth.expired');
     return e;
   }
 
-  async start(): Promise<void> {
-    if (!this.#transport || this.busy) return;
-    this.busy = 'starting';
+  async toggleSeeding(): Promise<void> {
+    const transport = this.#transport;
+    if (!transport || this.busy) return;
+    const starting = !this.ui.seeding;
+    this.busy = starting ? 'starting' : 'stopping';
     try {
-      await this.#transport.startSeeding();
+      await (starting ? transport.startSeeding() : transport.stopSeeding());
     } catch (err) {
-      toasts.push('error', t('error.startFailed', { message: this.#fail(err).message }));
+      const message = this.#fail(err).message;
+      this.error(t(starting ? 'error.startFailed' : 'error.stopFailed', { message }));
     } finally {
       this.busy = null;
     }
-  }
-
-  async stop(): Promise<void> {
-    if (!this.#transport || this.busy) return;
-    this.busy = 'stopping';
-    try {
-      await this.#transport.stopSeeding();
-    } catch (err) {
-      toasts.push('error', t('error.stopFailed', { message: this.#fail(err).message }));
-    } finally {
-      this.busy = null;
-    }
-  }
-
-  toggleSeeding(): Promise<void> {
-    return this.ui.seeding ? this.stop() : this.start();
-  }
-
-  /** Stop + start, to apply a pending client / proxy change. */
-  async restart(): Promise<void> {
-    await this.stop();
-    await this.start();
   }
 
   /** Throws `ApiError` so the settings form can show server errors inline. */
@@ -257,70 +224,43 @@ class AppStore {
     const transport = this.#transport;
     if (!transport || files.length === 0) return;
     const accepted = files.filter(isTorrentFile);
-    for (const f of files)
-      if (!isTorrentFile(f)) toasts.push('warning', t('add.notTorrent', { name: f.name }));
+    for (const f of files) if (!isTorrentFile(f)) this.error(t('add.notTorrent', { name: f.name }));
     if (accepted.length === 0) return;
     const results = await transport.addTorrents(accepted);
+    let added = 0;
     for (const r of results) {
       if (r.ok) {
         this.#onMessage({ type: 'torrentAdded', torrent: r.torrent });
-        toasts.push('success', t('add.added', { name: r.torrent.name }));
+        added++;
       } else {
         if (r.error.unauthorized) {
           this.#fail(r.error);
           return;
         }
-        toasts.push('error', t('add.failed', { name: r.name, message: r.error.message }));
+        this.error(t('add.failed', { name: r.name, message: r.error.message }));
       }
     }
+    if (added > 0) this.flash(tn('add.done', added));
   }
 
-  async addPaths(paths: string[]): Promise<void> {
+  /** Removes the torrents one by one; returns the info hashes actually removed. */
+  async remove(torrents: { infoHash: string; name: string }[]): Promise<string[]> {
     const transport = this.#transport;
-    if (!transport?.addTorrentPaths || paths.length === 0) return;
-    const torrentPaths = paths.filter((p) => /\.torrent$/i.test(p));
-    for (const p of paths) {
-      if (!/\.torrent$/i.test(p))
-        toasts.push('warning', t('add.notTorrent', { name: p.split(/[\\/]/).pop() ?? p }));
-    }
-    // One call per path so that every file gets its own outcome.
-    for (const path of torrentPaths) {
-      const name = path.split(/[\\/]/).pop() ?? path;
+    if (!transport) return [];
+    const removed: string[] = [];
+    for (const { infoHash, name } of torrents) {
       try {
-        const added = await transport.addTorrentPaths([path]);
-        for (const torrent of added) {
-          this.#onMessage({ type: 'torrentAdded', torrent });
-          toasts.push('success', t('add.added', { name: torrent.name }));
-        }
+        await transport.removeTorrent(infoHash);
+        this.#onMessage({ type: 'torrentRemoved', infoHash, name, reason: 'deleted' });
+        removed.push(infoHash);
       } catch (err) {
-        toasts.push('error', t('add.failed', { name, message: this.#fail(err).message }));
+        const e = this.#fail(err);
+        if (e.unauthorized) break;
+        this.error(t('remove.failed', { name, message: e.message }));
       }
     }
-  }
-
-  async remove(infoHash: string, name: string): Promise<boolean> {
-    if (!this.#transport) return false;
-    try {
-      await this.#transport.removeTorrent(infoHash);
-      this.#onMessage({ type: 'torrentRemoved', infoHash, name, reason: 'deleted' });
-      toasts.push('info', t('remove.done', { name }));
-      return true;
-    } catch (err) {
-      toasts.push('error', t('remove.failed', { name, message: this.#fail(err).message }));
-      return false;
-    }
-  }
-
-  clearActivity(): void {
-    this.ui = { ...this.ui, activity: [] };
-  }
-
-  async openDataDir(): Promise<void> {
-    try {
-      await this.#transport?.openDataDir?.();
-    } catch (err) {
-      toasts.push('error', t('error.generic', { message: this.#fail(err).message }));
-    }
+    if (removed.length > 0) this.flash(tn('remove.done', removed.length));
+    return removed;
   }
 }
 

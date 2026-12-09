@@ -1,17 +1,20 @@
-import { parseTime } from '../format';
 import { isFailing, type TorrentEntry } from './reducer';
 
-export type TorrentStatus = 'failing' | 'active' | 'queued' | 'idle';
+/**
+ * - `failing`: the last announce failed (the Status column shows the tracker's error);
+ * - `seeding`: announced right now;
+ * - `queued`: seeding is on but this torrent waits for a free slot;
+ * - `stopped`: seeding is off.
+ */
+export type TorrentStatus = 'failing' | 'seeding' | 'queued' | 'stopped';
 
-/** `idle` = not seeding at all; `queued` = seeding but this torrent waits for a slot. */
 export function torrentStatus(t: TorrentEntry, seeding: boolean): TorrentStatus {
+  if (!seeding) return 'stopped';
   if (isFailing(t)) return 'failing';
-  if (t.active) return 'active';
-  return seeding ? 'queued' : 'idle';
+  return t.active ? 'seeding' : 'queued';
 }
 
-export type SortKey =
-  'name' | 'status' | 'size' | 'speed' | 'uploaded' | 'ratio' | 'peers' | 'lastAnnounce' | 'nextAnnounce';
+export type SortKey = 'name' | 'status' | 'speed' | 'uploaded' | 'peers';
 
 export type SortDir = 'asc' | 'desc';
 
@@ -20,9 +23,7 @@ export interface SortSpec {
   dir: SortDir;
 }
 
-export type StatusFilter = 'all' | 'active' | 'queued' | 'failing';
-
-const STATUS_RANK: Record<TorrentStatus, number> = { failing: 0, active: 1, queued: 2, idle: 3 };
+const STATUS_RANK: Record<TorrentStatus, number> = { failing: 0, seeding: 1, queued: 2, stopped: 3 };
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
@@ -30,14 +31,20 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'bas
 export const DEFAULT_DIR: Record<SortKey, SortDir> = {
   name: 'asc',
   status: 'asc',
-  size: 'desc',
   speed: 'desc',
   uploaded: 'desc',
-  ratio: 'desc',
   peers: 'desc',
-  lastAnnounce: 'desc',
-  nextAnnounce: 'asc',
 };
+
+export function isSortSpec(value: unknown): value is SortSpec {
+  const v = value as SortSpec | null;
+  return (
+    typeof v === 'object' &&
+    v !== null &&
+    Object.hasOwn(DEFAULT_DIR, v.key) &&
+    (v.dir === 'asc' || v.dir === 'desc')
+  );
+}
 
 function nullsLast(a: number | null, b: number | null, dir: number): number {
   if (a === null && b === null) return 0;
@@ -46,6 +53,7 @@ function nullsLast(a: number | null, b: number | null, dir: number): number {
   return (a - b) * dir;
 }
 
+/** Sorted copy; ties are broken by name then info hash so the order is stable across updates. */
 export function sortTorrents(
   list: readonly TorrentEntry[],
   spec: SortSpec,
@@ -54,20 +62,12 @@ export function sortTorrents(
   const dir = spec.dir === 'asc' ? 1 : -1;
   const key = (t: TorrentEntry): number | null => {
     switch (spec.key) {
-      case 'size':
-        return t.size;
       case 'speed':
-        return t.speed;
+        return t.active ? t.speed : null;
       case 'uploaded':
         return t.uploaded;
-      case 'ratio':
-        return t.size > 0 ? t.uploaded / t.size : 0;
       case 'peers':
         return t.seeders === null && t.leechers === null ? null : (t.leechers ?? 0) * 1e7 + (t.seeders ?? 0);
-      case 'lastAnnounce':
-        return parseTime(t.lastAnnounce?.at);
-      case 'nextAnnounce':
-        return parseTime(t.nextAnnounceAt);
       case 'status':
         return STATUS_RANK[torrentStatus(t, seeding)];
       default:
@@ -86,36 +86,4 @@ export function sortTorrents(
     return collator.compare(a.t.name, b.t.name) * dir || a.t.infoHash.localeCompare(b.t.infoHash);
   });
   return decorated.map((d) => d.t);
-}
-
-export function filterTorrents(
-  list: readonly TorrentEntry[],
-  query: string,
-  status: StatusFilter,
-  seeding: boolean,
-): TorrentEntry[] {
-  const q = query.trim().toLowerCase();
-  return list.filter((t) => {
-    if (status !== 'all') {
-      const st = torrentStatus(t, seeding);
-      if (status === 'queued' ? st !== 'queued' && st !== 'idle' : st !== status) return false;
-    }
-    if (!q) return true;
-    return (
-      t.name.toLowerCase().includes(q) ||
-      (t.tracker?.toLowerCase().includes(q) ?? false) ||
-      t.infoHash.startsWith(q) ||
-      (t.lastAnnounce?.error?.toLowerCase().includes(q) ?? false)
-    );
-  });
-}
-
-export function statusCounts(list: readonly TorrentEntry[], seeding: boolean): Record<StatusFilter, number> {
-  const counts: Record<StatusFilter, number> = { all: list.length, active: 0, queued: 0, failing: 0 };
-  for (const t of list) {
-    const st = torrentStatus(t, seeding);
-    if (st === 'idle') counts.queued++;
-    else counts[st]++;
-  }
-  return counts;
 }

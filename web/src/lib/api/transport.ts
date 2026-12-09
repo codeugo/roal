@@ -1,16 +1,6 @@
-import type {
-  ApiErrorBody,
-  AppInfo,
-  Config,
-  DesktopSettings,
-  ErrorCode,
-  Snapshot,
-  StreamMessage,
-  Torrent,
-  WindowTheme,
-} from './types';
+import type { ApiErrorBody, Config, ErrorCode, Snapshot, StreamMessage, Torrent } from './types';
 
-export type TransportKind = 'http' | 'tauri' | 'mock';
+export type TransportKind = 'http' | 'mock';
 
 /**
  * - `connecting`: first connection attempt in progress.
@@ -71,12 +61,6 @@ export function isErrorBody(value: unknown): value is ApiErrorBody {
   );
 }
 
-/** Native drag-and-drop of OS files (desktop only: the webview swallows HTML5 file drops). */
-export interface NativeDropHandlers {
-  onHover(active: boolean): void;
-  onDrop(paths: string[]): void;
-}
-
 export interface Transport {
   readonly kind: TransportKind;
 
@@ -100,18 +84,6 @@ export interface Transport {
     onMessage: (msg: StreamMessage) => void,
     onStatus: (status: ConnectionStatus) => void,
   ): () => void;
-
-  // Optional, desktop-only niceties.
-  addTorrentPaths?(paths: string[]): Promise<Torrent[]>;
-  openDataDir?(): Promise<void>;
-  getAppInfo?(): Promise<AppInfo>;
-  listenNativeDrop?(handlers: NativeDropHandlers): Promise<() => void>;
-  getDesktopSettings?(): Promise<DesktopSettings>;
-  setDesktopSettings?(settings: DesktopSettings): Promise<DesktopSettings>;
-  /** Native title bar theme (`null`: follow the OS, which also drives `prefers-color-scheme`). */
-  setWindowTheme?(theme: WindowTheme | null): Promise<void>;
-  /** Quits the desktop app gracefully (Ctrl/Cmd+Q). */
-  quit?(): Promise<void>;
 }
 
 export type AddTorrentResult =

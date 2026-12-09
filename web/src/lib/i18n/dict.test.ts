@@ -18,15 +18,15 @@ describe('translate', () => {
   it('interpolates params and keeps unknown placeholders', () => {
     expect(interpolate('Hello {name}', { name: 'Ada' })).toBe('Hello Ada');
     expect(interpolate('Hello {name}', {})).toBe('Hello {name}');
-    expect(translate('fr', 'add.added', { name: 'x.torrent' })).toBe('x.torrent ajouté');
+    expect(translate('fr', 'add.notTorrent', { name: 'x.txt' })).toBe('x.txt n’est pas un fichier .torrent.');
   });
 
   it('picks plural forms per locale', () => {
-    expect(translatePlural('en', 'list.count', 1)).toBe('1 torrent');
-    expect(translatePlural('en', 'list.count', 0)).toBe('0 torrents');
+    expect(translatePlural('en', 'bar.count', 1)).toBe('1 torrent');
+    expect(translatePlural('en', 'bar.count', 0)).toBe('0 torrents');
     // French treats 0 and 1 as singular.
-    expect(translatePlural('fr', 'list.failures', 0)).toBe('0 échec');
-    expect(translatePlural('fr', 'list.failures', 3)).toBe('3 échecs');
+    expect(translatePlural('fr', 'add.done', 0)).toBe('0 torrent ajouté');
+    expect(translatePlural('fr', 'add.done', 3)).toBe('3 torrents ajoutés');
   });
 });
 

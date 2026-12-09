@@ -1,26 +1,33 @@
 <script lang="ts">
   import { app } from './lib/state/app.svelte';
-  import type { TorrentEntry } from './lib/state/reducer';
+  import { EMPTY_SELECTION, prune, type Selection } from './lib/state/selection';
   import { t } from './lib/i18n/index.svelte';
-  import Header from './lib/components/Header.svelte';
-  import StatsOverview from './lib/components/StatsOverview.svelte';
-  import TorrentList from './lib/components/TorrentList.svelte';
-  import ActivityFeed from './lib/components/ActivityFeed.svelte';
-  import SettingsDrawer from './lib/components/SettingsDrawer.svelte';
-  import ConfirmDialog from './lib/components/ConfirmDialog.svelte';
-  import DropZone from './lib/components/DropZone.svelte';
-  import Toasts from './lib/components/Toasts.svelte';
   import TokenScreen from './lib/components/TokenScreen.svelte';
-  import Logo from './lib/components/Logo.svelte';
-  import Icon from './lib/components/Icon.svelte';
+  import Toolbar from './lib/components/Toolbar.svelte';
+  import TorrentTable from './lib/components/TorrentTable.svelte';
+  import StatusBar from './lib/components/StatusBar.svelte';
+  import SettingsDialog from './lib/components/SettingsDialog.svelte';
+  import ConfirmRemove from './lib/components/ConfirmRemove.svelte';
 
+  let selection = $state.raw<Selection>(EMPTY_SELECTION);
   let settingsOpen = $state(false);
-  let pendingRemoval = $state<TorrentEntry | null>(null);
-  let removing = $state(false);
+  let pendingRemoval = $state.raw<{ infoHash: string; name: string }[]>([]);
   let fileInput = $state<HTMLInputElement>();
+  let dropping = $state(false);
   let slow = $state(false);
 
-  const lost = $derived(app.ui.synced && app.connection.state === 'reconnecting');
+  const ready = $derived(app.phase === 'app' && app.ui.synced);
+  const selected = $derived(app.ui.torrents.filter((tr) => selection.selected.has(tr.infoHash)));
+  const lost = $derived(ready && app.connection.state === 'reconnecting');
+  const retryIn = $derived(
+    app.connection.retryAt ? Math.max(0, Math.ceil((app.connection.retryAt - app.now) / 1000)) : 0,
+  );
+
+  // Forget the selection of torrents that are gone.
+  $effect(() => {
+    const present = new Set(app.ui.torrents.map((tr) => tr.infoHash));
+    selection = prune(selection, present);
+  });
 
   // "Still trying…" hint if the first snapshot takes long.
   $effect(() => {
@@ -32,8 +39,14 @@
     return () => clearTimeout(id);
   });
 
-  function browse() {
-    fileInput?.click();
+  function askRemove() {
+    if (selected.length > 0) pendingRemoval = selected.map(({ infoHash, name }) => ({ infoHash, name }));
+  }
+
+  async function confirmRemove() {
+    const targets = pendingRemoval;
+    pendingRemoval = [];
+    await app.remove(targets);
   }
 
   function onFiles(e: Event) {
@@ -43,184 +56,141 @@
     void app.addFiles(files);
   }
 
-  async function confirmRemove() {
-    const target = pendingRemoval;
-    if (!target) return;
-    removing = true;
-    await app.remove(target.infoHash, target.name);
-    removing = false;
-    pendingRemoval = null;
+  // ---- Dropping files anywhere on the page ----
+  let dragDepth = 0;
+
+  function hasFiles(e: DragEvent): boolean {
+    return e.dataTransfer?.types.includes('Files') ?? false;
   }
 
-  const retryIn = $derived(
-    app.connection.retryAt ? Math.max(0, Math.ceil((app.connection.retryAt - app.now) / 1000)) : 0,
-  );
+  function canDrop(): boolean {
+    return ready && !settingsOpen && pendingRemoval.length === 0;
+  }
+
+  function onDragEnter(e: DragEvent) {
+    if (!hasFiles(e) || !canDrop()) return;
+    e.preventDefault();
+    dragDepth++;
+    dropping = true;
+  }
+
+  function onDragOver(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = canDrop() ? 'copy' : 'none';
+  }
+
+  function onDragLeave(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) dropping = false;
+  }
+
+  function onDrop(e: DragEvent) {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth = 0;
+    dropping = false;
+    if (canDrop()) void app.addFiles(Array.from(e.dataTransfer?.files ?? []));
+  }
 </script>
+
+<svelte:window ondragenter={onDragEnter} ondragover={onDragOver} ondragleave={onDragLeave} ondrop={onDrop} />
 
 {#if app.phase === 'auth'}
   <TokenScreen />
-{:else if app.phase === 'app' && app.ui.synced}
-  <a class="skip-link" href="#torrents">{t('app.skip')}</a>
-  <Header onSettings={() => (settingsOpen = true)} onAdd={browse} />
+{:else if ready}
+  <div class="window">
+    <Toolbar
+      selectedCount={selected.length}
+      onAdd={() => fileInput?.click()}
+      onRemove={askRemove}
+      onSettings={() => (settingsOpen = true)}
+    />
 
-  {#if lost}
-    <div class="banner" role="status">
-      <Icon name="alert" size={15} />
-      <span>{t('conn.lost')}</span>
-      {#if retryIn > 0}<span class="banner-retry num">
-          {t('conn.reconnectingIn', { seconds: retryIn })}
-        </span>{/if}
-      <button class="btn btn-sm" type="button" onclick={() => app.retryNow()}>{t('conn.retryNow')}</button>
-    </div>
-  {/if}
+    {#if lost || app.messages.length > 0}
+      <div class="messages">
+        {#if lost}
+          <p class="message">
+            <span class="text">{t('conn.reconnectingIn', { seconds: retryIn })}</span>
+            <button type="button" onclick={() => app.retryNow()}>{t('conn.retryNow')}</button>
+          </p>
+        {/if}
+        {#if app.messages.length > 0}
+          <div class="message" role="alert">
+            <ul class="text">
+              {#each app.messages as m (m.id)}<li class="error">{m.text}</li>{/each}
+            </ul>
+            <button type="button" onclick={() => app.dismiss()}>{t('common.dismiss')}</button>
+          </div>
+        {/if}
+      </div>
+    {/if}
 
-  <main class="dashboard" class:stale={lost}>
-    <div class="area-overview"><StatsOverview /></div>
-    <div class="area-activity"><ActivityFeed /></div>
-    <div class="area-list">
-      <TorrentList onRemove={(tr) => (pendingRemoval = tr)} onBrowse={browse} />
-    </div>
-  </main>
+    <TorrentTable bind:selection {dropping} onRemove={askRemove} />
+    <StatusBar {dropping} />
+  </div>
 
-  <SettingsDrawer open={settingsOpen} onClose={() => (settingsOpen = false)} />
-  <ConfirmDialog
-    open={pendingRemoval !== null}
-    title={t('remove.title')}
-    body={t('remove.body', { name: pendingRemoval?.name ?? '' })}
-    confirmLabel={t('remove.confirm')}
-    cancelLabel={t('remove.cancel')}
-    busy={removing}
-    onConfirm={confirmRemove}
-    onCancel={() => (pendingRemoval = null)}
+  <SettingsDialog open={settingsOpen} onClose={() => (settingsOpen = false)} />
+  <ConfirmRemove targets={pendingRemoval} onConfirm={confirmRemove} onClose={() => (pendingRemoval = [])} />
+  <input
+    bind:this={fileInput}
+    class="sr-only"
+    type="file"
+    accept=".torrent,application/x-bittorrent"
+    multiple
+    tabindex="-1"
+    aria-hidden="true"
+    onchange={onFiles}
   />
-  <DropZone enabled={app.connection.state !== 'unauthorized'} />
 {:else}
   <main class="loading" aria-busy="true">
-    <div class="loading-mark"><Logo size={64} /></div>
     <p>{t('loading.title')}</p>
-    {#if slow}<p class="slow">{t('loading.slow')}</p>{/if}
+    {#if slow}<p class="hint">{t('loading.slow')}</p>{/if}
   </main>
 {/if}
 
-<input
-  bind:this={fileInput}
-  class="sr-only"
-  type="file"
-  accept=".torrent,application/x-bittorrent"
-  multiple
-  tabindex="-1"
-  aria-hidden="true"
-  onchange={onFiles}
-/>
-<Toasts />
-
 <style>
-  .dashboard {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) 380px;
-    grid-template-areas:
-      'overview activity'
-      'list list';
-    gap: var(--space-4);
-    max-width: var(--content-max);
-    margin: 0 auto;
-    padding: var(--space-6);
-    padding-left: max(var(--space-6), env(safe-area-inset-left));
-    padding-right: max(var(--space-6), env(safe-area-inset-right));
-    padding-bottom: max(var(--space-8), env(safe-area-inset-bottom));
-    transition: opacity var(--dur) var(--ease);
-  }
-
-  .dashboard.stale {
-    opacity: 0.6;
-  }
-
-  .area-overview {
-    grid-area: overview;
-    min-width: 0;
-  }
-
-  /* The feed takes the height of the overview column instead of growing it. */
-  .area-activity {
-    grid-area: activity;
+  .window {
     display: flex;
-    min-width: 0;
-    contain: size;
+    flex-direction: column;
+    height: 100%;
   }
 
-  .area-activity > :global(*) {
+  .messages {
+    border-bottom: 1px solid var(--line);
+  }
+
+  .message {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.75rem;
+    margin: 0;
+    padding: 0.375rem var(--pad);
+  }
+
+  .message + .message {
+    border-top: 1px solid var(--line);
+  }
+
+  .text {
     flex: 1;
-  }
-
-  .area-list {
-    grid-area: list;
     min-width: 0;
-  }
-
-  .banner {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: var(--space-2) var(--space-3);
-    padding: 8px var(--space-4);
-    background: var(--warn-soft);
-    border-bottom: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);
-    color: var(--warn);
-    font-size: var(--fs-sm);
-    font-weight: 550;
-  }
-
-  .banner-retry {
-    color: var(--muted);
-    font-weight: 500;
+    align-self: center;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    max-height: 6.5em;
+    overflow: auto;
+    overflow-wrap: anywhere;
   }
 
   .loading {
     display: grid;
     place-content: center;
-    justify-items: center;
-    gap: var(--space-3);
-    min-height: 100vh;
-    min-height: 100dvh;
-    color: var(--muted);
+    gap: 0.5rem;
+    height: 100%;
+    padding: 1rem;
     text-align: center;
-    padding: var(--space-6);
-  }
-
-  .loading-mark {
-    animation: pulse 1.6s ease-in-out infinite;
-  }
-
-  .slow {
-    font-size: var(--fs-sm);
-    color: var(--faint);
-  }
-
-  @media (max-width: 1099px) {
-    .dashboard {
-      grid-template-columns: minmax(0, 1fr);
-      grid-template-areas:
-        'overview'
-        'list'
-        'activity';
-    }
-
-    .area-activity {
-      contain: none;
-      height: 380px;
-    }
-  }
-
-  @media (max-width: 640px) {
-    .dashboard {
-      gap: var(--space-3);
-      padding: var(--space-3);
-      padding-bottom: max(var(--space-6), env(safe-area-inset-bottom));
-    }
-
-    .area-activity {
-      height: 340px;
-    }
   }
 </style>

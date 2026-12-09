@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TorrentEntry } from './reducer';
-import { filterTorrents, sortTorrents, statusCounts, torrentStatus } from './torrents';
+import { isSortSpec, sortTorrents, torrentStatus } from './torrents';
 
 function entry(name: string, o: Partial<TorrentEntry> = {}): TorrentEntry {
   return {
@@ -24,14 +24,7 @@ function entry(name: string, o: Partial<TorrentEntry> = {}): TorrentEntry {
 }
 
 const list = [
-  entry('b-active', {
-    active: true,
-    speed: 500,
-    uploaded: 300,
-    seeders: 5,
-    leechers: 1,
-    tracker: 'tracker.one',
-  }),
+  entry('b-active', { active: true, speed: 500, uploaded: 300, seeders: 5, leechers: 1 }),
   entry('a-queued', { size: 5000 }),
   entry('c-failing', {
     active: true,
@@ -43,17 +36,19 @@ const list = [
 
 describe('torrentStatus', () => {
   it('classifies torrents', () => {
-    expect(torrentStatus(list[0]!, true)).toBe('active');
+    expect(torrentStatus(list[0]!, true)).toBe('seeding');
     expect(torrentStatus(list[1]!, true)).toBe('queued');
-    expect(torrentStatus(list[1]!, false)).toBe('idle');
     expect(torrentStatus(list[2]!, true)).toBe('failing');
+    // A stale failure does not matter once seeding is off.
+    expect(torrentStatus(list[2]!, false)).toBe('stopped');
+    expect(torrentStatus(list[0]!, false)).toBe('stopped');
   });
 });
 
 describe('sortTorrents', () => {
   const names = (l: TorrentEntry[]) => l.map((t) => t.name);
 
-  it('sorts by status: failing, active (fastest first), queued', () => {
+  it('sorts by status: failing, seeding (fastest first), queued', () => {
     expect(names(sortTorrents(list, { key: 'status', dir: 'asc' }, true))).toEqual([
       'c-failing',
       'd-active',
@@ -65,6 +60,12 @@ describe('sortTorrents', () => {
   it('sorts by name naturally, both directions', () => {
     expect(names(sortTorrents(list, { key: 'name', dir: 'asc' }, true))[0]).toBe('a-queued');
     expect(names(sortTorrents(list, { key: 'name', dir: 'desc' }, true))[0]).toBe('d-active');
+    const natural = [entry('part-10'), entry('part-9'), entry('part-100')];
+    expect(names(sortTorrents(natural, { key: 'name', dir: 'asc' }, true))).toEqual([
+      'part-9',
+      'part-10',
+      'part-100',
+    ]);
   });
 
   it('sorts by numeric columns', () => {
@@ -72,8 +73,7 @@ describe('sortTorrents', () => {
       'd-active',
       'b-active',
     ]);
-    expect(names(sortTorrents(list, { key: 'size', dir: 'desc' }, true))[0]).toBe('a-queued');
-    expect(names(sortTorrents(list, { key: 'ratio', dir: 'desc' }, true))[0]).toBe('d-active');
+    expect(names(sortTorrents(list, { key: 'uploaded', dir: 'desc' }, true))[0]).toBe('d-active');
   });
 
   it('puts unknown values last regardless of direction', () => {
@@ -82,6 +82,8 @@ describe('sortTorrents', () => {
     expect(asc.slice(-2).sort()).toEqual(['a-queued', 'c-failing']);
     expect(desc.slice(-2).sort()).toEqual(['a-queued', 'c-failing']);
     expect(desc[0]).toBe('d-active');
+    // Inactive torrents have no speed: last in both directions.
+    expect(names(sortTorrents(list, { key: 'speed', dir: 'asc' }, true)).at(-1)).toBe('a-queued');
   });
 
   it('does not mutate its input', () => {
@@ -95,29 +97,17 @@ describe('sortTorrents', () => {
       entry(`t${i}`, { speed: (i * 7919) % 1000, active: i % 3 === 0 }),
     );
     const start = performance.now();
-    sortTorrents(filterTorrents(many, 't1', 'all', true), { key: 'status', dir: 'asc' }, true);
-    sortTorrents(many, { key: 'speed', dir: 'desc' }, true);
+    sortTorrents(many, { key: 'status', dir: 'asc' }, true);
+    sortTorrents(many, { key: 'name', dir: 'asc' }, true);
     expect(performance.now() - start).toBeLessThan(200);
   });
 });
 
-describe('filterTorrents', () => {
-  it('filters by text over name, tracker, hash prefix and error', () => {
-    expect(filterTorrents(list, 'ACTIVE', 'all', true)).toHaveLength(2);
-    expect(filterTorrents(list, 'tracker.one', 'all', true)).toHaveLength(1);
-    expect(filterTorrents(list, 'refused', 'all', true)[0]!.name).toBe('c-failing');
-    expect(filterTorrents(list, 'zzz', 'all', true)).toHaveLength(0);
-  });
-
-  it('filters by status', () => {
-    expect(filterTorrents(list, '', 'active', true)).toHaveLength(2);
-    expect(filterTorrents(list, '', 'failing', true)).toHaveLength(1);
-    expect(filterTorrents(list, '', 'queued', true)).toHaveLength(1);
-    // When not seeding, idle torrents count as queued.
-    expect(filterTorrents(list, '', 'queued', false)).toHaveLength(1);
-  });
-
-  it('counts per status', () => {
-    expect(statusCounts(list, true)).toEqual({ all: 4, active: 2, queued: 1, failing: 1 });
+describe('isSortSpec', () => {
+  it('validates stored sort settings', () => {
+    expect(isSortSpec({ key: 'speed', dir: 'desc' })).toBe(true);
+    expect(isSortSpec({ key: 'ratio', dir: 'desc' })).toBe(false);
+    expect(isSortSpec({ key: 'toString', dir: 'asc' })).toBe(false);
+    expect(isSortSpec(null)).toBe(false);
   });
 });

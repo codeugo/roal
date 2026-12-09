@@ -13,6 +13,9 @@ export { LOCALES, type MessageKey } from './dict';
 
 const STORAGE_KEY = 'mirage.locale';
 
+/** `auto` follows the browser's languages. */
+export type LocaleChoice = Locale | 'auto';
+
 function readStored(): Locale | null {
   try {
     const v = localStorage.getItem(STORAGE_KEY);
@@ -22,17 +25,23 @@ function readStored(): Locale | null {
   }
 }
 
-class I18n {
-  locale = $state<Locale>(readStored() ?? detectLocale(navigator.languages ?? [navigator.language]));
+function browserLocale(): Locale {
+  return detectLocale(navigator.languages ?? [navigator.language]);
+}
 
-  set(locale: Locale): void {
-    this.locale = locale;
+class I18n {
+  choice = $state<LocaleChoice>(readStored() ?? 'auto');
+  locale = $derived<Locale>(this.choice === 'auto' ? browserLocale() : this.choice);
+
+  set(choice: LocaleChoice): void {
+    this.choice = choice;
     try {
-      localStorage.setItem(STORAGE_KEY, locale);
+      if (choice === 'auto') localStorage.removeItem(STORAGE_KEY);
+      else localStorage.setItem(STORAGE_KEY, choice);
     } catch {
       // Private mode: the choice just will not persist.
     }
-    document.documentElement.lang = locale;
+    document.documentElement.lang = this.locale;
   }
 }
 
