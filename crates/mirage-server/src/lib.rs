@@ -18,7 +18,8 @@
 //! ## Routes
 //!
 //! Everything lives under an optional [`PathPrefix`]; requests outside it get a bare 404 and the
-//! prefix itself redirects to `{prefix}/`.
+//! prefix itself redirects to `{prefix}/`. Requests for a host name that is not allowed (see
+//! [`ServerConfig::allowed_hosts`]) get the same bare 404.
 //!
 //! | Route | Auth | |
 //! |---|---|---|
@@ -34,15 +35,18 @@
 //! | `GET {prefix}/api/v1/events` | in-band | WebSocket event stream (see below) |
 //!
 //! Errors are `{"error":{"code":"...","message":"..."}}`; codes are those of
-//! [`mirage_core::ErrorCode`] plus `unauthorized`, `too_many_requests` (429, after repeated
-//! authentication failures), `bad_request` and `forbidden` (cross-origin WebSocket).
+//! [`mirage_core::ErrorCode`] plus `unauthorized`, `too_many_requests` (429 with `Retry-After`:
+//! a wrong token from a client that sent too many of them; the right token is always accepted),
+//! `bad_request` and `forbidden` (cross-origin WebSocket).
 //!
 //! ## Event stream
 //!
 //! The client sends `{"type":"auth","token":"..."}` within 5 seconds; the server replies with
 //! `{"type":"snapshot","snapshot":{...}}`, then sends every engine `Event` as a JSON text frame.
-//! A rejected or missing auth frame closes the socket with code 4401. A lagging client receives a
-//! fresh snapshot frame. The server pings every 20 seconds and closes with 1001 on shutdown.
+//! A rejected or missing auth frame closes the socket with code 4401 (4429 when the client's
+//! wrong tokens are being throttled: retry later). 1013 means every event-stream slot was taken
+//! while the client authenticated. A lagging client receives a fresh snapshot frame. The server
+//! pings every 20 seconds and closes with 1001 on shutdown.
 
 #![forbid(unsafe_code)]
 
@@ -54,7 +58,10 @@ mod server;
 mod ui;
 mod ws;
 
-pub use config::{InvalidPathPrefix, InvalidToken, PathPrefix, SecretToken, ServerConfig};
+pub use config::{
+    AllowedHost, InvalidAllowedHost, InvalidPathPrefix, InvalidToken, PathPrefix, SecretToken,
+    ServerConfig,
+};
 pub use error::ServerError;
 pub use server::{RunningServer, Server, ShutdownHandle};
 
@@ -64,3 +71,7 @@ pub const UI_EMBEDDED: bool = ui::EMBEDDED;
 
 /// Close code of the event stream when authentication fails.
 pub const CLOSE_UNAUTHORIZED: u16 = ws::CLOSE_UNAUTHORIZED;
+
+/// Close code of the event stream when the client's wrong tokens are being throttled (retry
+/// later; the right token is still accepted).
+pub const CLOSE_THROTTLED: u16 = ws::CLOSE_THROTTLED;

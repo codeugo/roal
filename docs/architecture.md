@@ -30,7 +30,7 @@ flowchart LR
 | Crate | Kind | Responsibility |
 |---|---|---|
 | [`mirage-core`](../crates/mirage-core) | library | Everything that is not a user interface: the data directory, `config.json`, `.torrent` parsing (bencode, info hash, trackers), client profiles (bundled at compile time by `build.rs`, plus user files), peer id/key generation, the announce query encoder, the tracker transports (HTTP/1.1 written by hand, TLS with rustls, HTTP/HTTPS/SOCKS5 proxies, UDP), the bandwidth model, and the engine actor. No HTTP server, no UI. |
-| [`mirage-server`](../crates/mirage-server) | library | The HTTP front-end over an `EngineHandle`: REST routes, the WebSocket event stream, token authentication with a brute-force damper, the path prefix, security headers, limits and graceful shutdown. Its `build.rs` embeds `web/dist` (gzip-compressed, with ETags) or a placeholder page when the UI was not built. |
+| [`mirage-server`](../crates/mirage-server) | library | The HTTP front-end over an `EngineHandle`: REST routes, the WebSocket event stream, token authentication with a brute-force damper, the allowed hosts and the path prefix, security headers, limits and graceful shutdown. Its `build.rs` embeds `web/dist` (gzip-compressed, with ETags) or a placeholder page when the UI was not built. |
 | [`mirage-cli`](../crates/mirage-cli) | binary `mirage` | `run`/`serve` host an engine and a server in one process; the other commands are clients of a running instance (discovered through `instance.json`) or work offline on the data directory. |
 | [`mirage-desktop`](../crates/mirage-desktop) | binary | The Tauri v2 app: the engine in-process, the same web UI in a webview, a tray icon, notifications, launch at login, single instance, file associations. Not a default workspace member (it needs the system webview libraries). |
 | [`web`](../web) | Svelte 5 + TypeScript | The single-page UI shared by the server and the desktop app. It picks its transport at runtime: Tauri IPC when `window.__TAURI_INTERNALS__` exists, HTTP + WebSocket otherwise. |
@@ -73,10 +73,13 @@ lags and loses events takes a new snapshot. This is exactly what the WebSocket s
 desktop event forwarder do for the UI.
 
 Startup (`Engine::spawn`): take the exclusive lock on `<data-dir>/instance.lock` (one engine per
-data directory, across processes), create the directory layout and a default `config.json` if
-needed, load the configuration and `state.json`, scan `torrents/`, bind the peer port (TCP, plus
-UDP sockets for UDP trackers), start the directory watcher, then spawn the actor. Seeding only
-begins with `start()`.
+data directory, across processes) and delete any `instance.json` left by a crashed engine, create
+the directory layout (mode `0700` on Unix; files Mirage writes are `0600`) and a default
+`config.json` if needed, load the configuration and `state.json`, scan `torrents/`, bind the peer
+port (the one requested, else the one in `state.json`, else a random one; TCP, plus UDP sockets
+for UDP trackers), start the directory watcher, then spawn the actor. Seeding only begins with
+`start()`. The watcher also covers `config.json`: an edited file is applied like a configuration
+change from a front-end.
 
 ## From a torrent file to an announce
 
@@ -106,8 +109,10 @@ sequenceDiagram
 1. **Library.** `torrents/` is watched (debounced notifications) and rescanned every 30 seconds.
    Files are parsed on the blocking pool; a file that stays invalid for 2 seconds is moved to
    `archived/` (a file still being copied gets a second chance). Torrents added through a
-   front-end are validated, written into `torrents/` under a sanitised unique name, and
-   registered directly.
+   front-end are validated, written into `torrents/` under a sanitised unique name (claimed
+   atomically with a hard link, so concurrent writers never replace each other's files), and
+   registered directly. Parsing is bounded: at most 3 million bencode values per file, 200
+   trackers of at most 2048 bytes each per torrent.
 2. **Session start.** `start()` re-reads `config.json`, loads the profile (user directory first,
    then bundled) and builds the tracker transport (with the proxy, if any). Up to
    `simultaneousSeed` torrents are activated; the others wait and take the place of torrents that
@@ -119,13 +124,18 @@ sequenceDiagram
 4. **Request.** The query template is rendered with JOAL's semantics and the profile's URL encoder.
    - HTTP(S): one connection per request; the request head is written verbatim (request line,
      `Host`, then exactly the profile's headers in order and case); responses are parsed with
-     strict limits, chunked and gzip/deflate bodies included, redirects followed.
+     strict limits, chunked and gzip/deflate bodies included, redirects followed (but never from
+     `https` to `http`, which would send the passkey in clear).
    - UDP (BEP 15, with BEP 41 URL data): exchanges leave from the peer port, connection ids are
      cached for a minute, retransmissions back off from 15 s. Refused when a proxy is set.
 5. **Response.** Seeders (minus ourselves) and leechers update the torrent and its weight; the
    next announce is scheduled after the tracker's interval (at least 60 s). On failure the next
    tracker of the torrent is tried after the known interval, or after an exponential backoff when
-   none is known; 5 failures in a row archive the torrent.
+   none is known; 5 failures in a row archive the torrent. Text from trackers (failure reasons,
+   warnings) is stripped of control and bidirectional characters and cut to 300 bytes before it
+   reaches logs, events or terminals, and announce URLs are only ever displayed redacted (query
+   dropped, secret-looking path segments masked), so passkeys stay out of logs and error
+   messages.
 6. **Bandwidth.** A global speed drawn in `[minUploadRate, maxUploadRate)` (redrawn every 20
    minutes or when the bounds change) is split between active torrents in proportion to JOAL's
    weight, `100 × r² × leechers` with `r = leechers / (seeders + leechers)`. Upload is integrated
@@ -147,16 +157,21 @@ sequenceDiagram
 | Discovery | `<data-dir>/instance.json` | URL + token printed at startup (and in `instance.json`) | none needed |
 | Auth | bearer token | bearer token (HTTP), auth frame (WebSocket) | none: Tauri capabilities restrict what the webview may invoke |
 
-**HTTP.** The server is axum on hyper, behind a hand-written accept loop that enforces the path
-prefix before routing, a connection limit and header timeouts, and drains connections and
-WebSocket sessions on shutdown. The API and the event stream are documented in [api.md](api.md).
+**HTTP.** The server is axum on hyper, behind a hand-written accept loop that enforces global and
+per-client connection limits and header timeouts, checks the request's host against the allowed
+hosts (DNS rebinding) and the path prefix before routing, and drains connections and WebSocket
+sessions on shutdown. The API and the event stream are documented in [api.md](api.md).
 
-**CLI management commands.** `status`, `start`, `stop`, `torrents` and `config` read
-`instance.json`, check `/health`, and use the API with the stored token; `status --watch` follows
-the event stream. If no instance runs (the lock is free), they work on the files directly
-(`config set` validates and writes `config.json`, `torrents add` copies into `torrents/`, `torrents
-rm` moves to `archived/`); a stale `instance.json` left by a crash is detected through the lock
-and removed. `--url`/`--token` target a remote instance over HTTP(S).
+**CLI management commands.** `status`, `start`, `stop`, `torrents` and `config` first check the
+data directory's lock. If it is free, no instance runs: a stale `instance.json` is removed without
+being contacted, and the commands work on the files directly (`config set` validates and writes
+`config.json`, `torrents add` copies into `torrents/`, `torrents rm` moves to `archived/`). If it
+is held, they read `instance.json`, probe `/health` without the token, and use the API with the
+stored token; `status --watch` follows the event stream. A lock held without `instance.json`
+means the desktop app (or `run --no-control`) owns the directory: `status`, `start` and `stop`
+exit with status 3, while the file-based commands still work and the running engine picks their
+changes up through its watcher. `--url` with `--token-file`/`--token` targets a remote instance
+over HTTP(S), with a warning when the token would travel in clear to another machine.
 
 **Desktop IPC.** The commands mirror the API with the same JSON payloads: `get_state`,
 `start_seeding`, `stop_seeding`, `update_config`, `add_torrents` (file contents from the webview),

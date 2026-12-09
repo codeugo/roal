@@ -173,6 +173,7 @@ class AppStore {
     } catch (err) {
       this.#token = previous;
       const e = ApiError.from(err);
+      if (e.throttled) return { key: 'auth.throttled' };
       if (e.unauthorized) return { key: 'auth.rejected' };
       return { key: 'auth.unreachable', detail: e.message };
     }

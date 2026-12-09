@@ -17,7 +17,7 @@ use crate::config::Config;
 use crate::data_dir::DataDir;
 use crate::error::{Error, Result};
 use crate::library;
-use crate::metainfo::{MAX_TORRENT_FILE_SIZE, Metainfo};
+use crate::metainfo::{MAX_TORRENT_FILE_SIZE, Metainfo, ParsedTorrent};
 use crate::model::{Event, Snapshot, Torrent};
 use crate::profile::HeaderEnvironment;
 use crate::tracker::udp::{self, UdpSettings};
@@ -242,7 +242,8 @@ impl EngineHandle {
     /// Validates a `.torrent` and writes it into the torrents directory.
     ///
     /// `file_name` is only a hint: it is sanitized, and a unique name is chosen on collision.
-    /// Fails with `Conflict` if a torrent with the same info hash is already present.
+    /// Fails with `Conflict` if a torrent with the same info hash is already present. Parsing
+    /// runs on the blocking thread pool.
     pub async fn add_torrent(&self, file_name: &str, bytes: Vec<u8>) -> Result<Torrent> {
         if bytes.len() > MAX_TORRENT_FILE_SIZE {
             return Err(Error::PayloadTooLarge {
@@ -250,9 +251,24 @@ impl EngineHandle {
                 limit: MAX_TORRENT_FILE_SIZE,
             });
         }
-        let metainfo = Metainfo::from_bytes(&bytes)?;
+        let torrent = ParsedTorrent::parse_blocking_task(bytes).await?;
+        self.add_parsed_torrent(file_name, torrent).await
+    }
+
+    /// Whether a torrent with this info hash is in the list.
+    pub async fn contains(&self, info_hash: InfoHash) -> Result<bool> {
+        self.request(|tx| Command::Contains(info_hash, tx)).await
+    }
+
+    /// [`EngineHandle::add_torrent`] for a torrent already parsed (it is not parsed again).
+    pub async fn add_parsed_torrent(
+        &self,
+        file_name: &str,
+        torrent: ParsedTorrent,
+    ) -> Result<Torrent> {
+        let (bytes, metainfo) = torrent.into_parts();
         let info_hash = metainfo.info_hash();
-        if self.request(|tx| Command::Contains(info_hash, tx)).await? {
+        if self.contains(info_hash).await? {
             return Err(Error::Conflict(format!(
                 "torrent {info_hash} is already present"
             )));

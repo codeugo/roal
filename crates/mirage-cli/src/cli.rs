@@ -4,7 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use mirage_server::{PathPrefix, SecretToken};
+use mirage_server::{AllowedHost, PathPrefix, SecretToken};
 
 /// Default address of `mirage serve` / `mirage run --web`.
 pub(crate) const DEFAULT_WEB_PORT: u16 = 8080;
@@ -20,7 +20,8 @@ Data directory:
 
 Management commands (status, start, stop, torrents, config) talk to the instance running on the
 data directory when there is one (found through <data-dir>/instance.json), and otherwise work on
-the data directory directly. `--url` and `--token` control a remote instance instead.
+the data directory directly. `--url` and `--token` (or `--token-file`) control a remote instance
+instead; MIRAGE_URL, MIRAGE_TOKEN and MIRAGE_TOKEN_FILE set them from the environment.
 While the desktop app runs on the data directory, `status`, `start` and `stop` are not available
 (it has no control endpoint); `torrents` and `config` changes are picked up by it live.
 
@@ -142,6 +143,8 @@ pub(crate) struct ServeArgs {
     pub(crate) bind: Option<SocketAddr>,
 
     /// API token [default: a random 256-bit token, printed at startup]
+    ///
+    /// Visible to other local users in the process list: prefer `MIRAGE_TOKEN` or --token-file.
     #[arg(
         long,
         env = "MIRAGE_TOKEN",
@@ -149,6 +152,16 @@ pub(crate) struct ServeArgs {
         value_name = "TOKEN"
     )]
     pub(crate) token: Option<SecretToken>,
+
+    /// Read the API token from this file (surrounding whitespace ignored); excludes --token and
+    /// `MIRAGE_TOKEN`
+    #[arg(
+        long,
+        env = "MIRAGE_TOKEN_FILE",
+        value_name = "PATH",
+        conflicts_with = "token"
+    )]
+    pub(crate) token_file: Option<PathBuf>,
 
     /// Serve everything under this secret path segment; anything else gets a bare 404
     #[arg(
@@ -159,9 +172,34 @@ pub(crate) struct ServeArgs {
     )]
     pub(crate) path_prefix: Option<PathPrefix>,
 
+    /// Also answer to this host name (repeatable; `name` or `name:port`; comma-separated in the
+    /// environment variable)
+    ///
+    /// Requests naming any other host get a bare 404, which defeats DNS rebinding. `localhost`
+    /// and IP addresses are always accepted. Without this option, only those are accepted when
+    /// listening on a loopback address, and any host otherwise.
+    #[arg(
+        long = "allowed-host",
+        env = "MIRAGE_ALLOWED_HOSTS",
+        value_delimiter = ',',
+        value_name = "HOST"
+    )]
+    pub(crate) allowed_hosts: Vec<AllowedHost>,
+
     /// Allow the UI to be embedded in frames (e.g. dashboards); denied by default
     #[arg(long)]
     pub(crate) allow_iframe: bool,
+
+    /// Port announced to trackers, and of the UDP tracker socket [default: the port of the
+    /// previous run (state.json), else a random one]
+    #[arg(
+        long,
+        env = "MIRAGE_PEER_PORT",
+        value_name = "PORT",
+        help_heading = "Engine options",
+        value_parser = clap::value_parser!(u16).range(1..)
+    )]
+    pub(crate) peer_port: Option<u16>,
 }
 
 #[derive(Debug, Clone, Args)]
@@ -171,7 +209,7 @@ pub(crate) struct RunArgs {
     pub(crate) web: bool,
 
     /// Do not start the control endpoint (the instance then cannot be managed)
-    #[arg(long, conflicts_with_all = ["web", "bind", "path_prefix", "allow_iframe"])]
+    #[arg(long, conflicts_with_all = ["web", "bind", "path_prefix", "allow_iframe", "allowed_hosts"])]
     pub(crate) no_control: bool,
 
     #[command(flatten)]
@@ -193,6 +231,40 @@ pub(crate) struct ConnectArgs {
         value_name = "TOKEN"
     )]
     pub(crate) token: Option<String>,
+
+    /// Read the token of the instance given by --url from this file; excludes --token and
+    /// `MIRAGE_TOKEN`
+    #[arg(
+        long,
+        env = "MIRAGE_TOKEN_FILE",
+        value_name = "PATH",
+        conflicts_with = "token"
+    )]
+    pub(crate) token_file: Option<PathBuf>,
+}
+
+/// Largest token file read (a token is at most a few hundred bytes).
+const MAX_TOKEN_FILE: u64 = 64 * 1024;
+
+/// Reads a token file: its content without surrounding whitespace.
+pub(crate) fn read_token_file(path: &std::path::Path) -> anyhow::Result<String> {
+    use anyhow::Context as _;
+    use std::io::Read as _;
+
+    let file = std::fs::File::open(path)
+        .with_context(|| format!("cannot read the token file {}", path.display()))?;
+    let mut text = String::new();
+    file.take(MAX_TOKEN_FILE + 1)
+        .read_to_string(&mut text)
+        .with_context(|| format!("cannot read the token file {}", path.display()))?;
+    if text.len() as u64 > MAX_TOKEN_FILE {
+        anyhow::bail!("the token file {} is too large", path.display());
+    }
+    let token = text.trim();
+    if token.is_empty() {
+        anyhow::bail!("the token file {} is empty", path.display());
+    }
+    Ok(token.to_owned())
 }
 
 #[derive(Debug, Clone, Args)]
@@ -334,5 +406,43 @@ mod tests {
         assert_eq!(parse_bind("[::]").unwrap().to_string(), "[::]:8080");
         assert_eq!(parse_bind("::1").unwrap().to_string(), "[::1]:8080");
         assert!(parse_bind("localhost:80").is_err());
+    }
+
+    #[test]
+    fn reads_token_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("token");
+        std::fs::write(&path, "  s3cret-token\r\n").unwrap();
+        assert_eq!(read_token_file(&path).unwrap(), "s3cret-token");
+        std::fs::write(&path, "\n").unwrap();
+        assert!(read_token_file(&path).is_err());
+        std::fs::write(&path, vec![b'a'; 70_000]).unwrap();
+        assert!(read_token_file(&path).is_err());
+        assert!(read_token_file(&dir.path().join("missing")).is_err());
+    }
+
+    #[test]
+    fn server_options() {
+        let cli = Cli::try_parse_from([
+            "mirage",
+            "serve",
+            "--allowed-host",
+            "mirage.lan",
+            "--allowed-host",
+            "other.lan:8443",
+            "--peer-port",
+            "51413",
+        ])
+        .unwrap();
+        let Command::Serve(serve) = cli.command else {
+            panic!("expected serve");
+        };
+        assert_eq!(serve.allowed_hosts.len(), 2);
+        assert_eq!(serve.peer_port, Some(51413));
+        assert!(Cli::try_parse_from(["mirage", "serve", "--peer-port", "0"]).is_err());
+        assert!(Cli::try_parse_from(["mirage", "serve", "--allowed-host", "a b"]).is_err());
+        assert!(
+            Cli::try_parse_from(["mirage", "status", "--token", "x", "--token-file", "f"]).is_err()
+        );
     }
 }

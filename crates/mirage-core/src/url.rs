@@ -109,8 +109,9 @@ pub(crate) enum UrlError {
     UnexpectedPath,
 }
 
-/// A parsed tracker announce URL (`http`, `https` or `udp`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// A parsed tracker announce URL (`http`, `https` or `udp`). Its `Display` and `Debug` output is
+/// redacted (no query, secret-looking path segments masked).
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct TrackerUrl {
     scheme: Scheme,
     host: Host,
@@ -216,7 +217,7 @@ impl TrackerUrl {
     /// absolute-path and relative-path references).
     pub(crate) fn join(&self, location: &str) -> Result<Self, UrlError> {
         let location = location.trim();
-        if location.contains("://") {
+        if has_scheme(location) {
             return Self::parse(location);
         }
         if let Some(rest) = location.strip_prefix("//") {
@@ -227,20 +228,77 @@ impl TrackerUrl {
             return Self::parse(&format!("{base}{location}"));
         }
         let path = self.target.split('?').next().unwrap_or("/");
+        if location.is_empty() || location.starts_with('?') {
+            return Self::parse(&format!("{base}{path}{location}"));
+        }
         let dir = &path[..=path.rfind('/').unwrap_or(0)];
         Self::parse(&format!("{base}{dir}{location}"))
     }
 }
 
-impl fmt::Display for TrackerUrl {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
+/// Whether a URI reference starts with a scheme (`scheme:`, RFC 3986 §3.1), i.e. is absolute. A
+/// `://` further on (in a query, say) does not make a reference absolute.
+fn has_scheme(reference: &str) -> bool {
+    let Some((scheme, _)) = reference.split_once(':') else {
+        return false;
+    };
+    let mut bytes = scheme.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
+}
+
+impl TrackerUrl {
+    /// Whether following a redirect from `self` to `next` would send the request (and the
+    /// passkey it may carry) in clear after it was protected by TLS.
+    pub(crate) fn is_downgrade_to(&self, next: &Self) -> bool {
+        self.scheme == Scheme::Https && next.scheme != Scheme::Https
+    }
+}
+
+impl TrackerUrl {
+    /// The complete URL, passkeys included: only for building requests and for tests. Everything
+    /// that can leave the process (logs, events, errors) uses `Display`, which is redacted.
+    #[cfg(test)]
+    pub(crate) fn expose(&self) -> String {
+        format!(
             "{}://{}{}",
             self.scheme.as_str(),
             self.host_header(),
             self.target
         )
+    }
+}
+
+/// Redacted: scheme, host and port, then the path without its query and with every segment that
+/// could be a secret replaced by `…` (`http://t.example:6969/…/announce`). Private trackers put
+/// passkeys in the path or the query, and logs, events and error messages leave the process.
+impl fmt::Display for TrackerUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}://{}", self.scheme.as_str(), self.host_header())?;
+        let path = self.target.split('?').next().unwrap_or_default();
+        let mut masked = false;
+        for segment in path.split('/').skip(1) {
+            // Plain words (`announce`, `announce.php`, `tracker`) are kept; anything with digits,
+            // escapes or of some length could be a key.
+            let plain = segment.len() <= 15
+                && segment
+                    .bytes()
+                    .all(|b| b.is_ascii_alphabetic() || matches!(b, b'.' | b'-' | b'_'));
+            if plain {
+                write!(f, "/{segment}")?;
+                masked = false;
+            } else if !masked {
+                f.write_str("/…")?;
+                masked = true;
+            }
+        }
+        Ok(())
+    }
+}
+
+impl fmt::Debug for TrackerUrl {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "TrackerUrl({self})")
     }
 }
 
@@ -401,7 +459,7 @@ mod tests {
         assert_eq!(url.host().to_connect_string(), "tracker.example.org");
         assert_eq!(url.host_header(), "Tracker.Example.org");
         assert_eq!(
-            url.to_string(),
+            url.expose(),
             "https://Tracker.Example.org/an%6Eounce.php?passkey=AbC&x=1"
         );
         let moved = url.with_target("/x".into());
@@ -421,7 +479,30 @@ mod tests {
         let url = TrackerUrl::parse("udp://[2001:db8::1]:1337/announce").unwrap();
         assert_eq!(url.host(), &Host::V6("2001:db8::1".parse().unwrap()));
         assert_eq!(url.host_header(), "[2001:db8::1]:1337");
-        assert_eq!(url.to_string(), "udp://[2001:db8::1]:1337/announce");
+        assert_eq!(url.expose(), "udp://[2001:db8::1]:1337/announce");
+    }
+
+    /// Regression: logs, events and errors showed announce URLs in full, passkeys included.
+    #[test]
+    fn display_is_redacted() {
+        let shown = |text: &str| TrackerUrl::parse(text).unwrap().to_string();
+        assert_eq!(
+            shown("http://tracker.example:6969/0123456789abcdef0123456789abcdef/announce"),
+            "http://tracker.example:6969/…/announce"
+        );
+        assert_eq!(
+            shown("https://t.example/announce.php?passkey=0123456789abcdef"),
+            "https://t.example/announce.php"
+        );
+        assert_eq!(
+            shown("http://t.example/tracker/u1/pk/abcdefghijklmnopqrstuvwxyz/announce?x=1"),
+            "http://t.example/tracker/…/pk/…/announce"
+        );
+        assert_eq!(shown("http://t.example/a%20b/x2/y3"), "http://t.example/…");
+        assert_eq!(shown("udp://t.example:1337"), "udp://t.example:1337/");
+        let url = TrackerUrl::parse("http://t.example/k3y/announce?passkey=secret").unwrap();
+        assert!(!format!("{url:?}").contains("secret"));
+        assert!(!format!("{url:?}").contains("k3y"));
     }
 
     #[test]
@@ -492,21 +573,48 @@ mod tests {
     fn joins_redirect_locations() {
         let base = TrackerUrl::parse("http://t.example:8080/dir/announce?x=1").unwrap();
         assert_eq!(
-            base.join("https://o.example/a").unwrap().to_string(),
+            base.join("https://o.example/a").unwrap().expose(),
             "https://o.example/a"
         );
         assert_eq!(
-            base.join("//o.example/b").unwrap().to_string(),
+            base.join("HTTP://o.example/a").unwrap().expose(),
+            "http://o.example/a"
+        );
+        assert_eq!(
+            base.join("//o.example/b").unwrap().expose(),
             "http://o.example/b"
         );
         assert_eq!(
-            base.join("/c?d").unwrap().to_string(),
+            base.join("/c?d").unwrap().expose(),
             "http://t.example:8080/c?d"
         );
         assert_eq!(
-            base.join("e").unwrap().to_string(),
+            base.join("e").unwrap().expose(),
             "http://t.example:8080/dir/e"
         );
+        assert_eq!(
+            base.join("?y=2").unwrap().expose(),
+            "http://t.example:8080/dir/announce?y=2"
+        );
+        // Regression: a relative reference with `://` in its query was taken for an absolute URL.
+        assert_eq!(
+            base.join("next?from=http://t.example/").unwrap().expose(),
+            "http://t.example:8080/dir/next?from=http://t.example/"
+        );
+        assert_eq!(
+            base.join("/go?to=https://o.example/x").unwrap().expose(),
+            "http://t.example:8080/go?to=https://o.example/x"
+        );
+    }
+
+    #[test]
+    fn detects_tls_downgrades() {
+        let https = TrackerUrl::parse("https://t.example/a").unwrap();
+        let http = TrackerUrl::parse("http://t.example/a").unwrap();
+        assert!(https.is_downgrade_to(&http));
+        assert!(!https.is_downgrade_to(&https));
+        assert!(!http.is_downgrade_to(&https));
+        assert!(!http.is_downgrade_to(&http));
     }
 
     #[test]

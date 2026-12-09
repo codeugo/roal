@@ -16,7 +16,18 @@ use std::fmt;
 /// Maximum nesting depth of lists/dictionaries accepted by the decoder.
 pub const MAX_DEPTH: usize = 64;
 
+/// Maximum number of tokens (values, dictionary keys included) one decode may produce.
+///
+/// A token costs memory out of proportion to its input (`le`, an empty list, is two bytes of
+/// input for a 24-byte [`Value`]), so their number is capped. Like libtorrent's default
+/// `max_decode_tokens`: 3 million, room for torrents of several hundred thousand files (about six
+/// tokens each), while a crafted input costs at most about 150 MB.
+pub const MAX_TOKENS: usize = 3_000_000;
+
 /// A decoded bencode value borrowing from the input buffer.
+///
+/// Lists are boxed slices and dictionaries boxes, so that a value is three words: decoded
+/// structures can hold millions of nodes, and every word per node counts.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Value<'a> {
     /// `i<digits>e`
@@ -24,12 +35,22 @@ pub enum Value<'a> {
     /// `<len>:<bytes>`
     Bytes(&'a [u8]),
     /// `l...e`
-    List(Vec<Value<'a>>),
+    List(Box<[Value<'a>]>),
     /// `d...e`
-    Dict(Dict<'a>),
+    Dict(Box<Dict<'a>>),
 }
 
 impl<'a> Value<'a> {
+    /// A list value.
+    pub fn list(items: Vec<Value<'a>>) -> Self {
+        Self::List(items.into_boxed_slice())
+    }
+
+    /// A dictionary value built with [`Dict::from_entries`] (keys sorted and deduplicated).
+    pub fn dict(entries: Vec<(&'a [u8], Value<'a>)>) -> Self {
+        Self::Dict(Box::new(Dict::from_entries(entries)))
+    }
+
     /// The integer, if this is an integer.
     pub fn as_integer(&self) -> Option<i64> {
         match *self {
@@ -54,7 +75,7 @@ impl<'a> Value<'a> {
     /// The list items, if this is a list.
     pub fn as_list(&self) -> Option<&[Value<'a>]> {
         match self {
-            Self::List(items) => Some(items),
+            Self::List(items) => Some(&**items),
             _ => None,
         }
     }
@@ -62,7 +83,7 @@ impl<'a> Value<'a> {
     /// The dictionary, if this is a dictionary.
     pub fn as_dict(&self) -> Option<&Dict<'a>> {
         match self {
-            Self::Dict(d) => Some(d),
+            Self::Dict(d) => Some(&**d),
             _ => None,
         }
     }
@@ -194,6 +215,9 @@ pub enum DecodeError {
     /// Nesting deeper than [`MAX_DEPTH`].
     #[error("nesting deeper than {MAX_DEPTH} levels")]
     TooDeep,
+    /// More than [`MAX_TOKENS`] values and keys.
+    #[error("more than {MAX_TOKENS} values")]
+    TooManyValues,
     /// The same key appears twice in a dictionary.
     #[error("duplicate dictionary key at byte {0}")]
     DuplicateKey(usize),
@@ -215,7 +239,11 @@ pub fn decode(input: &[u8]) -> Result<Value<'_>, DecodeError> {
 ///
 /// Trailing bytes are tolerated (some trackers append a newline to their responses).
 pub fn decode_prefix(input: &[u8]) -> Result<(Value<'_>, usize), DecodeError> {
-    let mut decoder = Decoder { input, pos: 0 };
+    let mut decoder = Decoder {
+        input,
+        pos: 0,
+        tokens_left: MAX_TOKENS,
+    };
     let value = decoder.value(0)?;
     Ok((value, decoder.pos))
 }
@@ -223,6 +251,8 @@ pub fn decode_prefix(input: &[u8]) -> Result<(Value<'_>, usize), DecodeError> {
 struct Decoder<'a> {
     input: &'a [u8],
     pos: usize,
+    /// Tokens (values and keys) that may still be produced (see [`MAX_TOKENS`]).
+    tokens_left: usize,
 }
 
 impl<'a> Decoder<'a> {
@@ -233,7 +263,17 @@ impl<'a> Decoder<'a> {
             .ok_or(DecodeError::UnexpectedEof(self.pos))
     }
 
+    /// Accounts for one more token.
+    fn token(&mut self) -> Result<(), DecodeError> {
+        self.tokens_left = self
+            .tokens_left
+            .checked_sub(1)
+            .ok_or(DecodeError::TooManyValues)?;
+        Ok(())
+    }
+
     fn value(&mut self, depth: usize) -> Result<Value<'a>, DecodeError> {
+        self.token()?;
         match self.peek()? {
             b'i' => self.integer().map(Value::Integer),
             b'0'..=b'9' => self.bytes().map(Value::Bytes),
@@ -247,7 +287,7 @@ impl<'a> Decoder<'a> {
                     items.push(self.value(depth + 1)?);
                 }
                 self.pos += 1;
-                Ok(Value::List(items))
+                Ok(Value::list(items))
             }
             b'd' => {
                 if depth >= MAX_DEPTH {
@@ -267,6 +307,7 @@ impl<'a> Decoder<'a> {
                             position: key_pos,
                         });
                     }
+                    self.token()?;
                     let key = self.bytes()?;
                     let duplicate = match (&mut unsorted_keys, entries.last()) {
                         (Some(seen), _) => !seen.insert(key),
@@ -288,10 +329,10 @@ impl<'a> Decoder<'a> {
                     entries.push((key, value));
                 }
                 self.pos += 1;
-                Ok(Value::Dict(Dict {
+                Ok(Value::Dict(Box::new(Dict {
                     entries,
                     raw: &self.input[start..self.pos],
-                }))
+                })))
             }
             byte => Err(DecodeError::UnexpectedByte {
                 byte,
@@ -457,6 +498,36 @@ mod tests {
     }
 
     #[test]
+    fn bounds_the_number_of_values() {
+        // A flat list of empty lists: two input bytes per value.
+        let mut bomb = b"l".to_vec();
+        bomb.extend(b"le".repeat(MAX_TOKENS));
+        bomb.push(b'e');
+        assert_eq!(decode(&bomb), Err(DecodeError::TooManyValues));
+        // Just under the cap: fine (the outer list is a token too).
+        let mut ok = b"l".to_vec();
+        ok.extend(b"le".repeat(MAX_TOKENS - 1));
+        ok.push(b'e');
+        assert_eq!(
+            decode(&ok).unwrap().as_list().unwrap().len(),
+            MAX_TOKENS - 1
+        );
+        // Dictionary keys count as well.
+        let mut keys = b"d".to_vec();
+        for i in 0..MAX_TOKENS / 2 {
+            let key = format!("{i:08}");
+            keys.extend(format!("{}:{key}i0e", key.len()).as_bytes());
+        }
+        keys.push(b'e');
+        assert_eq!(decode(&keys), Err(DecodeError::TooManyValues));
+    }
+
+    #[test]
+    fn values_are_three_words() {
+        assert!(std::mem::size_of::<Value<'_>>() <= 3 * std::mem::size_of::<usize>());
+    }
+
+    #[test]
     fn trailing_data() {
         assert_eq!(decode(b"i1ei2e"), Err(DecodeError::TrailingData(3)));
         let (value, used) = decode_prefix(b"d1:ai1ee\n").unwrap();
@@ -481,7 +552,7 @@ mod tests {
                 let len = rng.random_range(0..=(pool.len() - start).min(40));
                 Value::Bytes(&pool[start..start + len])
             }
-            2 => Value::List(
+            2 => Value::list(
                 (0..rng.random_range(0..5))
                     .map(|_| random_value(rng, pool, depth + 1))
                     .collect(),
@@ -497,7 +568,7 @@ mod tests {
                         )
                     })
                     .collect();
-                Value::Dict(Dict::from_entries(entries))
+                Value::dict(entries)
             }
         }
     }

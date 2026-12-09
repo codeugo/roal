@@ -63,19 +63,22 @@ More documentation: [HTTP and WebSocket API](docs/api.md) · [Architecture](docs
   `config` and `clients` work against the running instance, against a remote one (`--url`), or
   directly on the data directory when nothing runs. `--json` output for scripts.
 - **Live configuration.** Rates, number of simultaneous seeds, ratio target and the zero-leecher
-  rule apply immediately; only a change of client or proxy waits for the next start.
+  rule apply immediately, whether changed from the UI, the CLI or by editing `config.json`; only a
+  change of client or proxy waits for the next start.
 
 **Also**
 
 - JOAL-compatible data directory and `.client` profile format; your own profiles in `clients/`
   override the bundled ones.
-- A real peer port: a listening TCP port (in 49152–65534, chosen once and kept across restarts)
-  that accepts and closes connections, like a live client.
+- A real peer port: a listening TCP port (in 49152–65534, chosen once and kept across restarts in
+  `state.json`, or fixed with `--peer-port`) that accepts and closes connections, like a live
+  client.
 - Graceful shutdown: `stopped` announces are sent when seeding stops or the program exits.
 - Web UI with live updates over a WebSocket, English and French, dark and light themes, usable on
   a phone.
-- Security for the web UI: random 256-bit token by default, brute-force damper, optional secret
-  path prefix, strict Content Security Policy, frames denied.
+- Security for the web UI: random 256-bit token by default, brute-force damper (which never locks
+  out the right token), DNS rebinding protection, optional secret path prefix, strict Content
+  Security Policy, frames denied, owner-only data files on Unix.
 - Multi-arch (amd64, arm64) container image on `scratch`, running as an unprivileged user.
 - New qBittorrent releases get a profile automatically (scheduled workflow).
 
@@ -135,24 +138,30 @@ While the repository is private, log in to the registry first with a personal ac
 has the `read:packages` scope: `docker login ghcr.io -u <user>`.
 
 ```sh
+MIRAGE_TOKEN=$(openssl rand -hex 32); echo "token: $MIRAGE_TOKEN"   # keep it
 docker run -d --name mirage \
   -p 127.0.0.1:8080:8080 \
+  -p 51413:51413 -p 51413:51413/udp \
   -v mirage-data:/data \
-  -e MIRAGE_TOKEN='a-long-random-string' \
-  -e MIRAGE_PATH_PREFIX='s3cret' \
+  -e MIRAGE_TOKEN="$MIRAGE_TOKEN" \
+  -e MIRAGE_PEER_PORT=51413 \
   --stop-timeout 30 --restart unless-stopped \
   ghcr.io/codeugo/mirage:latest
 ```
 
-Then open `http://localhost:8080/s3cret/` and sign in with the token. See
-[`docker-compose.yml`](docker-compose.yml) for a Compose file, including a variant that sends all
-tracker traffic through a VPN container (Gluetun).
+Then open `http://localhost:8080/` and sign in with the token (choose your own peer port rather
+than 51413). With Compose, copy [`docker-compose.yml`](docker-compose.yml) and
+[`.env.example`](.env.example) (as `.env`, filled in: Compose refuses to start without a token and
+a peer port); the Compose file also shows a variant that sends all tracker traffic through a VPN
+container (Gluetun), and how to pass the token as a Compose secret (`MIRAGE_TOKEN_FILE`).
 
 About the image:
 
 - `scratch` base: only the static `mirage` binary, `/etc/passwd` and `/data`. It runs as uid/gid
   **65532**, with `MIRAGE_DATA_DIR=/data` (a volume) and the web UI on port **8080**. The default
-  command is `serve --bind 0.0.0.0:8080`; any `mirage` arguments can replace it.
+  command is `serve --bind 0.0.0.0:8080`; any `mirage` arguments can replace it. Since that
+  address is not loopback, any `Host` is accepted unless `MIRAGE_ALLOWED_HOSTS` lists the names
+  your reverse proxy uses (see [Exposing the web UI safely](#exposing-the-web-ui-safely)).
 - A **named volume** is initialised with the right owner. A **bind mount** keeps the host's
   ownership: `sudo chown -R 65532:65532 /path/to/data`, or run the container with
   `--user <uid>:<gid>` of the directory's owner. An existing `joal-conf` folder can be mounted as
@@ -180,8 +189,8 @@ mirage run                                   # seeds in the foreground until Ctr
 ```
 
 `mirage run` starts seeding immediately (unless `--paused`) and opens a local control endpoint
-(loopback, random port, random token, recorded in `<data-dir>/instance.json`). From another
-terminal:
+(loopback, random port, random token, recorded in `<data-dir>/instance.json`). Speeds are shown in
+kB/s and MB/s (1 kB = 1000 bytes, the unit of the configured rates). From another terminal:
 
 ```sh
 mirage status --watch                        # live view
@@ -204,7 +213,9 @@ mirage serve
 The banner shows the URL to open, `http://127.0.0.1:8080/#token=…`: the fragment signs the
 browser in and is removed from the address bar. Without `--token` (or `MIRAGE_TOKEN`), a new
 random token is generated at every start. Add torrents by dragging them onto the page, change
-the settings from the drawer, and start or stop seeding from the header.
+the settings from the drawer, and start or stop seeding from the header. The upload speed in the
+header is the sum of the torrents' speeds: the configured rate range is a global budget shared by
+the active torrents, not a per-torrent rate.
 
 `mirage serve` is `mirage run --web`: the same daemon, with the UI served on its endpoint
 (127.0.0.1:8080 by default; `--bind` to change it). Read
@@ -220,8 +231,15 @@ status and lets you show the window, start or stop seeding, open the data folder
 (`stopped` announces are sent first). The settings drawer
 has desktop-only options: launch at login, start minimised to the tray, start seeding on launch.
 
-Only one engine can use a data directory at a time: quit the desktop app before running
-`mirage run` on the same directory, and vice versa.
+The desktop app and the CLI share the same data directory by default (see
+[Data directory](#data-directory)); the desktop app's own logs and window state live in its
+application directories (identifier `app.mirage.desktop`). Only one engine can use a data
+directory at a time, which a lock enforces: while the desktop app runs, `mirage run` exits with
+status 4, and the desktop app started on a directory that `mirage run` uses shows an "already
+running" dialog and exits. While the desktop app owns the directory, `mirage status`,
+`start` and `stop` exit with status 3 and say so (the desktop app has no control endpoint), but
+`mirage torrents add/remove` and `mirage config set` still work on the files, and the desktop app
+picks the changes up live.
 
 ## Data directory
 
@@ -248,13 +266,27 @@ and the desktop app). The layout is JOAL's, plus a few files of Mirage's own:
 └─ desktop.json       desktop app preferences
 ```
 
-`instance.json` contains the API token; on Unix it is created with mode `0600`.
+**Permissions.** `instance.json` contains the API token, and the torrent files contain your
+passkeys. On Unix, Mirage creates the data directory with mode `0700` and writes `config.json`,
+`state.json`, `instance.json`, `desktop.json` and added torrents with mode `0600`; it does not
+change the mode of a directory that already exists (check yours with `ls -ld <data-dir>`, and
+`chmod 700` it if needed).
+
+On Windows, the default location (`%APPDATA%\mirage`, inside your profile) is only readable by
+you, the administrators and the system. A data directory **outside your profile**, e.g.
+`C:\joal-conf`, inherits the permissions of its parent, which usually let every local user read
+it. Restrict it to your account (and the system and administrators) with:
+
+```bat
+icacls C:\joal-conf /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F"
+```
 
 ## Configuration
 
 `config.json` uses JOAL's keys and semantics. Mirage writes it pretty-printed and keeps keys it
-does not know. Change it from the web UI, with `mirage config set`, through the API, or by hand
-(when no instance is running, or followed by a stop/start).
+does not know. Change it from the web UI, with `mirage config set`, through the API, or by hand:
+a running engine notices the edited file and applies it like any other change (an invalid file is
+reported and ignored, the current configuration stays in effect).
 
 ```json
 {
@@ -282,7 +314,8 @@ How the upload is simulated: at the start of a session, and every 20 minutes, Mi
 global rate uniformly between `minUploadRate` and `maxUploadRate`. That rate is shared between
 the active torrents in proportion to the demand of their swarm (many leechers relative to seeders
 weighs more); a torrent whose swarm has no leecher, or no other seeder, gets nothing. The upload
-reported to each tracker is the integral of that speed over time.
+reported to each tracker is the integral of that speed over time. The speeds shown by the UI and
+`mirage status` are those per-torrent shares and their sum.
 
 A torrent is also archived (moved to `torrents/archived/`) after 5 failed announces in a row.
 
@@ -327,10 +360,14 @@ mirage [GLOBAL OPTIONS] <COMMAND>
 | `completions <SHELL>` | Print a completion script (bash, elvish, fish, powershell, zsh). |
 
 Management commands (`status`, `start`, `stop`, `torrents`, `config`) talk to the instance running
-on the data directory when there is one (found through `instance.json`), and otherwise work on
-the data directory directly (`start`, `stop` and `status` need a running instance). With
-`--url <URL> --token <TOKEN>` they control a remote instance instead, e.g.
-`mirage status --url https://seedbox.example.org/s3cret/ --token …`.
+on the data directory when there is one (found through `instance.json`, once the data
+directory's lock confirms that its engine still runs: a stale file left by a crash is removed
+without contacting the address it names), and otherwise work on the data directory directly
+(`start`, `stop` and `status` need a running instance with a control endpoint). With
+`--url <URL>` and `--token-file <PATH>` (or `--token <TOKEN>`, or `MIRAGE_TOKEN`) they control a
+remote instance instead, e.g.
+`mirage status --url https://seedbox.example.org/s3cret/ --token-file ~/.config/mirage-token`.
+Over plain `http://` to another machine the token travels in clear: Mirage warns, use `https://`.
 
 `config set` accepts the keys in any spelling (`maxUploadRate`, `max-upload-rate`,
 `max_upload_rate`), booleans as `true/false/yes/no/on/off/1/0`, `none` for `proxy` and for
@@ -355,9 +392,12 @@ the data directory directly (`start`, `stop` and `status` need a running instanc
 | `--web` (`run` only) | | Serve the web UI too. |
 | `--paused` | | Do not start seeding at startup. |
 | `--bind <ADDR[:PORT]>` | | Listen address. Default `127.0.0.1:8080` with the UI, `127.0.0.1:<random>` otherwise. A bare address uses port 8080, e.g. `--bind 0.0.0.0`. |
-| `--token <TOKEN>` | `MIRAGE_TOKEN` | API token: 1–512 printable ASCII characters without spaces. Default: a random 256-bit token, printed at startup. |
+| `--token <TOKEN>` | `MIRAGE_TOKEN` | API token: 1–512 printable ASCII characters without spaces. Default: a random 256-bit token, printed at startup. A token on the command line is visible to other local users: prefer the environment variable or `--token-file`. |
+| `--token-file <PATH>` | `MIRAGE_TOKEN_FILE` | Read the token from this file (surrounding whitespace ignored). Excludes `--token` and `MIRAGE_TOKEN`. |
 | `--path-prefix <PREFIX>` | `MIRAGE_PATH_PREFIX` | Serve everything under `/<PREFIX>/` (1–128 characters among `A-Z a-z 0-9 - _`); any other path gets a bare 404. |
+| `--allowed-host <HOST>` | `MIRAGE_ALLOWED_HOSTS` (comma-separated) | Also answer to this host name, `name` or `name:port` (repeatable). `localhost` and IP addresses are always accepted; requests for other names get a bare 404. Without it: only those on a loopback `--bind`, any host otherwise. |
 | `--allow-iframe` | | Allow the UI to be embedded in frames (denied by default). |
+| `--peer-port <PORT>` | `MIRAGE_PEER_PORT` | Port announced to trackers (TCP, and the source port of UDP announces). Default: the port of the previous run, kept in `state.json`, else a random one. |
 | `--no-control` (`run` only) | | No control endpoint at all: the instance cannot be managed. |
 
 **Remote-control options** (`status`, `start`, `stop`, `torrents`, `config`)
@@ -366,6 +406,7 @@ the data directory directly (`start`, `stop` and `status` need a running instanc
 |---|---|---|
 | `--url <URL>` | `MIRAGE_URL` | Base URL of the instance (its UI root, prefix included). |
 | `--token <TOKEN>` | `MIRAGE_TOKEN` | Its token. |
+| `--token-file <PATH>` | `MIRAGE_TOKEN_FILE` | Read its token from this file. Excludes `--token` and `MIRAGE_TOKEN`. |
 
 **Exit status:** `0` success, `1` failure, `2` invalid usage or input (bad arguments, invalid
 configuration or torrent, unknown name), `3` no running instance or it cannot be reached, `4`
@@ -375,17 +416,24 @@ another instance is already running on this data directory.
 
 By default the UI listens on loopback only. Before exposing it:
 
-1. **Choose a strong token** (`--token`/`MIRAGE_TOKEN`, 16+ random characters; Mirage warns about
-   shorter ones on a non-loopback address), or keep the generated one. Every API call needs it as
-   `Authorization: Bearer <token>`; the UI stores it in the browser's local storage. After 10
-   wrong tokens within a minute, a client (an IPv4 address or an IPv6 /64) is refused with `429`
-   for the rest of that minute.
+1. **Choose a strong token** (`--token-file`, `MIRAGE_TOKEN` or `--token`, 16+ random characters;
+   Mirage warns about shorter ones on a non-loopback address), or keep the generated one. Every
+   API call needs it as `Authorization: Bearer <token>`; the UI stores it in the browser's local
+   storage. After 10 wrong tokens within a minute, a client (an IPv4 address or an IPv6 /64) has
+   its further wrong tokens answered slowly, with `429`, for the rest of that minute; the right
+   token is always accepted, so nobody can lock you out.
 2. **Set a path prefix** (`--path-prefix`/`MIRAGE_PATH_PREFIX`). Everything is then served under
    `/<prefix>/`, and any other path gets an empty 404, so a port scan does not reveal Mirage.
-3. **Terminate TLS in a reverse proxy.** Mirage only speaks plain HTTP. Keep it on loopback (or a
+3. **List your host names** (`--allowed-host`/`MIRAGE_ALLOWED_HOSTS`, e.g.
+   `--allowed-host seedbox.example.org`). Requests naming another host get the same empty 404.
+   This stops DNS rebinding, where a web page you visit points a name of its own at Mirage's
+   address to talk to it from your browser. On a loopback `--bind` this protection is on by
+   default (only `localhost` and IP addresses are accepted).
+4. **Terminate TLS in a reverse proxy.** Mirage only speaks plain HTTP. Keep it on loopback (or a
    private network) and put Caddy, nginx, Traefik… in front. The proxy must pass the original
-   `Host` header (the event stream WebSocket checks that its `Origin` matches `Host`) and support
-   WebSocket upgrades.
+   `Host` header (allowed host names are checked against it, and the event stream WebSocket
+   requires its `Origin` to be the same origin: scheme, host and port) and support WebSocket
+   upgrades.
 
 Caddy (passes `Host` and WebSockets by default):
 
@@ -401,20 +449,24 @@ nginx:
 location /s3cret/ {
     proxy_pass http://127.0.0.1:8080;          # no URI part: the path is forwarded as is
     proxy_http_version 1.1;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;          # as sent by the browser, port included
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
     proxy_read_timeout 1h;                     # long-lived event stream
 }
 ```
 
-with `mirage serve --bind 127.0.0.1:8080 --path-prefix s3cret`. Behind a proxy every request seems
-to come from the proxy, so the brute-force damper then applies to all clients together.
+with `mirage serve --bind 127.0.0.1:8080 --path-prefix s3cret --allowed-host seedbox.example.org`.
+Behind a proxy every request seems to come from the proxy, so the brute-force damper and the
+per-client connection limit (64 connections) then apply to all clients together; the right token
+still always passes.
 
 Other protections are always on: a strict Content Security Policy, `X-Frame-Options: DENY` and
 `frame-ancestors 'none'` (unless `--allow-iframe`), `Referrer-Policy: no-referrer`, `nosniff`,
-same-origin COOP/CORP, `Cache-Control: no-store` on API responses, and request size and time
-limits.
+same-origin COOP/CORP, `Cache-Control: no-store` on API responses, request size and time limits,
+connection limits (256 in all, 64 per client; a WebSocket only takes one of the 64 event-stream
+slots once authenticated, and must authenticate within 5 seconds), and no `Allow` header on 405
+answers to clients without the token.
 
 ## Migrating from JOAL
 
@@ -437,7 +489,7 @@ mirage --data-dir /path/to/joal-conf serve
 | `--joal-conf=PATH` | `--data-dir PATH` or `MIRAGE_DATA_DIR` |
 | `--spring.main.web-environment=true --server.port=PORT` | `serve --bind 0.0.0.0:PORT` |
 | `--joal.ui.path.prefix=PREFIX` | `--path-prefix PREFIX` or `MIRAGE_PATH_PREFIX` |
-| `--joal.ui.secret-token=TOKEN` | `--token TOKEN` or `MIRAGE_TOKEN` |
+| `--joal.ui.secret-token=TOKEN` | `--token-file PATH`, `MIRAGE_TOKEN` or `--token TOKEN` |
 | `--joal.iframe.enabled=true` | `--allow-iframe` |
 | `JAVA_TOOL_OPTIONS=-Dhttp.proxyHost=…` | `"proxy": "http://host:port"` in `config.json` |
 | UI at `http://host:PORT/PREFIX/ui/` | UI at `http://host:PORT/PREFIX/` |

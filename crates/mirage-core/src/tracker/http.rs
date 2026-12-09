@@ -82,6 +82,12 @@ pub(crate) async fn get<'a>(
                         "redirect to a non-HTTP URL".into(),
                     ));
                 }
+                if url.is_downgrade_to(&next) {
+                    // The announce URL (passkey included) would then travel in clear.
+                    return Err(TrackerError::InvalidResponse(format!(
+                        "refusing to follow a redirect from HTTPS to plain HTTP ({next})"
+                    )));
+                }
                 tracing::debug!(from = %url, to = %next, "following redirect");
                 url = next;
             }
@@ -533,6 +539,48 @@ mod tests {
         assert_eq!(response.body, b"end");
         server_a.await.unwrap();
         server_b.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn follows_relative_redirects_with_urls_in_their_query() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let mut targets = Vec::new();
+            for reply in [
+                "HTTP/1.1 302 Found\r\nLocation: next?back=http://evil.example/\r\nContent-Length: 0\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok",
+            ] {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut request = Vec::new();
+                let mut buf = [0_u8; 1024];
+                while !request.ends_with(b"\r\n\r\n") {
+                    let n = socket.read(&mut buf).await.unwrap();
+                    request.extend_from_slice(&buf[..n]);
+                }
+                let line = String::from_utf8_lossy(&request)
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .to_owned();
+                targets.push(line);
+                socket.write_all(reply.as_bytes()).await.unwrap();
+                socket.shutdown().await.unwrap();
+            }
+            targets
+        });
+        let url = TrackerUrl::parse(&format!("http://127.0.0.1:{port}/dir/announce")).unwrap();
+        let response = get(&connector(), &url, &[], Duration::from_secs(5))
+            .await
+            .unwrap();
+        assert_eq!(response.body, b"ok");
+        assert_eq!(
+            server.await.unwrap(),
+            [
+                "GET /dir/announce HTTP/1.1",
+                "GET /dir/next?back=http://evil.example/ HTTP/1.1"
+            ]
+        );
     }
 
     #[tokio::test]

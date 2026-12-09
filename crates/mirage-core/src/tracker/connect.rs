@@ -221,7 +221,7 @@ async fn http_connect(
                 }
                 return Err(TrackerError::Proxy(format!(
                     "proxy refused CONNECT: {code} {}",
-                    response.reason.unwrap_or_default()
+                    crate::text::clean_remote_text(response.reason.unwrap_or_default())
                 )));
             }
             Ok(httparse::Status::Partial) if buf.len() < MAX_PROXY_RESPONSE => {}

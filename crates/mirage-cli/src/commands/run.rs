@@ -12,7 +12,9 @@ use mirage_core::{Engine, EngineHandle, EngineOptions, Error, InfoHash, Timestam
 use mirage_server::{RunningServer, SecretToken, Server, ServerConfig};
 use tokio::sync::broadcast::error::RecvError;
 
-use crate::cli::{DEFAULT_WEB_PORT, RunArgs};
+use mirage_core::text::Escaped;
+
+use crate::cli::{DEFAULT_WEB_PORT, RunArgs, read_token_file};
 use crate::context::Ctx;
 use crate::error::{Failure, Kind};
 use crate::instance::{self, InstanceFile, InstanceInfo};
@@ -26,9 +28,26 @@ const SUMMARY_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
     let data = ctx.data_dir.clone();
+    // Read before anything starts: a bad token file is a usage error.
+    let token =
+        match (&args.serve.token, &args.serve.token_file) {
+            (Some(token), _) => Some(token.clone()),
+            (None, Some(path)) => {
+                let text = read_token_file(path).map_err(|e| Failure::usage(format!("{e:#}")))?;
+                Some(SecretToken::new(&text).map_err(|e| {
+                    Failure::usage(format!("invalid token in {}: {e}", path.display()))
+                })?)
+            }
+            (None, None) => None,
+        };
+    let mut options = EngineOptions::default();
+    if let Some(port) = args.serve.peer_port {
+        options.listen_port = Some(port);
+    }
     // The engine takes the data directory's lock (one engine per directory, whatever the
-    // front-end: another `mirage run`, the desktop app...) before touching anything.
-    let engine = match Engine::spawn(data.clone(), EngineOptions::default()).await {
+    // front-end: another `mirage run`, the desktop app...) before touching anything. It also
+    // removes a stale instance.json.
+    let engine = match Engine::spawn(data.clone(), options).await {
         Ok(engine) => engine,
         Err(Error::Conflict(_)) => {
             // Without instance.json, the owner has no control endpoint: most likely the desktop
@@ -49,17 +68,12 @@ pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
         }
         Err(error) => return Err(anyhow::Error::new(error).context("cannot start the engine")),
     };
-    if data.instance_file().exists() {
-        // The engine holds the lock: whoever wrote it is gone.
-        tracing::info!("replacing a stale instance.json left by a previous run");
-        instance::remove_stale_file(&data);
-    }
     let logger = tokio::spawn(log_events(engine.subscribe()));
 
     let (server, instance_file) = if args.no_control {
         (None, None)
     } else {
-        match start_server(ctx, &args, &engine).await {
+        match start_server(ctx, &args, token, &engine).await {
             Ok((server, file)) => (Some(server), Some(file)),
             Err(error) => {
                 let _ = engine.shutdown().await;
@@ -117,12 +131,13 @@ pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
 async fn start_server(
     ctx: &Ctx,
     args: &RunArgs,
+    token: Option<SecretToken>,
     engine: &EngineHandle,
 ) -> anyhow::Result<(RunningServer, InstanceFile)> {
     let serve = &args.serve;
-    let generated = serve.token.is_none();
-    let token = match &serve.token {
-        Some(token) => token.clone(),
+    let generated = token.is_none();
+    let token = match token {
+        Some(token) => token,
         None => SecretToken::generate().context("cannot generate a token")?,
     };
     let bind = serve.bind.unwrap_or_else(|| {
@@ -133,6 +148,7 @@ async fn start_server(
     config.path_prefix.clone_from(&serve.path_prefix);
     config.serve_ui = args.web;
     config.allow_iframe = serve.allow_iframe;
+    config.allowed_hosts.clone_from(&serve.allowed_hosts);
     let server = Server::bind(config, engine.clone()).await.map_err(|error| {
         let mut failure = Failure::new(Kind::Failure, error.to_string());
         if args.web && serve.bind.is_none() {
@@ -172,6 +188,11 @@ async fn start_server(
         );
         if serve.path_prefix.is_none() {
             tracing::warn!("no --path-prefix: anyone who finds the port sees a Mirage login page");
+        }
+        if serve.allowed_hosts.is_empty() {
+            tracing::info!(
+                "any host name is accepted; --allowed-host <NAME> restricts them to the names you use (protection against DNS rebinding)"
+            );
         }
         if !generated && token.expose().len() < WEAK_TOKEN_LEN {
             tracing::warn!(
@@ -270,7 +291,7 @@ async fn log_events(mut events: tokio::sync::broadcast::Receiver<Event>) {
                 tracing::debug!(count = available_clients.len(), "client profiles changed");
             }
             Event::TorrentAdded { torrent } => tracing::info!(
-                torrent = %torrent.name,
+                torrent = %Escaped(&torrent.name),
                 info_hash = %torrent.info_hash,
                 size = %output::bytes(torrent.size),
                 "torrent added"
@@ -286,7 +307,7 @@ async fn log_events(mut events: tokio::sync::broadcast::Receiver<Event>) {
                 // Failures are logged by the engine itself.
                 if last.ok {
                     tracing::info!(
-                        torrent = %torrent.name,
+                        torrent = %Escaped(&torrent.name),
                         event = ?last.event,
                         uploaded = %output::bytes(torrent.uploaded),
                         seeders = torrent.seeders,

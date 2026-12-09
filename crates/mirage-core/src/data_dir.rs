@@ -117,7 +117,7 @@ impl DataDir {
             self.archive_dir(),
             self.clients_dir(),
         ] {
-            std::fs::create_dir_all(&dir)
+            crate::files::create_private_dir_all(&dir)
                 .map_err(|e| Error::io(format!("cannot create {}", dir.display()), e))?;
         }
         if !self.config_file().exists() {

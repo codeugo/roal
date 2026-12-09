@@ -1,6 +1,6 @@
 //! The engine actor: owns every piece of mutable state; nothing is shared behind locks.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -27,6 +27,7 @@ use crate::model::{
 };
 use crate::profile::{ClientProfile, Emulator, HeaderEnvironment};
 use crate::state::State;
+use crate::text::Escaped;
 use crate::tracker::udp::Endpoint;
 use crate::tracker::{AnnounceRequest, AnnounceResponse, Announcer, TrackerError};
 use crate::types::{BytesPerSecond, InfoHash, Timestamp};
@@ -194,9 +195,10 @@ struct Entry {
 impl Entry {
     fn new(path: PathBuf, meta: Metainfo, seq: u64) -> Self {
         let mut all_trackers: Vec<TrackerUrl> = Vec::new();
+        let mut seen = HashSet::new();
         for url in meta.tracker_urls() {
             if let Ok(url) = TrackerUrl::parse(url)
-                && !all_trackers.contains(&url)
+                && seen.insert(url.clone())
             {
                 all_trackers.push(url);
             }
@@ -346,6 +348,13 @@ impl Actor {
             tokio::task::spawn_blocking(move || -> Result<_> {
                 // First, so that a second engine touches nothing.
                 let lock = InstanceLock::try_acquire(&dir)?;
+                // Whoever wrote an `instance.json` is gone (we hold the lock): a client must not
+                // send its token to whatever now listens on the port it names.
+                match std::fs::remove_file(dir.instance_file()) {
+                    Ok(()) => tracing::info!("removed a stale instance.json"),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => tracing::warn!(%error, "cannot remove a stale instance.json"),
+                }
                 dir.ensure()?;
                 let config = dir.load_config()?;
                 let state = State::load(&dir.state_file());
@@ -424,7 +433,7 @@ impl Actor {
             options,
         };
         for (name, reason) in &outcome.archived_invalid {
-            tracing::warn!(file = %name, %reason, "invalid torrent archived");
+            tracing::warn!(file = %Escaped(name), reason = %Escaped(reason), "invalid torrent archived");
         }
         for found in outcome.torrents {
             actor.insert(found.path, found.metainfo);
@@ -480,9 +489,9 @@ impl Actor {
 
     fn notice(&self, level: NoticeLevel, message: String) {
         match level {
-            NoticeLevel::Error => tracing::error!("{message}"),
-            NoticeLevel::Warning => tracing::warn!("{message}"),
-            NoticeLevel::Info => tracing::info!("{message}"),
+            NoticeLevel::Error => tracing::error!("{}", Escaped(&message)),
+            NoticeLevel::Warning => tracing::warn!("{}", Escaped(&message)),
+            NoticeLevel::Info => tracing::info!("{}", Escaped(&message)),
         }
         self.emit(Event::Notice { level, message });
     }
@@ -944,7 +953,7 @@ impl Actor {
         } else {
             library::archive(&self.data_dir.torrents_dir(), &entry.path).map(|_| ())
         };
-        tracing::info!(torrent = %entry.meta.name(), ?reason, "torrent removed");
+        tracing::info!(torrent = %Escaped(entry.meta.name()), ?reason, "torrent removed");
         self.emit(Event::TorrentRemoved {
             info_hash: hash,
             name: entry.meta.name().to_owned(),
@@ -1293,7 +1302,7 @@ impl Actor {
                     .clamp(min_interval, MAX_ANNOUNCE_INTERVAL.max(min_interval));
                 entry.s.next_announce = Some(now + interval);
                 if let Some(warning) = &response.warning {
-                    tracing::warn!(torrent = %entry.meta.name(), %warning, "tracker warning");
+                    tracing::warn!(torrent = %Escaped(entry.meta.name()), %warning, "tracker warning");
                 }
                 if (seeders < 1 || leechers < 1) && !keep_zero {
                     self.remove_logged(meta.info_hash, RemovalReason::NoLeechers, now);
@@ -1312,7 +1321,7 @@ impl Actor {
             }
             Err(error) => {
                 entry.s.failures += 1;
-                tracing::warn!(torrent = %entry.meta.name(), tracker = %entry.trackers.get(meta.tracker).map(ToString::to_string).unwrap_or_default(), %error, failures = entry.s.failures, "announce failed");
+                tracing::warn!(torrent = %Escaped(entry.meta.name()), tracker = %entry.trackers.get(meta.tracker).map(ToString::to_string).unwrap_or_default(), %error, failures = entry.s.failures, "announce failed");
                 if !entry.trackers.is_empty() {
                     entry.s.tracker = (meta.tracker + 1) % entry.trackers.len();
                 }

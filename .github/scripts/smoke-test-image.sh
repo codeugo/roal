@@ -29,7 +29,7 @@ fail() {
   exit 1
 }
 
-docker run -d --name "$name" -p "127.0.0.1:${port}:8080" -v "$volume:/data" -e "MIRAGE_TOKEN=$token" "$image" >/dev/null
+docker run -d --name "$name" -p "127.0.0.1:${port}:8080" -v "$volume:/data" -e "MIRAGE_TOKEN=$token" -e "MIRAGE_PEER_PORT=51413" "$image" >/dev/null
 
 for _ in $(seq 1 100); do
   if curl -fsS "$base/api/v1/health" >/dev/null 2>&1; then
@@ -48,6 +48,8 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/state")
 [ "$code" = 401 ] || fail "GET /api/v1/state without a token returned $code, expected 401"
 body=$(curl -fsS -H "Authorization: Bearer $token" "$base/api/v1/state") || fail "GET /api/v1/state with the token failed"
 grep -q '"version"' <<<"$body" || fail "unexpected /api/v1/state response"
+logs=$(docker logs "$name" 2>&1)
+grep -q 'port=51413' <<<"$logs" || fail "MIRAGE_PEER_PORT was not applied"
 
 uid=$(docker top "$name" -eo uid | tail -n +2 | tr -d ' ' | sort -u)
 [ "$uid" = 65532 ] || fail "the process runs as uid '$uid', expected 65532"

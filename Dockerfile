@@ -99,8 +99,10 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --start-interval=2s 
 STOPSIGNAL SIGTERM
 
 ENTRYPOINT ["/usr/local/bin/mirage"]
-# Web UI on all interfaces of the container. The token comes from MIRAGE_TOKEN (a random one is
-# generated and printed at startup otherwise), the optional path prefix from MIRAGE_PATH_PREFIX.
+# Web UI on all interfaces of the container. The token comes from MIRAGE_TOKEN or
+# MIRAGE_TOKEN_FILE (a random one is generated and printed at startup otherwise), the optional
+# path prefix from MIRAGE_PATH_PREFIX, the peer port from MIRAGE_PEER_PORT, the accepted host
+# names from MIRAGE_ALLOWED_HOSTS (any by default, since the bind address is not loopback).
 CMD ["serve", "--bind", "0.0.0.0:8080"]
 
 ARG VERSION=dev

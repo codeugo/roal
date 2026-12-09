@@ -2,7 +2,9 @@
 //!
 //! Protocol: the client sends `{"type":"auth","token":"..."}` as its first text frame within
 //! [`AUTH_TIMEOUT`]; the server answers with `{"type":"snapshot","snapshot":{...}}` then one text
-//! frame per engine event. A bad or missing auth frame closes the socket with code 4401. When
+//! frame per engine event. A bad or missing auth frame closes the socket with code 4401, or 4429
+//! when the client's wrong guesses are being throttled; 1013 means every event-stream slot was
+//! taken (try again later). When
 //! this subscriber lags behind and events are lost, a fresh snapshot frame is sent instead. The
 //! server pings every [`PING_INTERVAL`] and drops clients that stop answering; it closes every
 //! session with 1001 when shutting down.
@@ -10,6 +12,7 @@
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use axum::Extension;
 use axum::extract::ws::rejection::WebSocketUpgradeRejection;
 use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgrade, close_code};
 use axum::extract::{ConnectInfo, State};
@@ -20,13 +23,19 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::{Instant, MissedTickBehavior};
 
+use crate::auth::Rejection;
+use crate::config::split_authority;
 use crate::error::ApiError;
 use crate::router::AppState;
+use crate::server::ConnectionSlot;
 
 /// Deadline for the auth frame.
 pub(crate) const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 /// Close code sent on failed authentication.
 pub(crate) const CLOSE_UNAUTHORIZED: u16 = 4401;
+/// Close code sent when the client's wrong guesses are throttled (see `auth`): retry later, the
+/// right token may still be valid.
+pub(crate) const CLOSE_THROTTLED: u16 = 4429;
 /// Period of server pings.
 const PING_INTERVAL: Duration = Duration::from_secs(20);
 /// A client that has not answered (any frame counts) for this long is dropped.
@@ -50,12 +59,17 @@ enum ServerFrame<'a> {
     Snapshot { snapshot: &'a Snapshot },
 }
 
-/// Upgrade handler. The `Origin`, when present, must name this host (any scheme or port):
-/// browsers always send it, so a page of another site cannot open the stream. Non-browser
+/// Upgrade handler. The `Origin`, when present, must be this very origin (same host and port as
+/// `Host`): browsers always send it, so a page of another site cannot open the stream. Non-browser
 /// clients send no `Origin` and are accepted.
+///
+/// Until it has authenticated, the socket keeps counting as a connection (its [`ConnectionSlot`],
+/// for the global and per-client limits); only then does it take one of the event-stream slots,
+/// so unauthenticated sockets cannot exhaust them.
 pub(crate) async fn events(
     State(state): State<AppState>,
     ConnectInfo(client): ConnectInfo<SocketAddr>,
+    connection: Option<Extension<ConnectionSlot>>,
     headers: HeaderMap,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
@@ -75,53 +89,65 @@ pub(crate) async fn events(
         )
         .into_response();
     }
-    let Ok(slot) = state.event_streams().clone().try_acquire_owned() else {
-        return ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "internal",
-            "too many event streams are open",
-        )
-        .into_response();
-    };
+    if state.event_streams().available_permits() == 0 {
+        // Checked again after authentication, when a slot is actually taken.
+        return too_many_streams();
+    }
+    let connection = connection.map(|Extension(slot)| slot);
     upgrade
         .max_message_size(MAX_CLIENT_MESSAGE)
         .max_frame_size(MAX_CLIENT_MESSAGE)
         .on_upgrade(move |socket| async move {
-            let _slot = slot;
             let _drain = state.drain_guard();
-            Session { socket, state }.run(client).await;
+            Session { socket, state }.run(client, connection).await;
         })
 }
 
-/// Compares the host of `Origin` with `Host`, ignoring ports (a reverse proxy may change them).
+fn too_many_streams() -> Response {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "internal",
+        "too many event streams are open",
+    )
+    .into_response()
+}
+
+/// Whether `Origin` is the origin of this server as the client sees it: an `http`/`https` origin
+/// with the host and port of `Host` (the port of `Host` defaulting to the one of the origin's
+/// scheme, since a TLS-terminating proxy usually forwards a bare host name).
 fn same_origin(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN) else {
         return true;
     };
-    let host_name = |authority: &str| -> String {
-        let authority = authority.rsplit('@').next().unwrap_or(authority);
-        let host = if authority.starts_with('[') {
-            authority
-                .split_once(']')
-                .map_or(authority, |(host, _)| host)
-                .trim_start_matches('[')
-        } else {
-            authority.split(':').next().unwrap_or(authority)
-        };
-        host.to_ascii_lowercase()
-    };
-    let Some(origin_authority) = origin
+    let Some((scheme, origin_authority)) = origin
         .to_str()
         .ok()
         .and_then(|origin| origin.split_once("://"))
-        .map(|(_, rest)| rest.split('/').next().unwrap_or(rest))
     else {
         return false;
+    };
+    let default_port = match scheme.to_ascii_lowercase().as_str() {
+        "http" => 80,
+        "https" => 443,
+        _ => return false,
     };
     let Some(host) = headers.get(header::HOST).and_then(|h| h.to_str().ok()) else {
         return false;
     };
-    host_name(origin_authority) == host_name(host)
+    let normalize = |authority| {
+        split_authority(authority).map(|(name, port): (&str, Option<u16>)| {
+            let name = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
+            (name, port.unwrap_or(default_port))
+        })
+    };
+    // An origin is `scheme://host[:port]`, nothing more.
+    if origin_authority.contains(['/', '@', '?', '#']) {
+        return false;
+    }
+    match (normalize(origin_authority), normalize(host)) {
+        (Some(origin), Some(host)) => origin == host,
+        _ => false,
+    }
 }
 
 /// Why a session ended (for the close frame).
@@ -138,10 +164,10 @@ struct Session {
 }
 
 impl Session {
-    async fn run(mut self, client: SocketAddr) {
+    async fn run(mut self, client: SocketAddr, connection: Option<ConnectionSlot>) {
         let mut shutdown = self.state.shutdown_signal();
         let end = tokio::select! {
-            end = self.serve(client) => end,
+            end = self.serve(client, connection) => end,
             () = crate::server::stopping(&mut shutdown) => End::Close(close_code::AWAY, "server shutting down"),
         };
         if let End::Close(code, reason) = end {
@@ -150,21 +176,27 @@ impl Session {
         tracing::debug!(%client, "event stream closed");
     }
 
-    async fn serve(&mut self, client: SocketAddr) -> End {
-        match tokio::time::timeout(AUTH_TIMEOUT, self.read_auth()).await {
-            Ok(Ok(token)) => {
-                if self
-                    .state
-                    .auth()
-                    .verify(client.ip(), token.as_deref())
-                    .is_err()
-                {
-                    return End::Close(CLOSE_UNAUTHORIZED, "unauthorized");
-                }
-            }
+    async fn serve(&mut self, client: SocketAddr, connection: Option<ConnectionSlot>) -> End {
+        let token = match tokio::time::timeout(AUTH_TIMEOUT, self.read_auth()).await {
+            Ok(Ok(token)) => token,
             Ok(Err(end)) => return end,
             Err(_) => return End::Close(CLOSE_UNAUTHORIZED, "authentication timed out"),
+        };
+        if let Err(rejection) = self.state.auth().verify(client.ip(), token.as_deref()) {
+            rejection.delay().await;
+            return match rejection {
+                Rejection::Unauthorized => End::Close(CLOSE_UNAUTHORIZED, "unauthorized"),
+                Rejection::Throttled { .. } => {
+                    End::Close(CLOSE_THROTTLED, "too many failed attempts, retry later")
+                }
+            };
         }
+        let Ok(_stream_slot) = self.state.event_streams().clone().try_acquire_owned() else {
+            // Taken by others while this client authenticated: it may come back later.
+            return End::Close(close_code::AGAIN, "too many event streams are open");
+        };
+        // From now on the session counts as an event stream, not as a connection.
+        drop(connection);
         tracing::debug!(%client, "event stream opened");
         self.stream().await
     }
@@ -293,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn origin_must_name_this_host() {
+    fn origin_must_be_this_origin() {
         assert!(same_origin(&headers(None, "127.0.0.1:8080")));
         assert!(same_origin(&headers(
             Some("http://127.0.0.1:8080"),
@@ -301,7 +333,15 @@ mod tests {
         )));
         assert!(same_origin(&headers(
             Some("https://Mirage.example.org"),
-            "mirage.example.org:8080"
+            "mirage.example.org"
+        )));
+        assert!(same_origin(&headers(
+            Some("https://mirage.example.org"),
+            "mirage.example.org:443"
+        )));
+        assert!(same_origin(&headers(
+            Some("http://localhost"),
+            "localhost:80"
         )));
         assert!(same_origin(&headers(
             Some("http://[::1]:8080"),
@@ -312,5 +352,27 @@ mod tests {
             "127.0.0.1:8080"
         )));
         assert!(!same_origin(&headers(Some("null"), "127.0.0.1:8080")));
+        // Regression: ports and schemes were ignored, so any other service on the same host (a
+        // page on another port) could open the stream.
+        assert!(!same_origin(&headers(
+            Some("http://127.0.0.1:3000"),
+            "127.0.0.1:8080"
+        )));
+        assert!(!same_origin(&headers(
+            Some("https://mirage.example.org"),
+            "mirage.example.org:8080"
+        )));
+        assert!(!same_origin(&headers(
+            Some("http://localhost"),
+            "localhost:443"
+        )));
+        assert!(!same_origin(&headers(
+            Some("ftp://127.0.0.1:8080"),
+            "127.0.0.1:8080"
+        )));
+        assert!(!same_origin(&headers(
+            Some("http://evil@127.0.0.1:8080"),
+            "127.0.0.1:8080"
+        )));
     }
 }

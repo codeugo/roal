@@ -28,6 +28,8 @@ export const en = {
   'auth.help':
     'The token is printed by “mirage run” when it starts and stored in instance.json in the data directory. It is kept in this browser only.',
   'auth.rejected': 'This token was rejected. Check it and try again.',
+  'auth.throttled':
+    'Too many wrong tokens were tried from this address. Check the token and try again in a minute.',
   'auth.expired': 'Your token is no longer accepted. Please sign in again.',
   'auth.unreachable': 'Could not reach the Mirage server: {message}',
   'auth.required': 'Please enter a token.',

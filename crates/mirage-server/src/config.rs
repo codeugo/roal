@@ -31,12 +31,27 @@ pub struct ServerConfig {
     pub max_body_bytes: usize,
     /// Deadline for handling one API request.
     pub request_timeout: Duration,
-    /// Deadline for a client to send the request headers.
+    /// Deadline for a client to send the request headers (also how long an idle keep-alive
+    /// connection is kept).
     pub header_read_timeout: Duration,
     /// Maximum number of simultaneous HTTP connections (further clients wait in the backlog).
+    /// A WebSocket counts as a connection until it has authenticated.
     pub max_connections: usize,
-    /// Maximum number of simultaneous WebSocket sessions (503 beyond).
+    /// Maximum number of simultaneous connections from one client (IPv4 address or IPv6 /64);
+    /// further ones are closed at once. Behind a reverse proxy every client shares the proxy's
+    /// address, so keep it well above what one browser opens (about ten).
+    pub max_connections_per_ip: usize,
+    /// Maximum number of simultaneous authenticated WebSocket sessions (503 beyond, or close
+    /// code 1013 when the last slot was taken during authentication).
     pub max_event_streams: usize,
+    /// Host names the server answers to, besides `localhost` (and `*.localhost`) and IP
+    /// addresses, which are always accepted. Requests naming another host (in `Host`) get a bare
+    /// 404: this defeats DNS rebinding, where a web page of another site reaches the server
+    /// through a host name of its own that it points at this machine.
+    ///
+    /// Empty (the default): only those names when [`ServerConfig::bind`] is a loopback address,
+    /// any host otherwise.
+    pub allowed_hosts: Vec<AllowedHost>,
     /// How long [`RunningServer::shutdown`](crate::RunningServer::shutdown) waits for in-flight
     /// requests and WebSocket sessions to finish.
     pub shutdown_grace: Duration,
@@ -55,12 +70,112 @@ impl ServerConfig {
             max_upload_bytes: 10 * 1024 * 1024,
             max_body_bytes: 64 * 1024,
             request_timeout: Duration::from_secs(60),
-            header_read_timeout: Duration::from_secs(15),
+            header_read_timeout: Duration::from_secs(10),
             max_connections: 256,
+            max_connections_per_ip: 64,
             max_event_streams: 64,
+            allowed_hosts: Vec::new(),
             shutdown_grace: Duration::from_secs(5),
         }
     }
+}
+
+/// A host name the server answers to (see [`ServerConfig::allowed_hosts`]), optionally with a
+/// port: `mirage.example.org` (any port) or `mirage.example.org:8443`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AllowedHost {
+    /// Lowercase, without a trailing dot (IPv6 addresses without brackets).
+    name: Arc<str>,
+    port: Option<u16>,
+}
+
+/// Why a string is not an acceptable [`AllowedHost`].
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("`{0}` is not a host name like mirage.example.org or mirage.example.org:8443")]
+pub struct InvalidAllowedHost(String);
+
+impl AllowedHost {
+    /// Parses `name` or `name:port` (IPv6 addresses in brackets).
+    pub fn new(text: &str) -> Result<Self, InvalidAllowedHost> {
+        let invalid = || InvalidAllowedHost(text.to_owned());
+        let (name, port) = split_authority(text.trim()).ok_or_else(invalid)?;
+        let name = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
+        let valid_name = name.parse::<std::net::IpAddr>().is_ok()
+            || (!name.is_empty()
+                && name.len() <= 253
+                && name.split('.').all(|label| {
+                    !label.is_empty()
+                        && label.len() <= 63
+                        && label
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+                }));
+        if !valid_name || port == Some(0) {
+            return Err(invalid());
+        }
+        Ok(Self {
+            name: Arc::from(name),
+            port,
+        })
+    }
+
+    /// Whether a request for `name` (normalized: lowercase, no trailing dot) on `port` matches.
+    pub(crate) fn matches(&self, name: &str, port: Option<u16>) -> bool {
+        *self.name == *name && self.port.is_none_or(|wanted| Some(wanted) == port)
+    }
+}
+
+impl FromStr for AllowedHost {
+    type Err = InvalidAllowedHost;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        Self::new(s)
+    }
+}
+
+impl fmt::Display for AllowedHost {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name: &str = &self.name;
+        if name.contains(':') {
+            write!(f, "[{name}]")?;
+        } else {
+            f.write_str(name)?;
+        }
+        if let Some(port) = self.port {
+            write!(f, ":{port}")?;
+        }
+        Ok(())
+    }
+}
+
+/// Splits `host[:port]` / `[v6][:port]` into the host (IPv6 without brackets) and the port;
+/// `None` when malformed (an empty host, or a port that is not a number).
+pub(crate) fn split_authority(authority: &str) -> Option<(&str, Option<u16>)> {
+    let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
+        let (host, rest) = rest.split_once(']')?;
+        match rest {
+            "" => (host, None),
+            _ => (host, Some(rest.strip_prefix(':')?)),
+        }
+    } else {
+        match authority.rsplit_once(':') {
+            // A bare IPv6 address has several colons and no port.
+            Some((host, _)) if host.contains(':') => (authority, None),
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        }
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let port = match port {
+        None => None,
+        Some(digits) if !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()) => {
+            Some(digits.parse::<u16>().ok()?)
+        }
+        Some(_) => return None,
+    };
+    Some((host, port))
 }
 
 /// The API secret. Its `Debug` output is redacted and it has no `Display`: use
@@ -254,6 +369,39 @@ mod tests {
         assert!(a.expose().bytes().all(|b| b.is_ascii_hexdigit()));
         assert_ne!(a, b);
         assert_eq!(a.to_fragment_value(), a.expose());
+    }
+
+    #[test]
+    fn allowed_hosts_are_validated_and_normalized() {
+        let host = AllowedHost::new("Mirage.Example.org.").unwrap();
+        assert_eq!(host.to_string(), "mirage.example.org");
+        assert!(host.matches("mirage.example.org", None));
+        assert!(host.matches("mirage.example.org", Some(8443)));
+        assert!(!host.matches("other.example.org", None));
+        let with_port: AllowedHost = "mirage.lan:8443".parse().unwrap();
+        assert!(with_port.matches("mirage.lan", Some(8443)));
+        assert!(!with_port.matches("mirage.lan", Some(8080)));
+        assert!(!with_port.matches("mirage.lan", None));
+        assert_eq!(
+            AllowedHost::new("[::1]:80").unwrap().to_string(),
+            "[::1]:80"
+        );
+        for bad in [
+            "",
+            ":80",
+            "a b",
+            "host:x",
+            "host:0",
+            "host:99999",
+            "http://host",
+            "a/b",
+        ] {
+            assert!(AllowedHost::new(bad).is_err(), "{bad}");
+        }
+        assert_eq!(split_authority("::1"), Some(("::1", None)));
+        assert_eq!(split_authority("[::1]:8080"), Some(("::1", Some(8080))));
+        assert_eq!(split_authority("h:1"), Some(("h", Some(1))));
+        assert_eq!(split_authority("h:"), None);
     }
 
     #[test]

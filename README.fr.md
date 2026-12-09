@@ -67,21 +67,25 @@ Documentation complémentaire (en anglais) : [API HTTP et WebSocket](docs/api.md
   distante (`--url`), ou directement sur le dossier de données quand rien ne tourne. Sortie
   `--json` pour les scripts.
 - **Configuration à chaud.** Débits, nombre de torrents simultanés, objectif de ratio et règle des
-  essaims sans leecher s'appliquent immédiatement ; seul un changement de client ou de proxy
-  attend le prochain démarrage.
+  essaims sans leecher s'appliquent immédiatement, qu'ils soient modifiés depuis l'interface, la
+  CLI ou en éditant `config.json` ; seul un changement de client ou de proxy attend le prochain
+  démarrage.
 
 **Et aussi**
 
 - Dossier de données et format de profil `.client` compatibles avec JOAL ; vos propres profils
   dans `clients/` remplacent ceux fournis.
 - Un vrai port pair : un port TCP en écoute (entre 49152 et 65534, choisi une fois et conservé
-  d'un démarrage à l'autre) qui accepte puis ferme les connexions, comme un client actif.
+  d'un démarrage à l'autre dans `state.json`, ou fixé avec `--peer-port`) qui accepte puis ferme
+  les connexions, comme un client actif.
 - Arrêt propre : les annonces `stopped` sont envoyées quand le partage s'arrête ou que le
   programme se termine.
 - Interface web mise à jour en direct par WebSocket, en anglais et en français, thèmes sombre et
   clair, utilisable sur téléphone.
 - Sécurité de l'interface web : jeton aléatoire de 256 bits par défaut, frein contre la force
-  brute, préfixe de chemin secret facultatif, Content Security Policy stricte, cadres interdits.
+  brute (qui ne bloque jamais le bon jeton), protection contre le DNS rebinding, préfixe de chemin
+  secret facultatif, Content Security Policy stricte, cadres interdits, fichiers de données
+  réservés au propriétaire sous Unix.
 - Image conteneur multi-architecture (amd64, arm64) sur `scratch`, exécutée par un utilisateur
   non privilégié.
 - Les nouvelles versions de qBittorrent reçoivent automatiquement un profil (workflow planifié).
@@ -144,25 +148,32 @@ Tant que le dépôt est privé, connectez-vous d'abord au registre avec un jeton
 disposant de la portée `read:packages` : `docker login ghcr.io -u <utilisateur>`.
 
 ```sh
+MIRAGE_TOKEN=$(openssl rand -hex 32); echo "jeton : $MIRAGE_TOKEN"   # conservez-le
 docker run -d --name mirage \
   -p 127.0.0.1:8080:8080 \
+  -p 51413:51413 -p 51413:51413/udp \
   -v mirage-data:/data \
-  -e MIRAGE_TOKEN='une-longue-chaine-aleatoire' \
-  -e MIRAGE_PATH_PREFIX='s3cret' \
+  -e MIRAGE_TOKEN="$MIRAGE_TOKEN" \
+  -e MIRAGE_PEER_PORT=51413 \
   --stop-timeout 30 --restart unless-stopped \
   ghcr.io/codeugo/mirage:latest
 ```
 
-Ouvrez ensuite `http://localhost:8080/s3cret/` et connectez-vous avec le jeton. Voir
-[`docker-compose.yml`](docker-compose.yml) pour un fichier Compose, avec une variante qui fait
-passer tout le trafic vers les trackers par un conteneur VPN (Gluetun).
+Ouvrez ensuite `http://localhost:8080/` et connectez-vous avec le jeton (choisissez votre propre
+port pair plutôt que 51413). Avec Compose, copiez [`docker-compose.yml`](docker-compose.yml) et
+[`.env.example`](.env.example) (sous le nom `.env`, rempli : Compose refuse de démarrer sans jeton
+ni port pair) ; le fichier Compose montre aussi une variante qui fait passer tout le trafic vers
+les trackers par un conteneur VPN (Gluetun), et comment fournir le jeton sous forme de secret
+Compose (`MIRAGE_TOKEN_FILE`).
 
 À propos de l'image :
 
 - Base `scratch` : uniquement le binaire statique `mirage`, `/etc/passwd` et `/data`. Elle
   s'exécute avec l'uid/gid **65532**, avec `MIRAGE_DATA_DIR=/data` (un volume) et l'interface web
   sur le port **8080**. La commande par défaut est `serve --bind 0.0.0.0:8080` ; n'importe quels
-  arguments de `mirage` peuvent la remplacer.
+  arguments de `mirage` peuvent la remplacer. Cette adresse n'étant pas la boucle locale, tout
+  `Host` est accepté, sauf si `MIRAGE_ALLOWED_HOSTS` liste les noms qu'utilise votre proxy inverse
+  (voir [Exposer l'interface web en sécurité](#exposer-linterface-web-en-sécurité)).
 - Un **volume nommé** est initialisé avec le bon propriétaire. Un **montage de dossier** garde le
   propriétaire de l'hôte : `sudo chown -R 65532:65532 /chemin/vers/donnees`, ou lancez le
   conteneur avec `--user <uid>:<gid>` du propriétaire du dossier. Un dossier `joal-conf` existant
@@ -191,7 +202,8 @@ mirage run                                   # partage au premier plan jusqu'à 
 
 `mirage run` commence à partager immédiatement (sauf avec `--paused`) et ouvre un point de
 contrôle local (boucle locale, port et jeton aléatoires, inscrits dans
-`<dossier>/instance.json`). Depuis un autre terminal :
+`<dossier>/instance.json`). Les débits s'affichent en kB/s et MB/s (1 ko = 1000 octets, l'unité
+des débits configurés). Depuis un autre terminal :
 
 ```sh
 mirage status --watch                        # vue en direct
@@ -216,7 +228,8 @@ La bannière affiche l'URL à ouvrir, `http://127.0.0.1:8080/#token=…` : le fr
 navigateur puis disparaît de la barre d'adresse. Sans `--token` (ni `MIRAGE_TOKEN`), un nouveau
 jeton aléatoire est généré à chaque démarrage. Ajoutez des torrents en les glissant sur la page,
 modifiez les réglages depuis le panneau latéral, et démarrez ou arrêtez le partage depuis
-l'en-tête.
+l'en-tête. Le débit d'envoi de l'en-tête est la somme des débits des torrents : la plage de débit
+configurée est un budget global réparti entre les torrents actifs, pas un débit par torrent.
 
 `mirage serve` équivaut à `mirage run --web` : le même démon, avec l'interface servie sur son point
 d'accès (127.0.0.1:8080 par défaut ; `--bind` pour le changer). Lisez
@@ -234,8 +247,17 @@ annonces `stopped` sont d'abord envoyées). Le panneau des réglages propose des
 bureau : lancement à l'ouverture de session, démarrage réduit dans la zone de notification,
 partage dès le lancement.
 
-Un seul moteur peut utiliser un dossier de données à la fois : quittez l'application de bureau
-avant de lancer `mirage run` sur le même dossier, et inversement.
+L'application de bureau et la CLI partagent par défaut le même dossier de données (voir
+[Dossier de données](#dossier-de-données)) ; les journaux et l'état de la fenêtre de
+l'application de bureau restent dans ses propres dossiers d'application (identifiant
+`app.mirage.desktop`). Un seul moteur peut utiliser un dossier de données à la fois, ce qu'impose
+un verrou : tant que l'application de bureau tourne, `mirage run` se termine avec le code 4, et
+l'application de bureau lancée sur un dossier qu'utilise `mirage run` affiche une fenêtre « déjà
+en cours d'exécution » et se ferme. Tant que l'application de bureau détient le dossier,
+`mirage status`, `start` et `stop` se terminent avec le code 3 en l'expliquant (l'application de
+bureau n'a pas de point de contrôle), mais `mirage torrents add/remove` et `mirage config set`
+agissent toujours sur les fichiers, et l'application de bureau prend les changements en compte à
+chaud.
 
 ## Dossier de données
 
@@ -263,13 +285,28 @@ propres à Mirage :
 └─ desktop.json       préférences de l'application de bureau
 ```
 
-`instance.json` contient le jeton de l'API ; sous Unix il est créé avec les droits `0600`.
+**Droits d'accès.** `instance.json` contient le jeton de l'API, et les fichiers torrent vos
+passkeys. Sous Unix, Mirage crée le dossier de données avec les droits `0700` et écrit
+`config.json`, `state.json`, `instance.json`, `desktop.json` et les torrents ajoutés avec les droits
+`0600` ; il ne modifie pas les droits d'un dossier qui existe déjà (vérifiez les vôtres avec
+`ls -ld <dossier>`, et faites-en un `chmod 700` si besoin).
+
+Sous Windows, l'emplacement par défaut (`%APPDATA%\mirage`, dans votre profil) n'est lisible que
+par vous, les administrateurs et le système. Un dossier de données **hors de votre profil**, par
+exemple `C:\joal-conf`, hérite des droits de son parent, qui permettent en général à tous les
+utilisateurs locaux de le lire. Réservez-le à votre compte (ainsi qu'au système et aux
+administrateurs) avec :
+
+```bat
+icacls C:\joal-conf /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F" "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F"
+```
 
 ## Configuration
 
 `config.json` reprend les clés et la sémantique de JOAL. Mirage l'écrit indenté et conserve les
 clés qu'il ne connaît pas. Modifiez-le depuis l'interface web, avec `mirage config set`, via l'API,
-ou à la main (quand aucune instance ne tourne, ou suivi d'un arrêt/démarrage).
+ou à la main : un moteur en cours remarque le fichier modifié et l'applique comme tout autre
+changement (un fichier invalide est signalé et ignoré, la configuration en vigueur est conservée).
 
 ```json
 {
@@ -297,7 +334,8 @@ Simulation de l'envoi : au début d'une session, puis toutes les 20 minutes, Mir
 global uniformément entre `minUploadRate` et `maxUploadRate`. Ce débit est réparti entre les
 torrents actifs en proportion de la demande de leur essaim (beaucoup de leechers par rapport aux
 seeders pèse plus) ; un torrent dont l'essaim n'a aucun leecher, ou aucun autre seeder, ne reçoit
-rien. L'envoi déclaré à chaque tracker est l'intégrale de ce débit dans le temps.
+rien. L'envoi déclaré à chaque tracker est l'intégrale de ce débit dans le temps. Les débits
+affichés par l'interface et par `mirage status` sont ces parts par torrent et leur somme.
 
 Un torrent est aussi archivé (déplacé dans `torrents/archived/`) après 5 annonces échouées
 d'affilée.
@@ -345,10 +383,15 @@ mirage [OPTIONS GLOBALES] <COMMANDE>
 | `completions <SHELL>` | Affiche un script de complétion (bash, elvish, fish, powershell, zsh). |
 
 Les commandes de gestion (`status`, `start`, `stop`, `torrents`, `config`) s'adressent à l'instance
-qui tourne sur le dossier de données s'il y en a une (trouvée grâce à `instance.json`), et
-agissent sinon directement sur le dossier de données (`start`, `stop` et `status` exigent une
-instance en cours). Avec `--url <URL> --token <JETON>`, elles pilotent plutôt une instance
-distante, par exemple `mirage status --url https://seedbox.example.org/s3cret/ --token …`.
+qui tourne sur le dossier de données s'il y en a une (trouvée grâce à `instance.json`, une fois que
+le verrou du dossier de données a confirmé que son moteur tourne toujours : un fichier périmé
+laissé par un plantage est supprimé sans contacter l'adresse qu'il indique), et agissent sinon
+directement sur le dossier de données (`start`, `stop` et `status` exigent une instance en cours
+dotée d'un point de contrôle). Avec `--url <URL>` et `--token-file <CHEMIN>` (ou
+`--token <JETON>`, ou `MIRAGE_TOKEN`), elles pilotent plutôt une instance distante, par exemple
+`mirage status --url https://seedbox.example.org/s3cret/ --token-file ~/.config/mirage-token`. En
+`http://` simple vers une autre machine, le jeton circule en clair : Mirage le signale, utilisez
+`https://`.
 
 `config set` accepte les clés sous toutes leurs graphies (`maxUploadRate`, `max-upload-rate`,
 `max_upload_rate`), les booléens sous la forme `true/false/yes/no/on/off/1/0`, `none` pour `proxy`
@@ -373,9 +416,12 @@ et pour `uploadRatioTarget` (= `-1`), et les noms de profil avec ou sans `.clien
 | `--web` (`run` uniquement) | | Servir aussi l'interface web. |
 | `--paused` | | Ne pas démarrer le partage au lancement. |
 | `--bind <ADRESSE[:PORT]>` | | Adresse d'écoute. Par défaut `127.0.0.1:8080` avec l'interface, `127.0.0.1:<aléatoire>` sinon. Une adresse seule utilise le port 8080, par exemple `--bind 0.0.0.0`. |
-| `--token <JETON>` | `MIRAGE_TOKEN` | Jeton de l'API : 1 à 512 caractères ASCII imprimables, sans espace. Par défaut : un jeton aléatoire de 256 bits, affiché au démarrage. |
+| `--token <JETON>` | `MIRAGE_TOKEN` | Jeton de l'API : 1 à 512 caractères ASCII imprimables, sans espace. Par défaut : un jeton aléatoire de 256 bits, affiché au démarrage. Un jeton passé sur la ligne de commande est visible des autres utilisateurs locaux : préférez la variable d'environnement ou `--token-file`. |
+| `--token-file <CHEMIN>` | `MIRAGE_TOKEN_FILE` | Lire le jeton dans ce fichier (espaces de début et de fin ignorés). Exclut `--token` et `MIRAGE_TOKEN`. |
 | `--path-prefix <PRÉFIXE>` | `MIRAGE_PATH_PREFIX` | Tout servir sous `/<PRÉFIXE>/` (1 à 128 caractères parmi `A-Z a-z 0-9 - _`) ; tout autre chemin reçoit une 404 vide. |
+| `--allowed-host <HÔTE>` | `MIRAGE_ALLOWED_HOSTS` (séparés par des virgules) | Répondre aussi à ce nom d'hôte, `nom` ou `nom:port` (répétable). `localhost` et les adresses IP sont toujours acceptés ; les requêtes pour d'autres noms reçoivent une 404 vide. Sans cette option : seulement ceux-là avec un `--bind` en boucle locale, tout hôte sinon. |
 | `--allow-iframe` | | Autoriser l'intégration de l'interface dans des cadres (interdite par défaut). |
+| `--peer-port <PORT>` | `MIRAGE_PEER_PORT` | Port annoncé aux trackers (TCP, et port source des annonces UDP). Par défaut : le port de l'exécution précédente, conservé dans `state.json`, sinon un port aléatoire. |
 | `--no-control` (`run` uniquement) | | Aucun point de contrôle : l'instance ne peut pas être pilotée. |
 
 **Options de pilotage à distance** (`status`, `start`, `stop`, `torrents`, `config`)
@@ -384,6 +430,7 @@ et pour `uploadRatioTarget` (= `-1`), et les noms de profil avec ou sans `.clien
 |---|---|---|
 | `--url <URL>` | `MIRAGE_URL` | URL de base de l'instance (racine de son interface, préfixe compris). |
 | `--token <JETON>` | `MIRAGE_TOKEN` | Son jeton. |
+| `--token-file <CHEMIN>` | `MIRAGE_TOKEN_FILE` | Lire son jeton dans ce fichier. Exclut `--token` et `MIRAGE_TOKEN`. |
 
 **Codes de sortie :** `0` succès, `1` échec, `2` utilisation ou entrée invalide (arguments
 incorrects, configuration ou torrent invalide, nom inconnu), `3` aucune instance en cours ou
@@ -393,19 +440,27 @@ instance injoignable, `4` une autre instance tourne déjà sur ce dossier de don
 
 Par défaut, l'interface n'écoute que sur la boucle locale. Avant de l'exposer :
 
-1. **Choisissez un jeton solide** (`--token`/`MIRAGE_TOKEN`, au moins 16 caractères aléatoires ;
-   Mirage signale les jetons plus courts sur une adresse non locale), ou gardez celui qui est
-   généré. Chaque appel à l'API doit le fournir sous la forme `Authorization: Bearer <jeton>` ;
-   l'interface le conserve dans le stockage local du navigateur. Après 10 jetons erronés en une
-   minute, un client (une adresse IPv4 ou un /64 IPv6) est refusé avec `429` jusqu'à la fin de
-   cette minute.
+1. **Choisissez un jeton solide** (`--token-file`, `MIRAGE_TOKEN` ou `--token`, au moins 16
+   caractères aléatoires ; Mirage signale les jetons plus courts sur une adresse non locale), ou
+   gardez celui qui est généré. Chaque appel à l'API doit le fournir sous la forme
+   `Authorization: Bearer <jeton>` ; l'interface le conserve dans le stockage local du navigateur.
+   Après 10 jetons erronés en une minute, les jetons erronés suivants d'un client (une adresse
+   IPv4 ou un /64 IPv6) reçoivent une réponse lente, `429`, jusqu'à la fin de cette minute ; le bon
+   jeton est toujours accepté, personne ne peut donc vous bloquer.
 2. **Définissez un préfixe de chemin** (`--path-prefix`/`MIRAGE_PATH_PREFIX`). Tout est alors servi
    sous `/<préfixe>/` et tout autre chemin reçoit une 404 vide : un balayage de ports ne révèle
    pas Mirage.
-3. **Terminez le TLS dans un proxy inverse.** Mirage ne parle que HTTP en clair. Gardez-le sur la
+3. **Listez vos noms d'hôte** (`--allowed-host`/`MIRAGE_ALLOWED_HOSTS`, par exemple
+   `--allowed-host seedbox.example.org`). Les requêtes qui nomment un autre hôte reçoivent la même
+   404 vide. Cela empêche le DNS rebinding, où une page web que vous visitez fait pointer un nom
+   qui lui appartient vers l'adresse de Mirage pour lui parler depuis votre navigateur. Avec un
+   `--bind` en boucle locale, cette protection est active par défaut (seuls `localhost` et les
+   adresses IP sont acceptés).
+4. **Terminez le TLS dans un proxy inverse.** Mirage ne parle que HTTP en clair. Gardez-le sur la
    boucle locale (ou un réseau privé) et placez Caddy, nginx, Traefik… devant. Le proxy doit
-   transmettre l'en-tête `Host` d'origine (le WebSocket du flux d'événements vérifie que son
-   `Origin` correspond à `Host`) et prendre en charge les mises à niveau WebSocket.
+   transmettre l'en-tête `Host` d'origine (les noms d'hôte autorisés sont vérifiés sur lui, et le
+   WebSocket du flux d'événements exige que son `Origin` soit la même origine : schéma, hôte et
+   port) et prendre en charge les mises à niveau WebSocket.
 
 Caddy (transmet `Host` et les WebSockets par défaut) :
 
@@ -421,21 +476,25 @@ nginx :
 location /s3cret/ {
     proxy_pass http://127.0.0.1:8080;          # sans partie URI : le chemin est transmis tel quel
     proxy_http_version 1.1;
-    proxy_set_header Host $host;
+    proxy_set_header Host $http_host;          # tel qu'envoyé par le navigateur, port compris
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection "upgrade";
     proxy_read_timeout 1h;                     # flux d'événements de longue durée
 }
 ```
 
-avec `mirage serve --bind 127.0.0.1:8080 --path-prefix s3cret`. Derrière un proxy, toutes les
-requêtes semblent venir du proxy : le frein contre la force brute s'applique alors à tous les
-clients ensemble.
+avec `mirage serve --bind 127.0.0.1:8080 --path-prefix s3cret --allowed-host seedbox.example.org`.
+Derrière un proxy, toutes les requêtes semblent venir du proxy : le frein contre la force brute et
+la limite de connexions par client (64 connexions) s'appliquent alors à tous les clients
+ensemble ; le bon jeton passe toujours.
 
 D'autres protections sont toujours actives : une Content Security Policy stricte,
 `X-Frame-Options: DENY` et `frame-ancestors 'none'` (sauf avec `--allow-iframe`),
 `Referrer-Policy: no-referrer`, `nosniff`, COOP/CORP same-origin, `Cache-Control: no-store` sur les
-réponses de l'API, ainsi que des limites de taille et de durée des requêtes.
+réponses de l'API, des limites de taille et de durée des requêtes, des limites de connexions (256
+au total, 64 par client ; un WebSocket n'occupe l'une des 64 places du flux d'événements qu'une
+fois authentifié, et doit s'authentifier en 5 secondes), et pas d'en-tête `Allow` dans les
+réponses 405 aux clients sans jeton.
 
 ## Migrer depuis JOAL
 
@@ -458,7 +517,7 @@ mirage --data-dir /chemin/vers/joal-conf serve
 | `--joal-conf=CHEMIN` | `--data-dir CHEMIN` ou `MIRAGE_DATA_DIR` |
 | `--spring.main.web-environment=true --server.port=PORT` | `serve --bind 0.0.0.0:PORT` |
 | `--joal.ui.path.prefix=PRÉFIXE` | `--path-prefix PRÉFIXE` ou `MIRAGE_PATH_PREFIX` |
-| `--joal.ui.secret-token=JETON` | `--token JETON` ou `MIRAGE_TOKEN` |
+| `--joal.ui.secret-token=JETON` | `--token-file CHEMIN`, `MIRAGE_TOKEN` ou `--token JETON` |
 | `--joal.iframe.enabled=true` | `--allow-iframe` |
 | `JAVA_TOOL_OPTIONS=-Dhttp.proxyHost=…` | `"proxy": "http://hôte:port"` dans `config.json` |
 | Interface sur `http://hôte:PORT/PRÉFIXE/ui/` | Interface sur `http://hôte:PORT/PRÉFIXE/` |

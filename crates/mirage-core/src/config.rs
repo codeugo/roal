@@ -136,16 +136,10 @@ impl Config {
     }
 }
 
-/// Writes `bytes` to a sibling temporary file then renames it over `path`.
+/// Replaces `path` with `bytes` atomically, owner-only on Unix (see [`crate::files`]).
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
-    let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file");
-    let tmp = path.with_file_name(format!(".{file_name}.tmp"));
-    std::fs::write(&tmp, bytes)
-        .map_err(|e| Error::io(format!("cannot write {}", tmp.display()), e))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        Error::io(format!("cannot replace {}", path.display()), e)
-    })
+    crate::files::write_private_atomically(path, bytes)
+        .map_err(|e| Error::io(format!("cannot write {}", path.display()), e))
 }
 
 #[cfg(test)]

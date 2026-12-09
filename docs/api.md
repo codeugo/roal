@@ -35,8 +35,19 @@ http://<host>:<port>{prefix}/api/v1
 The UI uses relative URLs only, so it works under any prefix and behind a reverse proxy that
 mounts it under a sub-path.
 
+**Allowed hosts.** Before the prefix is checked, the request's host (the `Host` header, or the
+authority of an absolute-form request target) must be allowed, otherwise the request gets the same
+empty `404`. `localhost`, `*.localhost` and IP addresses (any port) are always allowed, as well as
+the names given with `--allowed-host` (`MIRAGE_ALLOWED_HOSTS`; `name` matches any port,
+`name:port` only that port). Without `--allowed-host`, nothing else is allowed when the server
+listens on a loopback address, and every host is allowed otherwise. This defeats DNS rebinding:
+a web page cannot reach the server through a host name of its own pointed at the server's
+address.
+
 The running `mirage run` writes its base URL (UI root, ending with `/`) and token to
-`<data-dir>/instance.json`:
+`<data-dir>/instance.json` (mode `0600` on Unix). The file is only meaningful while the data
+directory's lock (`instance.lock`) is held: the CLI checks the lock first and removes a stale file
+without contacting its URL, and probes `GET /health` without the token before using it.
 
 ```json
 {
@@ -61,11 +72,14 @@ The scheme is case-insensitive; the token is compared in constant time. A missin
 gives `401 unauthorized`. The event stream authenticates in-band instead (see
 [below](#event-stream-websocket)).
 
-**Brute-force damper.** A client (an IPv4 address, or an IPv6 /64 network) that presents a wrong
-token 10 times within 60 seconds is refused with `429 too_many_requests` and a `Retry-After`
-header (seconds) until that window ends, whatever token it presents. Requests without any token
-are refused but not counted. Behind a reverse proxy all clients share the proxy's address, and
-therefore one counter.
+**Brute-force damper.** The right token is always accepted. A client (an IPv4 address, or an
+IPv6 /64 network) that presents a wrong token 10 times within 60 seconds has its further wrong
+tokens answered, after a delay of about one second, with `429 too_many_requests` and a
+`Retry-After` header (seconds) until that window ends. Requests without any token are refused
+(`401`) but not counted. Behind a reverse proxy all clients share the proxy's address, and
+therefore one counter, which cannot lock out the owner since the right token still passes. The
+damper tracks at most 4096 clients; when that many are tracked, expired entries are dropped, then
+the oldest ones.
 
 The static UI files are served without authentication; the UI asks for the token (or reads it
 from a `#token=<token>` URL fragment) and keeps it in the browser's local storage.
@@ -95,12 +109,12 @@ Errors have a JSON body:
 | 400 | `invalid_config` | `PUT /config` with malformed JSON, a rule violation, or an unknown or invalid client profile. |
 | 400 | `invalid_torrent` | `POST /torrents` with a body that is not `multipart/form-data`, no `file` part, or a file that is not a valid `.torrent`. |
 | 401 | `unauthorized` | Missing or wrong token. |
-| 403 | `forbidden` | WebSocket upgrade whose `Origin` does not name the same host as `Host`. |
+| 403 | `forbidden` | WebSocket upgrade whose `Origin` is not this server's origin (see [below](#event-stream-websocket)). |
 | 404 | `not_found` | Unknown torrent, or unknown endpoint under `/api/v1`. |
-| 409 | `conflict` | The torrent is already present (same info hash). |
+| 409 | `conflict` | The torrent is already present (same info hash), or a `POST /torrents` batch contains the same torrent twice. |
 | 413 | `payload_too_large` | Body over the [limits](#limits). |
-| 429 | `too_many_requests` | Locked out by the brute-force damper (see `Retry-After`). |
-| 500 | `internal` | I/O failure, engine not running. |
+| 429 | `too_many_requests` | A wrong token from a client over its failure budget (see `Retry-After`). |
+| 500 | `internal` | I/O failure (the message only gives the kind of error; details, such as file paths, are in the server log), engine not running. |
 | 503 | `internal` | The request took longer than 60 s, or too many event streams are open. |
 
 `unauthorized`, `too_many_requests`, `bad_request` and `forbidden` come from the HTTP layer; the
@@ -108,7 +122,8 @@ other codes are the engine's error codes, shared with the desktop IPC and the CL
 treat unknown codes as generic failures of the given HTTP status.
 
 Paths outside `/api/v1` that are not UI files get an empty `404`; UI files only accept `GET` and
-`HEAD` (`405` otherwise).
+`HEAD` (`405` otherwise). A `405` carries the `Allow` header only for requests with the right
+token; authenticated endpoints answer `401` to requests without it, whatever the method.
 
 ## Endpoints
 
@@ -193,12 +208,15 @@ sorted by name.
 ### `POST /torrents`
 
 Add `.torrent` files: a `multipart/form-data` body with one or more parts named `file` (other
-parts are ignored). Every part is parsed first; if any is not a valid torrent, nothing is added
-(`400 invalid_torrent`). The files are then written into `torrents/` (the part's file name is
-sanitised and made unique) and registered one by one; `201` with the added torrents.
+parts are ignored). The whole batch is validated first, and nothing is added if any check fails:
+every part must be a valid torrent (`400 invalid_torrent`), no two parts may be the same torrent
+(same info hash, `409 conflict`), and none may be present already (`409 conflict`). The files are
+then written into `torrents/` (the part's file name is sanitised and made unique, never replacing
+an existing file) and registered one by one; `201` with the added torrents.
 
-A torrent whose info hash is already present gives `409 conflict`; files of the same request
-registered before it stay added.
+Remaining race: a torrent added by someone else between the validation and the registration (by
+another request, or a file dropped into `torrents/`) still makes the request fail with
+`409 conflict` part-way, and the files registered before it stay added.
 
 ```sh
 curl -s -H "$AUTH" -F file=@ubuntu-24.04.iso.torrent -F file=@debian-13.torrent "$BASE/torrents"
@@ -218,10 +236,12 @@ curl -s -X DELETE -H "$AUTH" "$BASE/torrents/c12fe1c06bba254a9dc9f519b335aa7c136
 
 `GET /events` upgrades to a WebSocket (no `Authorization` header needed for the upgrade).
 
-1. The `Origin` header, when present, must name the same host as the `Host` header (ports and
-   schemes are ignored), otherwise the upgrade is refused with `403 forbidden`. Browsers always
-   send `Origin`; other clients usually do not and are accepted. A reverse proxy must therefore
-   forward the original `Host`.
+1. The `Origin` header, when present, must be this server's origin: an `http` or `https` origin
+   whose host and port are those of the `Host` header (a `Host` without a port stands for the
+   default port of the origin's scheme, 80 or 443), otherwise the upgrade is refused with
+   `403 forbidden`. Browsers always send `Origin`; other clients usually do not and are accepted.
+   A reverse proxy must therefore forward the original `Host`, port included (nginx:
+   `proxy_set_header Host $http_host`).
 2. Within 5 seconds the client sends its first text frame:
 
    ```json
@@ -229,7 +249,12 @@ curl -s -X DELETE -H "$AUTH" "$BASE/torrents/c12fe1c06bba254a9dc9f519b335aa7c136
    ```
 
    A wrong token, a malformed frame or no frame in time closes the socket with code **4401**
-   (wrong tokens count towards the brute-force damper).
+   (wrong tokens count towards the brute-force damper). A wrong token from a client over its
+   failure budget closes it with code **4429** instead, after a delay: retry later (the web UI
+   reconnects after 30 s at the earliest, and does not sign out). Until it has authenticated, the
+   socket counts as an HTTP connection; it takes one of the event-stream slots only once
+   authenticated. If the last slot was taken meanwhile, the socket is closed with code **1013**
+   (try again later).
 3. The server answers with the current state:
 
    ```json
@@ -242,7 +267,8 @@ curl -s -X DELETE -H "$AUTH" "$BASE/torrents/c12fe1c06bba254a9dc9f519b335aa7c136
 If the client falls behind and events are dropped, the server sends a fresh `snapshot` frame and
 continues from there: replace the local state with it. The server pings every 20 seconds and drops
 a client that has not answered (any frame, including pongs) for 50 seconds. On shutdown it closes
-with code `1001`. At most 64 streams can be open at once (`503` beyond).
+with code `1001`. At most 64 authenticated streams can be open at once (`503` before the upgrade
+when none is free, `1013` after authentication when the last one was taken meanwhile).
 
 Example with [websocat](https://github.com/vi/websocat):
 
@@ -346,8 +372,20 @@ event types should be ignored.
 | `POST /torrents` body | 10 MiB (`413` beyond) |
 | Any other request body | 64 KiB (`413` beyond) |
 | Request handling time | 60 s (`503` beyond; not applied to `/events`) |
-| Time to send the request headers | 15 s |
-| Simultaneous HTTP connections | 256 (further clients wait) |
-| Simultaneous event streams | 64 (`503` beyond) |
+| Time to send the request headers (and idle keep-alive time) | 10 s |
+| Simultaneous HTTP connections, unauthenticated WebSockets included | 256 (further clients wait) |
+| Simultaneous connections per client (IPv4 address or IPv6 /64) | 64 (further ones are closed at once) |
+| Simultaneous authenticated event streams | 64 (`503` or close code `1013` beyond) |
 | WebSocket auth frame deadline | 5 s |
 | Token | 1 to 512 printable ASCII characters, no spaces |
+
+The connection limits are fields of `mirage_server::ServerConfig` (`max_connections`,
+`max_connections_per_ip`, `max_event_streams`, `header_read_timeout`) for embedders; the CLI uses
+the defaults above.
+
+Text that comes from trackers (failure reasons and warnings in `lastAnnounce.error` and notices)
+is cleaned by the engine: control and bidirectional-formatting characters are replaced by spaces
+and the text is cut to 300 bytes. Announce URLs never appear in full in logs, events or errors:
+they are shown as `scheme://host:port/path` with the query dropped and secret-looking path
+segments replaced by `…`. Torrent names are returned as they are; display them as untrusted
+text.

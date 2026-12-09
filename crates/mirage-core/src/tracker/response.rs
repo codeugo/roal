@@ -2,6 +2,7 @@
 
 use super::{AnnounceResponse, TrackerError};
 use crate::bencode::{self, Value};
+use crate::text::clean_remote_bytes;
 
 /// Parses an HTTP tracker response body.
 ///
@@ -15,11 +16,12 @@ pub(crate) fn parse(body: &[u8], require_interval: bool) -> Result<AnnounceRespo
         .as_dict()
         .ok_or_else(|| TrackerError::InvalidResponse("response is not a dictionary".into()))?;
     if let Some(reason) = dict.get(b"failure reason") {
-        let reason = reason.as_bytes().map_or_else(
-            || "unknown failure".into(),
-            |b| String::from_utf8_lossy(b).into_owned(),
-        );
-        return Err(TrackerError::Failure(truncate(reason)));
+        let reason = reason
+            .as_bytes()
+            .map(clean_remote_bytes)
+            .filter(|reason| !reason.is_empty())
+            .unwrap_or_else(|| "unknown failure".into());
+        return Err(TrackerError::Failure(reason));
     }
     let seconds = |key: &[u8]| -> Option<u32> {
         dict.get(key)
@@ -43,22 +45,9 @@ pub(crate) fn parse(body: &[u8], require_interval: bool) -> Result<AnnounceRespo
         warning: dict
             .get(b"warning message")
             .and_then(Value::as_bytes)
-            .map(|b| truncate(String::from_utf8_lossy(b).into_owned())),
+            .map(clean_remote_bytes)
+            .filter(|warning| !warning.is_empty()),
     })
-}
-
-/// Tracker-provided text is shown to users: keep it short.
-pub(crate) fn truncate(mut text: String) -> String {
-    const MAX: usize = 300;
-    if text.len() > MAX {
-        let mut end = MAX;
-        while !text.is_char_boundary(end) {
-            end -= 1;
-        }
-        text.truncate(end);
-        text.push('…');
-    }
-    text
 }
 
 #[cfg(test)]
@@ -116,10 +105,23 @@ mod tests {
     }
 
     #[test]
-    fn truncates_long_text() {
-        let long = "é".repeat(400);
-        let t = truncate(long);
-        assert!(t.len() <= 304);
-        assert!(t.ends_with('…'));
+    fn tracker_text_is_cleaned_and_bounded() {
+        // Regression: tracker text reached terminals and logs raw (escape sequences included).
+        let mut body = b"d14:failure reason".to_vec();
+        let reason = format!("x\x1b]0;owned\x07\r\n\u{202e}{}", "é".repeat(400));
+        body.extend(format!("{}:{reason}e", reason.len()).as_bytes());
+        let Err(TrackerError::Failure(text)) = parse(&body, true) else {
+            panic!("expected a failure");
+        };
+        assert!(text.starts_with("x ]0;owned é"), "{text}");
+        assert!(!text.contains(crate::text::is_unsafe_char), "{text}");
+        assert!(text.len() <= 304 && text.ends_with('…'));
+
+        let r = parse(b"d8:intervali60e15:warning message6:a\x1b[2Jbe", true).unwrap();
+        assert_eq!(r.warning.as_deref(), Some("a [2Jb"));
+        assert_eq!(
+            parse(b"d14:failure reason2:\x1b\x1be", true),
+            Err(TrackerError::Failure("unknown failure".into()))
+        );
     }
 }

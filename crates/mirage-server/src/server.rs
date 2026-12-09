@@ -1,8 +1,9 @@
 //! Listening, connection handling, path-prefix filtering and graceful shutdown.
 
+use std::collections::HashMap;
 use std::convert::Infallible;
-use std::net::SocketAddr;
-use std::sync::Arc;
+use std::net::{IpAddr, SocketAddr};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::Router;
@@ -14,11 +15,12 @@ use hyper::body::Incoming;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use mirage_core::EngineHandle;
 use tokio::net::TcpListener;
-use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 use tower::ServiceExt as _;
 
-use crate::config::{PathPrefix, ServerConfig};
+use crate::auth::{Authenticator, bearer, client_key};
+use crate::config::{AllowedHost, PathPrefix, ServerConfig, split_authority};
 use crate::error::ServerError;
 use crate::router;
 
@@ -46,12 +48,24 @@ impl Server {
         })?;
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let (drain_tx, drain_rx) = mpsc::channel(1);
-        let app = router::build(&config, engine, shutdown_rx.clone(), drain_tx.clone());
+        let auth = Arc::new(Authenticator::new(config.token.clone()));
+        let app = router::build(
+            &config,
+            engine,
+            Arc::clone(&auth),
+            shutdown_rx.clone(),
+            drain_tx.clone(),
+        );
         let accept = Acceptor {
             listener,
             app,
-            prefix: config.path_prefix.clone(),
+            routing: Arc::new(Routing {
+                prefix: config.path_prefix.clone(),
+                hosts: HostPolicy::new(config.bind, &config.allowed_hosts),
+                auth,
+            }),
             connections: Arc::new(Semaphore::new(config.max_connections.max(1))),
+            per_client: Arc::new(PerClient::new(config.max_connections_per_ip.max(1))),
             header_read_timeout: config.header_read_timeout,
             shutdown: shutdown_rx,
             drain: drain_tx,
@@ -152,12 +166,115 @@ pub(crate) async fn stopping(signal: &mut watch::Receiver<bool>) {
 struct Acceptor {
     listener: TcpListener,
     app: Router,
-    prefix: Option<PathPrefix>,
+    routing: Arc<Routing>,
     connections: Arc<Semaphore>,
+    per_client: Arc<PerClient>,
     header_read_timeout: Duration,
     shutdown: watch::Receiver<bool>,
     drain: mpsc::Sender<()>,
 }
+
+/// What a request must match before it reaches the application.
+struct Routing {
+    prefix: Option<PathPrefix>,
+    hosts: HostPolicy,
+    auth: Arc<Authenticator>,
+}
+
+/// Which `Host` values are served (see [`ServerConfig::allowed_hosts`]).
+#[derive(Debug)]
+enum HostPolicy {
+    Any,
+    /// `localhost`, `*.localhost`, IP literals and these names.
+    Restricted(Vec<AllowedHost>),
+}
+
+impl HostPolicy {
+    fn new(bind: SocketAddr, allowed: &[AllowedHost]) -> Self {
+        if allowed.is_empty() && !bind.ip().is_loopback() {
+            Self::Any
+        } else {
+            Self::Restricted(allowed.to_vec())
+        }
+    }
+
+    /// Whether a request for `authority` (`host[:port]`, from the request target or `Host`) is
+    /// served. A DNS rebinding attack needs a host name of the attacker's, never `localhost` nor
+    /// an IP address: those always pass, whatever the port (a tunnel or a port mapping may change
+    /// it).
+    fn allows(&self, authority: Option<&str>) -> bool {
+        let Self::Restricted(allowed) = self else {
+            return true;
+        };
+        let Some((host, port)) = authority.and_then(split_authority) else {
+            return false;
+        };
+        let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+        host == "localhost"
+            || host.ends_with(".localhost")
+            || host.parse::<IpAddr>().is_ok()
+            || allowed.iter().any(|entry| entry.matches(&host, port))
+    }
+}
+
+/// Connections per client (see [`client_key`]), bounded by `limit`. The map only holds clients
+/// with open connections, so its size is bounded by the global connection limit.
+struct PerClient {
+    limit: usize,
+    open: Mutex<HashMap<IpAddr, usize>>,
+}
+
+impl PerClient {
+    fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            open: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn try_acquire(self: &Arc<Self>, ip: IpAddr) -> Option<ClientPermit> {
+        let key = client_key(ip);
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = open.entry(key).or_insert(0);
+        if *count >= self.limit {
+            return None;
+        }
+        *count += 1;
+        Some(ClientPermit {
+            table: Arc::clone(self),
+            key,
+        })
+    }
+}
+
+/// One open connection of a client; released when dropped.
+struct ClientPermit {
+    table: Arc<PerClient>,
+    key: IpAddr,
+}
+
+impl Drop for ClientPermit {
+    fn drop(&mut self) {
+        // Tiny critical sections that cannot panic: a poisoned lock is still consistent.
+        let mut open = self
+            .table
+            .open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = open.get_mut(&self.key) {
+            *count -= 1;
+            if *count == 0 {
+                open.remove(&self.key);
+            }
+        }
+    }
+}
+
+/// The share of the connection limits held by one connection. Every request carries a clone (as
+/// an extension), so that a WebSocket can keep holding it after the upgrade, until it has
+/// authenticated (see `ws`).
+#[derive(Clone)]
+pub(crate) struct ConnectionSlot(#[allow(dead_code)] Arc<(OwnedSemaphorePermit, ClientPermit)>);
 
 impl Acceptor {
     async fn run(mut self) {
@@ -185,12 +302,26 @@ impl Acceptor {
                 },
                 () = stopping(&mut self.shutdown) => break,
             };
+            let Some(client_permit) = self.per_client.try_acquire(remote.ip()) else {
+                // Closing at once: a client cannot take every connection slot by itself.
+                tracing::debug!(%remote, "too many connections from this client");
+                drop(stream);
+                continue;
+            };
+            let slot = ConnectionSlot(Arc::new((permit, client_permit)));
             let _ = stream.set_nodelay(true);
 
             let app = self.app.clone();
-            let prefix = self.prefix.clone();
+            let routing = Arc::clone(&self.routing);
+            let request_slot = slot.clone();
             let service = hyper::service::service_fn(move |request| {
-                dispatch(app.clone(), prefix.clone(), remote, request)
+                dispatch(
+                    app.clone(),
+                    Arc::clone(&routing),
+                    request_slot.clone(),
+                    remote,
+                    request,
+                )
             });
             let connection = http
                 .serve_connection(TokioIo::new(stream), service)
@@ -198,7 +329,7 @@ impl Acceptor {
             let mut shutdown = self.shutdown.clone();
             let drain = self.drain.clone();
             tokio::spawn(async move {
-                let _permit = permit;
+                let _slot = slot;
                 let _drain = drain;
                 tokio::pin!(connection);
                 let result = tokio::select! {
@@ -216,16 +347,22 @@ impl Acceptor {
     }
 }
 
-/// Routes one request: enforces the path prefix, then hands it to the application.
+/// Routes one request: enforces the allowed hosts and the path prefix, then hands it to the
+/// application.
 async fn dispatch(
     app: Router,
-    prefix: Option<PathPrefix>,
+    routing: Arc<Routing>,
+    slot: ConnectionSlot,
     remote: SocketAddr,
     request: Request<Incoming>,
 ) -> Result<Response<Body>, Infallible> {
     let mut request = request.map(Body::new);
-    if let Some(prefix) = prefix {
-        match strip_prefix(&prefix, request.uri()) {
+    if !routing.hosts.allows(authority(&request)) {
+        tracing::debug!(%remote, "request for a host that is not allowed");
+        return Ok(bare_not_found());
+    }
+    if let Some(prefix) = &routing.prefix {
+        match strip_prefix(prefix, request.uri()) {
             Prefixed::Inside(uri) => *request.uri_mut() = uri,
             Prefixed::Root(location) => return Ok(redirect(&location)),
             Prefixed::Outside => {
@@ -235,7 +372,23 @@ async fn dispatch(
         }
     }
     request.extensions_mut().insert(ConnectInfo(remote));
-    app.oneshot(request).await
+    request.extensions_mut().insert(slot);
+    let authenticated = routing.auth.is_valid(bearer(request.headers()));
+    let mut response = app.oneshot(request).await?;
+    if response.status() == StatusCode::METHOD_NOT_ALLOWED && !authenticated {
+        // Only authenticated clients learn the methods of a route.
+        response.headers_mut().remove(header::ALLOW);
+    }
+    Ok(response)
+}
+
+/// The authority a request is for: from an absolute-form target, otherwise the `Host` header
+/// (HTTP/1.1 requires one of them).
+fn authority<B>(request: &Request<B>) -> Option<&str> {
+    match request.uri().authority() {
+        Some(authority) => Some(authority.as_str()),
+        None => request.headers().get(header::HOST)?.to_str().ok(),
+    }
 }
 
 enum Prefixed {
@@ -308,5 +461,56 @@ mod tests {
         assert_eq!(strip("/"), Err(None));
         assert_eq!(strip("/api/v1/state"), Err(None));
         assert_eq!(strip("/S3CRET/"), Err(None));
+    }
+
+    #[test]
+    fn host_policy() {
+        let loopback: SocketAddr = "127.0.0.1:8080".parse().unwrap();
+        let lan: SocketAddr = "0.0.0.0:8080".parse().unwrap();
+        let named = [AllowedHost::new("mirage.lan").unwrap()];
+
+        let local = HostPolicy::new(loopback, &[]);
+        for ok in [
+            "127.0.0.1:8080",
+            "127.0.0.1",
+            "localhost:8080",
+            "LOCALHOST.:9",
+            "app.localhost",
+            "[::1]:8080",
+            "192.168.1.5:80",
+        ] {
+            assert!(local.allows(Some(ok)), "{ok}");
+        }
+        for refused in ["evil.example:8080", "localhost.evil.example", "", "a b"] {
+            assert!(!local.allows(Some(refused)), "{refused}");
+        }
+        assert!(!local.allows(None));
+
+        assert!(matches!(HostPolicy::new(lan, &[]), HostPolicy::Any));
+        assert!(HostPolicy::new(lan, &[]).allows(Some("anything.example")));
+        assert!(HostPolicy::new(lan, &[]).allows(None));
+
+        let restricted = HostPolicy::new(lan, &named);
+        assert!(restricted.allows(Some("Mirage.LAN:8080")));
+        assert!(restricted.allows(Some("10.0.0.2:8080")));
+        assert!(!restricted.allows(Some("other.lan")));
+    }
+
+    #[test]
+    fn per_client_limits() {
+        let table = Arc::new(PerClient::new(2));
+        let a: IpAddr = "192.0.2.1".parse().unwrap();
+        let b: IpAddr = "2001:db8::1".parse().unwrap();
+        let b_same_net: IpAddr = "2001:db8::2".parse().unwrap();
+        let first = table.try_acquire(a).unwrap();
+        let second = table.try_acquire(a).unwrap();
+        assert!(table.try_acquire(a).is_none());
+        let b1 = table.try_acquire(b).unwrap();
+        let b2 = table.try_acquire(b_same_net).unwrap();
+        assert!(table.try_acquire(b).is_none());
+        drop(first);
+        assert!(table.try_acquire(a).is_some());
+        drop((second, b1, b2));
+        assert!(table.open.lock().unwrap().is_empty(), "no leftover entries");
     }
 }

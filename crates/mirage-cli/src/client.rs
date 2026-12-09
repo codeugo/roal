@@ -162,11 +162,43 @@ impl ApiClient {
         Ok(Stream::Tls(Box::new(tls)))
     }
 
+    /// The URL as given.
+    pub(crate) fn url(&self) -> &str {
+        &self.url
+    }
+
+    /// Whether the token would travel unencrypted beyond this machine: plain `http://` to a host
+    /// other than a loopback address or `localhost`.
+    pub(crate) fn sends_token_in_clear(&self) -> bool {
+        let loopback = self.host.eq_ignore_ascii_case("localhost")
+            || self
+                .host
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback());
+        self.tls.is_none() && !loopback
+    }
+
+    /// `GET /health`, without the token: whoever answers there gets no secret.
+    pub(crate) async fn health(&self) -> Result<(), ClientError> {
+        let (status, body) = self.send_as(Method::GET, "/health", None, false).await?;
+        Self::check(status, &body)
+    }
+
     async fn send(
         &self,
         method: Method,
         path: &str,
         content: Option<(String, Vec<u8>)>,
+    ) -> Result<(StatusCode, Bytes), ClientError> {
+        self.send_as(method, path, content, true).await
+    }
+
+    async fn send_as(
+        &self,
+        method: Method,
+        path: &str,
+        content: Option<(String, Vec<u8>)>,
+        authenticated: bool,
     ) -> Result<(StatusCode, Bytes), ClientError> {
         let unreachable = |source| ClientError::Unreachable {
             url: self.url.clone(),
@@ -191,7 +223,9 @@ impl ApiClient {
                 concat!("mirage-cli/", env!("CARGO_PKG_VERSION")),
             )
             .header(header::ACCEPT, "application/json");
-        if let Ok(mut value) = HeaderValue::try_from(format!("Bearer {}", self.token)) {
+        if authenticated
+            && let Ok(mut value) = HeaderValue::try_from(format!("Bearer {}", self.token))
+        {
             value.set_sensitive(true);
             request = request.header(header::AUTHORIZATION, value);
         }
@@ -448,6 +482,55 @@ mod tests {
         assert!(c.tls.is_some());
         assert!(ApiClient::new("ftp://x", String::new()).is_err());
         assert!(ApiClient::new("not a url", String::new()).is_err());
+    }
+
+    #[test]
+    fn flags_tokens_sent_in_clear() {
+        let clear = |url| {
+            ApiClient::new(url, String::new())
+                .unwrap()
+                .sends_token_in_clear()
+        };
+        assert!(!clear("http://127.0.0.1:8080/"));
+        assert!(!clear("http://[::1]:8080/"));
+        assert!(!clear("http://LOCALHOST:8080/"));
+        assert!(!clear("https://mirage.example.org/"));
+        assert!(clear("http://mirage.example.org/"));
+        assert!(clear("http://192.168.1.10:8080/"));
+    }
+
+    /// Regression: the health probe of a (possibly stale) instance.json sent the token to
+    /// whatever listened on the port it names.
+    #[tokio::test]
+    async fn health_probes_carry_no_token() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            let mut buf = [0_u8; 1024];
+            while !request.ends_with(b"\r\n\r\n") {
+                let n = socket.read(&mut buf).await.unwrap();
+                request.extend_from_slice(&buf[..n]);
+            }
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 15\r\n\r\n{\"status\":\"ok\"}")
+                .await
+                .unwrap();
+            String::from_utf8(request).unwrap()
+        });
+        let client =
+            ApiClient::new(&format!("http://127.0.0.1:{port}/"), "s3cret".to_owned()).unwrap();
+        client.health().await.unwrap();
+        let request = server.await.unwrap();
+        assert!(request.starts_with("GET /api/v1/health "), "{request}");
+        assert!(
+            !request.to_ascii_lowercase().contains("authorization"),
+            "{request}"
+        );
+        assert!(!request.contains("s3cret"), "{request}");
     }
 
     #[test]

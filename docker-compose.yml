@@ -1,16 +1,23 @@
-# Example Docker Compose setup for Mirage. Copy it, adjust it, then: docker compose up -d
+# Example Docker Compose setup for Mirage. Copy it next to a `.env` file made from `.env.example`
+# (cp .env.example .env, then fill it in), then: docker compose up -d
 #
 # The image is published to the GitHub Container Registry; while the repository is private,
 # log in first: echo <PAT with read:packages> | docker login ghcr.io -u <user> --password-stdin
 #
-# Environment variables read by `mirage serve`:
-#   MIRAGE_TOKEN        API / web UI token (without it a random token is generated at every
-#                       start and printed in the logs); use 16+ random characters
-#   MIRAGE_PATH_PREFIX  optional secret path segment: the UI is then at http://host:8080/<prefix>/
-#                       and every other path answers a bare 404
-#   MIRAGE_DATA_DIR     data directory (preset to /data in the image)
-#   MIRAGE_LOG          log filter, e.g. `debug` or `mirage_core=trace,info`
-#   MIRAGE_LOG_FORMAT   `text` (default) or `json`
+# Environment variables read by `mirage serve` (set them in .env; Compose refuses to start
+# without the required ones):
+#   MIRAGE_TOKEN          required: API / web UI token, 16+ random characters
+#                         (e.g. `openssl rand -hex 32`)
+#   MIRAGE_PEER_PORT      required: port announced to trackers, published below
+#   MIRAGE_PATH_PREFIX    optional secret path segment: the UI is then at http://host:8080/<prefix>/
+#                         and every other path answers a bare 404 (uncomment it below)
+#   MIRAGE_ALLOWED_HOSTS  optional, comma-separated host names of your reverse proxy (e.g.
+#                         mirage.example.org): requests for any other name get a bare 404, which
+#                         protects against DNS rebinding (uncomment it below)
+#   MIRAGE_DATA_DIR       data directory (preset to /data in the image)
+#   MIRAGE_LOG            log filter, e.g. `debug` or `mirage_core=trace,info`
+#   MIRAGE_LOG_FORMAT     `text` (default) or `json`
+# An empty value is an error, not "unset": leave optional variables commented out instead.
 #
 # Open the UI at http://localhost:8080/<prefix>/#token=<token> (the fragment signs the browser in).
 
@@ -20,8 +27,19 @@ services:
     container_name: mirage
     restart: unless-stopped
     environment:
-      MIRAGE_TOKEN: "change-me-to-a-long-random-string"
-      MIRAGE_PATH_PREFIX: "change-me"
+      MIRAGE_TOKEN: ${MIRAGE_TOKEN:?set MIRAGE_TOKEN in .env (see .env.example)}
+      MIRAGE_PEER_PORT: ${MIRAGE_PEER_PORT:?set MIRAGE_PEER_PORT in .env (see .env.example)}
+      # MIRAGE_PATH_PREFIX: ${MIRAGE_PATH_PREFIX:?set MIRAGE_PATH_PREFIX in .env}
+      # MIRAGE_ALLOWED_HOSTS: ${MIRAGE_ALLOWED_HOSTS:?set MIRAGE_ALLOWED_HOSTS in .env}
+    # Alternative to MIRAGE_TOKEN that keeps the token out of `docker inspect`: a Compose secret
+    # read through MIRAGE_TOKEN_FILE (remove MIRAGE_TOKEN above).
+    #   environment:
+    #     MIRAGE_TOKEN_FILE: /run/secrets/mirage_token
+    #   secrets: [mirage_token]
+    # and at the top level:
+    #   secrets:
+    #     mirage_token:
+    #       file: ./mirage_token.txt
     volumes:
       # Your data directory (an existing JOAL `joal-conf` works as is). The container runs as
       # uid/gid 65532: `sudo chown -R 65532:65532 ./mirage-data` once, or set `user:` below to the
@@ -31,6 +49,9 @@ services:
     ports:
       # Loopback only: put a TLS-terminating reverse proxy in front to reach it from elsewhere.
       - "127.0.0.1:8080:8080"
+      # The peer port announced to trackers, reachable like a real client's.
+      - "${MIRAGE_PEER_PORT}:${MIRAGE_PEER_PORT}/tcp"
+      - "${MIRAGE_PEER_PORT}:${MIRAGE_PEER_PORT}/udp"
     # Leaves time for the `stopped` announces sent on shutdown.
     stop_grace_period: 30s
 
@@ -41,6 +62,7 @@ services:
 # Mirage on its own network and set the `proxy` key of config.json to a proxy that the VPN
 # container exposes (e.g. Gluetun's HTTP proxy, enabled with HTTPPROXY=on:
 # "proxy": "http://gluetun:8888"); note that UDP trackers cannot be used through a proxy.
+# MIRAGE_PEER_PORT should then be the port forwarded by your VPN provider, if any.
 #
 # services:
 #   gluetun:
@@ -59,8 +81,8 @@ services:
 #     network_mode: "service:gluetun"
 #     depends_on: [gluetun]
 #     environment:
-#       MIRAGE_TOKEN: "change-me-to-a-long-random-string"
-#       MIRAGE_PATH_PREFIX: "change-me"
+#       MIRAGE_TOKEN: ${MIRAGE_TOKEN:?set MIRAGE_TOKEN in .env (see .env.example)}
+#       MIRAGE_PEER_PORT: ${MIRAGE_PEER_PORT:?set MIRAGE_PEER_PORT in .env (see .env.example)}
 #     volumes:
 #       - ./mirage-data:/data
 #     stop_grace_period: 30s

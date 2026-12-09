@@ -88,6 +88,7 @@ export type ErrorCode =
   | 'not_found'
   | 'conflict'
   | 'payload_too_large'
+  | 'too_many_requests'
   | 'internal'
   // Client-side only: the request never got a well-formed answer.
   | 'network';

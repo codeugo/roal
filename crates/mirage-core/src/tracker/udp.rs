@@ -17,7 +17,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
-use super::{AnnounceRequest, AnnounceResponse, TrackerError, response::truncate};
+use super::{AnnounceRequest, AnnounceResponse, TrackerError};
 
 const PROTOCOL_ID: u64 = 0x0417_2710_1980;
 const ACTION_CONNECT: u32 = 0;
@@ -487,11 +487,7 @@ fn read_u32(bytes: &[u8], at: usize) -> u32 {
 }
 
 fn error_message(reply: &[u8]) -> TrackerError {
-    TrackerError::Failure(truncate(
-        String::from_utf8_lossy(&reply[8..])
-            .trim_end_matches('\0')
-            .to_owned(),
-    ))
+    TrackerError::Failure(crate::text::clean_remote_bytes(&reply[8..]))
 }
 
 fn parse_connect(reply: &[u8]) -> Result<u64, TrackerError> {

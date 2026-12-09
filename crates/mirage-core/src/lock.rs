@@ -27,7 +27,7 @@ impl InstanceLock {
     ///
     /// Fails with [`Error::Conflict`] when another engine (of this or another process) holds it.
     pub fn try_acquire(data_dir: &DataDir) -> Result<Self> {
-        std::fs::create_dir_all(data_dir.root())
+        crate::files::create_private_dir_all(data_dir.root())
             .map_err(|e| Error::io(format!("cannot create {}", data_dir.root().display()), e))?;
         let path = data_dir.lock_file();
         let file = OpenOptions::new()

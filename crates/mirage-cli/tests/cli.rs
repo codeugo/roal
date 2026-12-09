@@ -39,6 +39,9 @@ fn mirage(dir: &Path, args: &[&str]) -> Command {
         "MIRAGE_URL",
         "MIRAGE_LOG",
         "MIRAGE_PATH_PREFIX",
+        "MIRAGE_TOKEN_FILE",
+        "MIRAGE_ALLOWED_HOSTS",
+        "MIRAGE_PEER_PORT",
     ] {
         cmd.env_remove(var);
     }
@@ -364,6 +367,56 @@ fn stale_instance_file_is_ignored_and_removed() {
     stdout(&mut mirage(data, &["torrents", "list"]));
 }
 
+/// Regression: the CLI probed the URL of a stale instance.json with the token attached, handing
+/// it to whatever program had taken the port since.
+#[test]
+fn stale_instance_urls_are_never_contacted() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    stdout(&mut mirage(data, &["init"]));
+    // Whoever listens on the port now.
+    let squatter = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    squatter.set_nonblocking(true).unwrap();
+    let port = squatter.local_addr().unwrap().port();
+    let stale = format!(
+        r#"{{"pid":999999,"url":"http://127.0.0.1:{port}/","token":"s3cret","startedAt":"2026-01-01T00:00:00Z","version":"0.0.0","webUi":false}}"#
+    );
+    for command in [&["status"][..], &["torrents", "list"], &["config", "show"]] {
+        std::fs::write(data.join("instance.json"), &stale).unwrap();
+        let _ = mirage(data, command).output().unwrap();
+        assert!(!data.join("instance.json").exists(), "{command:?}");
+        assert!(
+            squatter.accept().is_err(),
+            "{command:?} connected to the stale instance's port"
+        );
+    }
+}
+
+#[test]
+fn untrusted_names_are_escaped_on_output() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    stdout(&mut mirage(&data, &["init"]));
+    let file = dir.path().join("evil.torrent");
+    std::fs::write(&file, torrent("evil\x1b]0;owned\x07\u{202e}name", 1000)).unwrap();
+    let added = stdout(&mut mirage(
+        &data,
+        &["torrents", "add", file.to_str().unwrap()],
+    ));
+    assert!(
+        added.contains("evil\\u{1b}]0;owned\\u{7}\\u{202e}name"),
+        "{added}"
+    );
+    let listed = stdout(&mut mirage(&data, &["torrents", "list"]));
+    assert!(
+        !listed.contains('\x1b') && !listed.contains('\u{202e}'),
+        "{listed:?}"
+    );
+    // The stored name is untouched.
+    let json = json(&mut mirage(&data, &["torrents", "list", "--json"]));
+    assert_eq!(json[0]["name"], "evil\x1b]0;owned\x07\u{202e}name");
+}
+
 // ---------------------------------------------------------------------------------------------
 // Live instance
 // ---------------------------------------------------------------------------------------------
@@ -381,6 +434,9 @@ impl Instance {
             "MIRAGE_TOKEN",
             "MIRAGE_URL",
             "MIRAGE_LOG",
+            "MIRAGE_TOKEN_FILE",
+            "MIRAGE_ALLOWED_HOSTS",
+            "MIRAGE_PEER_PORT",
         ] {
             cmd.env_remove(var);
         }
@@ -536,6 +592,20 @@ fn live_instance_is_managed_through_its_control_endpoint() {
         &["status", "--json", "--url", url, "--token", token],
     ));
     assert_eq!(remote["seeding"], false);
+    let token_file = dir.path().join("token");
+    std::fs::write(&token_file, format!("{token}\n")).unwrap();
+    let remote = json(&mut mirage(
+        dir.path(),
+        &[
+            "status",
+            "--json",
+            "--url",
+            url,
+            "--token-file",
+            token_file.to_str().unwrap(),
+        ],
+    ));
+    assert_eq!(remote["seeding"], false);
     let (code, stderr) = failure(&mut mirage(
         dir.path(),
         &["status", "--url", url, "--token", "wrong"],
@@ -555,8 +625,16 @@ fn live_instance_is_managed_through_its_control_endpoint() {
         assert_eq!(code, 3);
         assert!(!data.join("instance.json").exists());
     }
-    // The data directory can be used again right away.
-    let instance = Instance::start(&data, &["--paused"]);
+    // The data directory can be used again right away (here with an explicit peer port).
+    let peer_port = std::net::TcpListener::bind("0.0.0.0:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+        .to_string();
+    let instance = Instance::start(&data, &["--paused", "--peer-port", &peer_port]);
+    let log = Instance::log(&data);
+    assert!(log.contains(&format!("port={peer_port}")), "{log}");
     instance.stop(&data);
 }
 

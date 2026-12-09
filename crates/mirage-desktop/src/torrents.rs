@@ -36,6 +36,12 @@ pub(crate) async fn read_torrent_file(path: &Path) -> CommandResult<(String, Vec
             format!("{display} is not a .torrent file"),
         ));
     }
+    if is_network_path(path) {
+        return Err(CommandError::new(
+            ErrorCode::InvalidTorrent,
+            format!("{display} is on a network share: copy it to this computer first"),
+        ));
+    }
     let metadata = tokio::fs::metadata(path)
         .await
         .map_err(|error| match error.kind() {
@@ -70,6 +76,31 @@ pub(crate) async fn read_torrent_file(path: &Path) -> CommandResult<(String, Vec
     Ok((name, bytes))
 }
 
+/// Whether `path` is anything but an absolute path on a drive letter: a network location
+/// (`\\server\share\…`, `\\?\UNC\…`), a device namespace path (`\\.\…`, `\\?\GLOBALROOT\…`) or a
+/// relative path. Merely opening a network path makes Windows connect to the server and
+/// authenticate with the user's credentials (NTLM), which a page in the webview could abuse to
+/// leak them; relative paths depend on the working directory. (A network share mapped to a drive
+/// letter is not detected: the user mapped it.)
+fn is_network_path(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        let on_a_drive = matches!(
+            path.components().next(),
+            Some(Component::Prefix(prefix))
+                if matches!(prefix.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_))
+        );
+        !(on_a_drive && path.is_absolute())
+    }
+    #[cfg(not(windows))]
+    {
+        // Network file systems are mounted on Unix: opening a path never connects anywhere by
+        // itself. Relative paths are still refused.
+        !path.is_absolute()
+    }
+}
+
 /// Adds files the OS asked us to open (double-click, "Open with", second launch), then brings
 /// the window up so the user sees the result. Failures are reported as native notifications:
 /// the window may not be loaded yet when this runs at launch.
@@ -87,7 +118,10 @@ pub(crate) fn open_from_os(app: &AppHandle, paths: Vec<PathBuf>) {
     tauri::async_runtime::spawn(async move {
         for path in paths {
             match add_path(&engine, &path).await {
-                Ok(torrent) => tracing::info!(name = %torrent.name, "torrent added from the OS"),
+                Ok(torrent) => tracing::info!(
+                    name = %mirage_core::text::Escaped(&torrent.name),
+                    "torrent added from the OS"
+                ),
                 Err(error) => {
                     tracing::warn!(path = %path.display(), code = error.code(), %error, "cannot add torrent");
                     let file = path.file_name().map_or_else(
@@ -112,6 +146,31 @@ mod tests {
         std::fs::write(&path, "x").unwrap();
         let error = read_torrent_file(&path).await.unwrap_err();
         assert_eq!(error.code(), "invalid_torrent");
+    }
+
+    /// Regression: the webview could name `\\attacker\share\x.torrent`, making Windows send the
+    /// user's NTLM credentials to that server.
+    #[tokio::test]
+    async fn rejects_network_and_relative_paths() {
+        #[cfg(windows)]
+        let refused = [
+            r"\\attacker.example\share\x.torrent",
+            r"\\?\UNC\attacker.example\share\x.torrent",
+            r"\\.\pipe\x.torrent",
+            r"\\?\GLOBALROOT\Device\x.torrent",
+            r"\x.torrent",
+            r"C:x.torrent",
+            "x.torrent",
+        ];
+        #[cfg(not(windows))]
+        let refused = ["x.torrent", "../x.torrent"];
+        for path in refused {
+            let error = read_torrent_file(Path::new(path)).await.unwrap_err();
+            assert_eq!(error.code(), "invalid_torrent", "{path}");
+        }
+        assert!(!is_network_path(&std::env::temp_dir().join("x.torrent")));
+        #[cfg(windows)]
+        assert!(!is_network_path(Path::new(r"\\?\C:\x.torrent")));
     }
 
     #[tokio::test]

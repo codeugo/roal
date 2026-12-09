@@ -90,16 +90,12 @@ impl SettingsStore {
     }
 }
 
-/// Writes `settings` next to `path` then renames it over `path`, so a crash never leaves a
-/// truncated file behind.
+/// Writes `settings` next to `path` then renames it over `path` (owner-only on Unix), so a crash
+/// never leaves a truncated file behind.
 fn write_atomically(path: &Path, settings: StoredSettings) -> io::Result<()> {
     let mut json = serde_json::to_vec_pretty(&settings).map_err(io::Error::other)?;
     json.push(b'\n');
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json)?;
-    std::fs::rename(&tmp, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    mirage_core::files::write_private_atomically(path, &json)
 }
 
 #[cfg(test)]

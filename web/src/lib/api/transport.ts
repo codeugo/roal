@@ -16,7 +16,8 @@ export type TransportKind = 'http' | 'tauri' | 'mock';
  * - `connecting`: first connection attempt in progress.
  * - `open`: live; a snapshot has been received and events are flowing.
  * - `reconnecting`: the stream dropped, a retry is scheduled (see `retryAt`).
- * - `unauthorized`: the token was rejected (HTTP 401 / WebSocket close 4401). No retry.
+ * - `unauthorized`: the token was rejected (HTTP 401 / WebSocket close 4401). No retry. (Close
+ *   code 4429, wrong tokens throttled, is a `reconnecting` with a longer delay, never this.)
  * - `closed`: unsubscribed.
  */
 export type ConnectionState = 'connecting' | 'open' | 'reconnecting' | 'unauthorized' | 'closed';
@@ -50,6 +51,14 @@ export class ApiError extends Error {
 
   get unauthorized(): boolean {
     return this.code === 'unauthorized' || this.status === 401;
+  }
+
+  /**
+   * Too many wrong tokens came from this address (HTTP 429): the server answers "later". Not a
+   * reason to sign out: the right token is always accepted.
+   */
+  get throttled(): boolean {
+    return this.code === 'too_many_requests' || this.status === 429;
   }
 }
 

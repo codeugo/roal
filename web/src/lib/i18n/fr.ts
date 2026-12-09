@@ -27,6 +27,8 @@ export const fr: Record<MessageKey, string> = {
   'auth.help':
     'Le jeton est affiché par « mirage run » au démarrage et enregistré dans instance.json, dans le dossier de données. Il n’est conservé que dans ce navigateur.',
   'auth.rejected': 'Ce jeton a été refusé. Vérifiez-le et réessayez.',
+  'auth.throttled':
+    'Trop de jetons erronés ont été essayés depuis cette adresse. Vérifiez le jeton et réessayez dans une minute.',
   'auth.expired': 'Votre jeton n’est plus accepté. Veuillez vous reconnecter.',
   'auth.unreachable': 'Impossible de joindre le serveur Mirage : {message}',
   'auth.required': 'Veuillez saisir un jeton.',

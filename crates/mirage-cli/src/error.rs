@@ -3,6 +3,7 @@
 use std::fmt;
 
 use mirage_core::ErrorCode;
+use mirage_core::text::Escaped;
 
 use crate::client::ClientError;
 use crate::output::{self, Painter, style};
@@ -105,17 +106,21 @@ pub(crate) fn kind_of(error: &anyhow::Error) -> Kind {
 
 /// Prints `error: ...`, its causes and the hint (if any) on stderr.
 pub(crate) fn report(error: &anyhow::Error, painter: Painter) {
+    // Messages may embed untrusted text (torrent names, server messages, file names): escape
+    // control characters so that they cannot drive the terminal.
     output::eprintln(&format!(
-        "{} {error}",
-        painter.paint("error:", style::ERROR)
+        "{} {}",
+        painter.paint("error:", style::ERROR),
+        Escaped(&error.to_string())
     ));
     let mut hint = None;
     for cause in error.chain().skip(1) {
         // Messages that embed their source already (`a: b`) would print it twice.
         if !error.to_string().contains(&cause.to_string()) {
             output::eprintln(&format!(
-                "  {} {cause}",
-                painter.paint("caused by:", style::DIM)
+                "  {} {}",
+                painter.paint("caused by:", style::DIM),
+                Escaped(&cause.to_string())
             ));
         }
     }
@@ -126,7 +131,11 @@ pub(crate) fn report(error: &anyhow::Error, painter: Painter) {
         }
         if let Some(ClientError::Api { code, .. }) = cause.downcast_ref::<ClientError>() {
             if code == "unauthorized" {
-                hint = Some("check the token (--token or MIRAGE_TOKEN)");
+                hint = Some("check the token (--token, --token-file or MIRAGE_TOKEN)");
+            } else if code == "too_many_requests" {
+                hint = Some(
+                    "too many wrong tokens were sent from this address; check the token and retry in a minute",
+                );
             }
             break;
         }

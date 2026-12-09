@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use anyhow::Context as _;
 use mirage_core::DataDir;
 
-use crate::cli::{ColorMode, ConnectArgs};
+use crate::cli::{ColorMode, ConnectArgs, read_token_file};
 use crate::client::ApiClient;
 use crate::error::Failure;
 use crate::instance;
@@ -40,39 +40,67 @@ impl Ctx {
 
     /// The running instance if there is one, else `None` (work on the data directory).
     ///
-    /// With `--url`, the remote instance is always used. A stale `instance.json` (left by a
-    /// crash) is removed.
+    /// With `--url`, the remote instance is always used. Otherwise the data directory's lock is
+    /// checked before anything else: an `instance.json` whose engine is gone (a crash) is stale,
+    /// and is removed without contacting the URL it names, where another program may listen now
+    /// and would receive the token. The token is only sent once `/health` answered (without it).
     pub(crate) async fn instance(
         &self,
         connect: &ConnectArgs,
     ) -> anyhow::Result<Option<ApiClient>> {
         if let Some(url) = &connect.url {
-            let token = connect.token.clone().ok_or_else(|| {
-                Failure::usage("--url needs the instance's token")
-                    .hint("pass --token <TOKEN> or set MIRAGE_TOKEN")
-            })?;
-            return Ok(Some(ApiClient::new(url, token)?));
+            let token = match (&connect.token, &connect.token_file) {
+                (Some(token), _) => token.clone(),
+                (None, Some(path)) => {
+                    read_token_file(path).map_err(|error| Failure::usage(format!("{error:#}")))?
+                }
+                (None, None) => {
+                    return Err(Failure::usage("--url needs the instance's token")
+                        .hint("pass --token-file <PATH> or --token <TOKEN>, or set MIRAGE_TOKEN")
+                        .into());
+                }
+            };
+            let client = ApiClient::new(url, token)?;
+            if client.sends_token_in_clear() {
+                tracing::warn!(
+                    "the token is sent over plain HTTP to {}: anyone on the way can read it; use https:// (a TLS-terminating reverse proxy)",
+                    client.url()
+                );
+            }
+            return Ok(Some(client));
         }
+        match self.data_dir.is_locked() {
+            Ok(true) => {}
+            Ok(false) => {
+                instance::remove_stale(&self.data_dir);
+                return Ok(None);
+            }
+            Err(error) => {
+                if !self.data_dir.instance_file().exists() {
+                    return Ok(None);
+                }
+                return Err(Failure::not_running(format!(
+                    "cannot tell whether the instance in {} is still running: {error}",
+                    self.data_dir.instance_file().display()
+                ))
+                .hint("pass --url and --token-file to reach it explicitly")
+                .into());
+            }
+        }
+        // Locked without instance.json: an engine without control endpoint (the desktop app).
         let Some(info) = instance::read(&self.data_dir) else {
             return Ok(None);
         };
         let client = ApiClient::new(&info.url, info.token)
             .with_context(|| format!("invalid {}", self.data_dir.instance_file().display()))?;
-        match client.get::<serde_json::Value>("/health").await {
-            Ok(_) => Ok(Some(client)),
-            Err(error) if error.is_unreachable() => {
-                if instance::is_running(&self.data_dir) {
-                    Err(Failure::not_running(format!(
-                        "the instance running on this data directory (pid {}) does not answer at {}",
-                        info.pid, info.url
-                    ))
-                    .hint("it may be starting or stopping; try again in a moment")
-                    .into())
-                } else {
-                    instance::remove_stale(&self.data_dir);
-                    Ok(None)
-                }
-            }
+        match client.health().await {
+            Ok(()) => Ok(Some(client)),
+            Err(error) if error.is_unreachable() => Err(Failure::not_running(format!(
+                "the instance running on this data directory (pid {}) does not answer at {}",
+                info.pid, info.url
+            ))
+            .hint("it may be starting or stopping; try again in a moment")
+            .into()),
             Err(error) => Err(error.into()),
         }
     }

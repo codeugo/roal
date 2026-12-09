@@ -545,11 +545,258 @@ async fn failed_authentication_is_damped() {
             StatusCode::UNAUTHORIZED
         );
     }
-    let locked = get(addr, "/api/v1/state", Some(TOKEN)).await;
+    // Further guesses are throttled: slowed down, then refused with 429...
+    let started = std::time::Instant::now();
+    let locked = get(addr, "/api/v1/state", Some("guess")).await;
+    assert!(started.elapsed() >= Duration::from_millis(900));
     assert_eq!(locked.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(locked.error_code(), "too_many_requests");
     assert!(locked.headers.contains_key(header::RETRY_AFTER));
+    // ...but (regression) the right token is still accepted, at once, from the same address.
+    let started = std::time::Instant::now();
+    assert_eq!(
+        get(addr, "/api/v1/state", Some(TOKEN)).await.status,
+        StatusCode::OK
+    );
+    assert!(started.elapsed() < Duration::from_millis(900));
+    // The event stream too; a wrong token there is told to retry later (4429), not signed out.
+    let mut socket = open_socket(addr, "/api/v1/events", None).await.unwrap();
+    auth(&mut socket, TOKEN).await;
+    assert_eq!(next_json(&mut socket).await["type"], "snapshot");
+    let mut throttled = open_socket(addr, "/api/v1/events", None).await.unwrap();
+    auth(&mut throttled, "guess").await;
+    assert_eq!(close_code(&mut throttled).await, CloseCode::from(4429));
+    // Requests without a token are not guesses: plain 401.
+    assert_eq!(
+        get(addr, "/api/v1/state", None).await.status,
+        StatusCode::UNAUTHORIZED
+    );
     // Health stays reachable.
+    assert_eq!(
+        get(addr, "/api/v1/health", None).await.status,
+        StatusCode::OK
+    );
+    drop(socket);
+    h.stop().await;
+}
+
+async fn get_with_host(addr: SocketAddr, path: &str, host: &str) -> Reply {
+    send(
+        addr,
+        Request::builder()
+            .uri(path)
+            .header(header::HOST, host)
+            .body(Full::default())
+            .unwrap(),
+    )
+    .await
+}
+
+fn assert_bare_404(reply: &Reply, what: &str) {
+    assert_eq!(reply.status, StatusCode::NOT_FOUND, "{what}");
+    assert!(reply.body.is_empty(), "{what}");
+    assert!(reply.headers.get(header::CONTENT_TYPE).is_none(), "{what}");
+    assert!(
+        reply.headers.get(header::CONTENT_SECURITY_POLICY).is_none(),
+        "{what}"
+    );
+}
+
+/// Regression: DNS rebinding. A page of `evil.example`, once that name resolves to 127.0.0.1,
+/// was same-origin with the server and could drive it with the UI's own requests.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn requests_for_other_hosts_are_refused() {
+    let h = Harness::start(|_| {}).await;
+    let addr = h.addr();
+    let port = addr.port();
+    for host in [
+        format!("127.0.0.1:{port}"),
+        format!("localhost:{port}"),
+        "localhost".to_owned(),
+        "[::1]:1234".to_owned(),
+    ] {
+        assert_eq!(
+            get_with_host(addr, "/api/v1/health", &host).await.status,
+            StatusCode::OK,
+            "{host}"
+        );
+    }
+    for host in [
+        format!("evil.example:{port}"),
+        "evil.example".to_owned(),
+        format!("localhost.evil.example:{port}"),
+    ] {
+        assert_bare_404(&get_with_host(addr, "/", &host).await, &host);
+        assert_bare_404(&get_with_host(addr, "/api/v1/health", &host).await, &host);
+    }
+    let mut socket = format!("ws://evil.example:{port}/api/v1/events")
+        .into_client_request()
+        .unwrap();
+    socket.headers_mut().remove(header::ORIGIN);
+    let stream = TcpStream::connect(addr).await.unwrap();
+    assert!(
+        tokio_tungstenite::client_async(socket, stream)
+            .await
+            .is_err()
+    );
+    h.stop().await;
+
+    // Explicitly allowed names are served (on the given port only, when one is given).
+    let h = Harness::start(|config| {
+        config.allowed_hosts = vec![
+            "mirage.lan".parse().unwrap(),
+            "other.lan:8443".parse().unwrap(),
+        ];
+    })
+    .await;
+    let addr = h.addr();
+    for (host, status) in [
+        ("mirage.lan", StatusCode::OK),
+        ("MIRAGE.lan:1", StatusCode::OK),
+        ("other.lan:8443", StatusCode::OK),
+        ("other.lan", StatusCode::NOT_FOUND),
+        ("evil.example", StatusCode::NOT_FOUND),
+    ] {
+        assert_eq!(
+            get_with_host(addr, "/api/v1/health", host).await.status,
+            status,
+            "{host}"
+        );
+    }
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn any_host_is_served_when_bound_elsewhere_without_a_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut options = EngineOptions::default();
+    options.ip_discovery = false;
+    options.listen_port = Some(0);
+    let engine = Engine::spawn(DataDir::new(dir.path()), options)
+        .await
+        .unwrap();
+    // Not a loopback address, yet only reachable from this machine.
+    let config = ServerConfig::new(
+        "0.0.0.0:0".parse().unwrap(),
+        SecretToken::new(TOKEN).unwrap(),
+    );
+    let server = Server::bind(config, engine.clone()).await.unwrap();
+    let addr = SocketAddr::from(([127, 0, 0, 1], server.local_addr().port()));
+    assert_eq!(
+        get_with_host(addr, "/api/v1/health", "mirage.example.org")
+            .await
+            .status,
+        StatusCode::OK
+    );
+    server.shutdown().await;
+    engine.shutdown().await.unwrap();
+}
+
+/// Regression: a batch was validated file by file only, then added one by one, so a duplicate
+/// (within the batch or of a listed torrent) failed half-way, leaving part of the batch added.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn batches_are_validated_as_a_whole() {
+    let h = Harness::start(|_| {}).await;
+    let addr = h.addr();
+    let present = torrent("present", 10);
+    assert_eq!(
+        upload(addr, "", &[("present.torrent", &present)])
+            .await
+            .status,
+        StatusCode::CREATED
+    );
+    let fresh = torrent("fresh", 10);
+    let same_twice = upload(
+        addr,
+        "",
+        &[("fresh.torrent", &fresh), ("copy.torrent", &fresh)],
+    )
+    .await;
+    assert_eq!(same_twice.status, StatusCode::CONFLICT);
+    assert_eq!(same_twice.error_code(), "conflict");
+    let with_listed = upload(
+        addr,
+        "",
+        &[("fresh.torrent", &fresh), ("present2.torrent", &present)],
+    )
+    .await;
+    assert_eq!(with_listed.status, StatusCode::CONFLICT);
+    let listed = get(addr, "/api/v1/torrents", Some(TOKEN)).await.json();
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    let files: Vec<_> = std::fs::read_dir(h.data.torrents_dir())
+        .unwrap()
+        .map(|entry| entry.unwrap())
+        .filter(|entry| entry.file_type().unwrap().is_file())
+        .map(|entry| entry.file_name())
+        .collect();
+    assert_eq!(files, ["present.torrent"]);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn method_errors_reveal_routes_only_to_authenticated_clients() {
+    let h = Harness::start(|_| {}).await;
+    let anonymous = |method: Method, path: &'static str| {
+        send(
+            h.addr(),
+            request(method, path, None).body(Full::default()).unwrap(),
+        )
+    };
+    // Authenticated routes answer 401 first, whatever the method.
+    assert_eq!(
+        anonymous(Method::PATCH, "/api/v1/config").await.status,
+        StatusCode::UNAUTHORIZED
+    );
+    for path in ["/api/v1/events", "/api/v1/health"] {
+        let reply = anonymous(Method::POST, path).await;
+        assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
+        assert!(reply.headers.get(header::ALLOW).is_none(), "{path}");
+        let reply = call(h.addr(), Method::POST, path).await;
+        assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
+        assert!(reply.headers.contains_key(header::ALLOW), "{path}");
+    }
+    let authenticated = call(h.addr(), Method::PATCH, "/api/v1/config").await;
+    assert_eq!(authenticated.status, StatusCode::METHOD_NOT_ALLOWED);
+    assert!(authenticated.headers.contains_key(header::ALLOW));
+    h.stop().await;
+}
+
+/// Regression: unauthenticated sockets took event-stream slots (and kept them for five seconds
+/// each), so anyone could keep the owner's UI from connecting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn unauthenticated_sockets_do_not_take_event_stream_slots() {
+    let h = Harness::start(|config| config.max_event_streams = 1).await;
+    let addr = h.addr();
+    let mut idle = Vec::new();
+    for _ in 0..3 {
+        idle.push(open_socket(addr, "/api/v1/events", None).await.unwrap());
+    }
+    let mut socket = open_socket(addr, "/api/v1/events", None).await.unwrap();
+    auth(&mut socket, TOKEN).await;
+    assert_eq!(next_json(&mut socket).await["type"], "snapshot");
+    // The only slot is taken now: further clients are refused before the upgrade.
+    assert!(open_socket(addr, "/api/v1/events", None).await.is_err());
+    drop(idle);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn connections_are_limited_per_client() {
+    use tokio::io::AsyncReadExt as _;
+
+    let h = Harness::start(|config| config.max_connections_per_ip = 2).await;
+    let addr = h.addr();
+    let first = TcpStream::connect(addr).await.unwrap();
+    let second = TcpStream::connect(addr).await.unwrap();
+    let mut third = TcpStream::connect(addr).await.unwrap();
+    let mut buf = [0_u8; 1];
+    let read = tokio::time::timeout(Duration::from_secs(5), third.read(&mut buf))
+        .await
+        .expect("the extra connection is closed at once");
+    assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
+    drop((first, second));
+    // Freed slots are reusable.
+    tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(
         get(addr, "/api/v1/health", None).await.status,
         StatusCode::OK
@@ -663,6 +910,13 @@ async fn event_stream_protocol() {
     // Cross-origin pages cannot open the stream; outside the prefix there is nothing.
     let refused = open_socket(addr, "/p/api/v1/events", Some("https://evil.example")).await;
     assert!(refused.is_err());
+    // Not even from another port of the same host.
+    let other_port = format!("http://127.0.0.1:{}", addr.port().wrapping_add(1).max(1));
+    assert!(
+        open_socket(addr, "/p/api/v1/events", Some(&other_port))
+            .await
+            .is_err()
+    );
     assert!(open_socket(addr, "/api/v1/events", None).await.is_err());
 
     // Shutdown closes live sessions with 1001.

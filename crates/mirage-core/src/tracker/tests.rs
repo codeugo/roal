@@ -650,6 +650,17 @@ async fn tls_tracker() -> (
     CertificateDer<'static>,
     tokio::task::JoinHandle<String>,
 ) {
+    tls_tracker_replying(gzip_response(OK_BODY)).await
+}
+
+/// [`tls_tracker`] answering `response`.
+async fn tls_tracker_replying(
+    response: Vec<u8>,
+) -> (
+    u16,
+    CertificateDer<'static>,
+    tokio::task::JoinHandle<String>,
+) {
     use tokio_rustls::rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
     use tokio_rustls::rustls::{self, ServerConfig};
 
@@ -673,11 +684,50 @@ async fn tls_tracker() -> (
         let (socket, _) = listener.accept().await.unwrap();
         let mut tls = acceptor.accept(socket).await.unwrap();
         let head = read_head(&mut tls).await;
-        tls.write_all(&gzip_response(OK_BODY)).await.unwrap();
+        tls.write_all(&response).await.unwrap();
         tls.shutdown().await.unwrap();
         String::from_utf8(head).unwrap()
     });
     (port, cert, task)
+}
+
+/// Regression: an HTTPS tracker could redirect the announce (passkey included) to plain HTTP.
+#[tokio::test]
+async fn https_redirects_to_plain_http_are_refused() {
+    let plain = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let plain_port = plain.local_addr().unwrap().port();
+    let redirect = format!(
+        "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{plain_port}/announce?passkey=s3cret\r\nContent-Length: 0\r\n\r\n"
+    );
+    let (port, cert, server) = tls_tracker_replying(redirect.into_bytes()).await;
+    let mut s = settings(None);
+    s.extra_roots = vec![cert];
+    let req = request(
+        "qbittorrent-5.0.0.client",
+        &format!("https://localhost:{port}/announce?passkey=s3cret"),
+        b"-qB5000-abcdefghijkl",
+        b"1",
+        AnnounceEvent::Started,
+        0,
+    );
+    let error = TrackerClient::new(s)
+        .unwrap()
+        .announce(req)
+        .await
+        .unwrap_err();
+    let message = error.to_string();
+    assert!(
+        matches!(error, TrackerError::InvalidResponse(_)) && message.contains("plain HTTP"),
+        "{message}"
+    );
+    assert!(!message.contains("s3cret"), "{message}");
+    server.await.unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), plain.accept())
+            .await
+            .is_err(),
+        "the plain HTTP tracker must not be contacted"
+    );
 }
 
 #[tokio::test]

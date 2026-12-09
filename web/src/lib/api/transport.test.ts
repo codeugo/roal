@@ -1,7 +1,81 @@
-import { describe, expect, it } from 'vitest';
-import { backoffDelay } from './http';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { backoffDelay, HttpTransport, THROTTLED_RETRY_MS } from './http';
 import { addEach, ApiError } from './transport';
+import type { ConnectionStatus } from './transport';
 import type { Torrent } from './types';
+
+/** A WebSocket stand-in recording the sockets opened. */
+class FakeSocket {
+  static opened: FakeSocket[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  onclose: ((ev: { code: number }) => void) | null = null;
+  readonly url: URL;
+  constructor(url: URL) {
+    this.url = url;
+    FakeSocket.opened.push(this);
+  }
+  send(): void {}
+  close(): void {}
+}
+
+function stubBrowser() {
+  FakeSocket.opened = [];
+  const listeners = { addEventListener() {}, removeEventListener() {} };
+  vi.stubGlobal('document', {
+    ...listeners,
+    baseURI: 'http://127.0.0.1:8080/',
+    visibilityState: 'visible',
+  });
+  vi.stubGlobal('window', listeners);
+  vi.stubGlobal('WebSocket', FakeSocket);
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe('event stream', () => {
+  it('signs out on 4401', () => {
+    stubBrowser();
+    const statuses: ConnectionStatus[] = [];
+    new HttpTransport(() => 't').subscribe(
+      () => {},
+      (s) => statuses.push(s),
+    );
+    FakeSocket.opened[0]!.onclose!({ code: 4401 });
+    expect(statuses.at(-1)).toEqual({ state: 'unauthorized' });
+  });
+
+  it('treats 4429 as "retry later", never as a sign-out', () => {
+    vi.useFakeTimers();
+    stubBrowser();
+    const statuses: ConnectionStatus[] = [];
+    const unsubscribe = new HttpTransport(() => 't').subscribe(
+      () => {},
+      (s) => statuses.push(s),
+    );
+    FakeSocket.opened[0]!.onclose!({ code: 4429 });
+    const last = statuses.at(-1)!;
+    expect(last.state).toBe('reconnecting');
+    expect(last.retryAt! - Date.now()).toBeGreaterThanOrEqual(THROTTLED_RETRY_MS);
+    expect(statuses.some((s) => s.state === 'unauthorized')).toBe(false);
+    vi.advanceTimersByTime(THROTTLED_RETRY_MS - 1);
+    expect(FakeSocket.opened).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(FakeSocket.opened).toHaveLength(2);
+    unsubscribe();
+  });
+});
+
+describe('ApiError.throttled', () => {
+  it('recognises 429s', () => {
+    expect(new ApiError('too_many_requests', 'x', 429).throttled).toBe(true);
+    expect(new ApiError('too_many_requests', 'x', 429).unauthorized).toBe(false);
+    expect(new ApiError('unauthorized', 'x', 401).throttled).toBe(false);
+  });
+});
 
 describe('backoffDelay', () => {
   it('grows exponentially and is capped', () => {

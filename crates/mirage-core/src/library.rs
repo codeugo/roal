@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime};
 use tokio::sync::mpsc;
 
 use crate::error::{Error, Result};
+use crate::files;
 use crate::metainfo::{MAX_TORRENT_FILE_SIZE, Metainfo, MetainfoError};
 
 /// Name of the archive sub-directory of the torrents directory.
@@ -180,7 +181,7 @@ pub(crate) fn scan(
 /// Moves a torrent file into `<dir>/archived/`, replacing a file of the same name.
 pub(crate) fn archive(dir: &Path, path: &Path) -> Result<PathBuf> {
     let archive_dir = dir.join(ARCHIVE_DIR);
-    std::fs::create_dir_all(&archive_dir)
+    files::create_private_dir_all(&archive_dir)
         .map_err(|e| Error::io(format!("cannot create {}", archive_dir.display()), e))?;
     let name = path
         .file_name()
@@ -244,11 +245,25 @@ pub(crate) fn sanitize_file_name(requested: &str, fallback: &str) -> String {
     format!("{stem}.torrent")
 }
 
-/// Writes a new torrent file into `dir` under a unique name (`name (2).torrent` on collision).
+/// Writes a new torrent file into `dir` under a unique name (`name (2).torrent` on collision),
+/// owner-only on Unix.
+///
+/// Safe against concurrent writers, in this process or others: the content goes to a hidden
+/// temporary file with a unique name (ignored by scans), then a free final name is claimed
+/// atomically, never replacing an existing file.
 pub(crate) fn write_new(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<PathBuf> {
-    std::fs::create_dir_all(dir)
+    files::create_private_dir_all(dir)
         .map_err(|e| Error::io(format!("cannot create {}", dir.display()), e))?;
     let stem = file_name.strip_suffix(".torrent").unwrap_or(file_name);
+    let tmp = files::write_private_temp(dir, ".torrent.part", bytes)
+        .map_err(|e| Error::io(format!("cannot write into {}", dir.display()), e))?;
+    let claimed = claim_free_name(dir, stem, &tmp, true);
+    // Gone once claimed through a rename; still there after a hard link or a failure.
+    let _ = std::fs::remove_file(&tmp);
+    claimed
+}
+
+fn claim_free_name(dir: &Path, stem: &str, tmp: &Path, hard_links: bool) -> Result<PathBuf> {
     for n in 1..1000 {
         let name = if n == 1 {
             format!("{stem}.torrent")
@@ -256,26 +271,35 @@ pub(crate) fn write_new(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<Pat
             format!("{stem} ({n}).torrent")
         };
         let path = dir.join(&name);
-        // Write to a hidden temporary file (ignored by scans), then hard-link-free rename only if
-        // the target does not exist yet.
-        if path.exists() {
-            continue;
+        match claim(tmp, &path, hard_links) {
+            Ok(()) => return Ok(path),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(Error::io(format!("cannot write {}", path.display()), e)),
         }
-        let tmp = dir.join(format!(".{name}.part"));
-        std::fs::write(&tmp, bytes)
-            .map_err(|e| Error::io(format!("cannot write {}", tmp.display()), e))?;
-        if path.exists() {
-            let _ = std::fs::remove_file(&tmp);
-            continue;
-        }
-        return std::fs::rename(&tmp, &path)
-            .map(|()| path.clone())
-            .map_err(|e| {
-                let _ = std::fs::remove_file(&tmp);
-                Error::io(format!("cannot write {}", path.display()), e)
-            });
     }
     Err(Error::Conflict(format!("too many files named {stem}")))
+}
+
+/// Gives the complete file `tmp` the name `path` unless that name is taken (`AlreadyExists`),
+/// atomically on Unix and Windows alike: a hard link never replaces an existing file. File systems
+/// without hard links (FAT, some network shares) get an exclusive create of `path` instead, an
+/// empty placeholder at once replaced by renaming `tmp` over it (scans may see the placeholder for
+/// an instant, as an incomplete file).
+fn claim(tmp: &Path, path: &Path, hard_links: bool) -> std::io::Result<()> {
+    if hard_links {
+        match std::fs::hard_link(tmp, path) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => return Err(e),
+            Err(e) => {
+                tracing::debug!(error = %e, "hard links unavailable; claiming the name by creating it");
+            }
+        }
+    }
+    drop(files::create_private_file(path)?);
+    std::fs::rename(tmp, path).inspect_err(|_| {
+        // Our own placeholder.
+        let _ = std::fs::remove_file(path);
+    })
 }
 
 /// What changed on disk.
@@ -443,6 +467,61 @@ mod tests {
         assert_eq!(b.file_name().unwrap(), "x (2).torrent");
         assert_eq!(std::fs::read(b).unwrap(), b"2");
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+    }
+
+    /// Regression: concurrent writers of the same name shared one temporary file and could
+    /// replace each other's file, losing torrents while reporting success.
+    #[test]
+    fn concurrent_writers_never_lose_a_file() {
+        for hard_links in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().to_path_buf();
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(16));
+            let writers: Vec<_> = (0..16_u8)
+                .map(|i| {
+                    let (root, barrier) = (root.clone(), std::sync::Arc::clone(&barrier));
+                    std::thread::spawn(move || {
+                        let content = vec![i; 100 + usize::from(i)];
+                        let tmp =
+                            files::write_private_temp(&root, ".torrent.part", &content).unwrap();
+                        barrier.wait();
+                        let path = claim_free_name(&root, "same", &tmp, hard_links).unwrap();
+                        let _ = std::fs::remove_file(&tmp);
+                        (path, content)
+                    })
+                })
+                .collect();
+            let written: Vec<(PathBuf, Vec<u8>)> =
+                writers.into_iter().map(|w| w.join().unwrap()).collect();
+            let mut paths: Vec<&PathBuf> = written.iter().map(|(p, _)| p).collect();
+            paths.sort();
+            paths.dedup();
+            assert_eq!(paths.len(), 16, "every writer got its own file");
+            for (path, content) in &written {
+                assert_eq!(&std::fs::read(path).unwrap(), content, "{}", path.display());
+            }
+            assert_eq!(
+                std::fs::read_dir(&root).unwrap().count(),
+                16,
+                "no temporary file left"
+            );
+        }
+    }
+
+    #[test]
+    fn existing_files_are_never_replaced() {
+        for hard_links in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            std::fs::write(dir.path().join("x.torrent"), b"theirs").unwrap();
+            let tmp = files::write_private_temp(dir.path(), ".part", b"ours").unwrap();
+            let path = claim_free_name(dir.path(), "x", &tmp, hard_links).unwrap();
+            assert_eq!(path.file_name().unwrap(), "x (2).torrent");
+            assert_eq!(
+                std::fs::read(dir.path().join("x.torrent")).unwrap(),
+                b"theirs"
+            );
+            assert_eq!(std::fs::read(path).unwrap(), b"ours");
+        }
     }
 
     #[test]

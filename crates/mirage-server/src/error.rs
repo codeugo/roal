@@ -80,11 +80,6 @@ impl ApiError {
             format!("the request body exceeds the limit of {limit} bytes"),
         )
     }
-
-    #[cfg(test)]
-    pub(crate) fn status(&self) -> StatusCode {
-        self.status
-    }
 }
 
 impl From<mirage_core::Error> for ApiError {
@@ -100,7 +95,15 @@ impl From<mirage_core::Error> for ApiError {
         if status.is_server_error() {
             tracing::error!(error = %error, "request failed");
         }
-        Self::new(status, code.as_str(), error.to_string())
+        let message = match error {
+            // Names files of the data directory (and so the user's account): the details are in
+            // the server log.
+            mirage_core::Error::Io { source, .. } => {
+                format!("internal I/O error ({}); see the server log", source.kind())
+            }
+            error => error.to_string(),
+        };
+        Self::new(status, code.as_str(), message)
     }
 }
 
@@ -179,5 +182,17 @@ mod tests {
             let api = ApiError::from(error);
             assert_eq!((api.status, api.code), (status, code));
         }
+    }
+
+    #[test]
+    fn internal_errors_do_not_reveal_paths() {
+        let error = mirage_core::Error::Io {
+            context: r"cannot write C:\Users\someone\AppData\Roaming\mirage\state.json".into(),
+            source: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
+        };
+        let api = ApiError::from(error);
+        assert_eq!(api.status, StatusCode::INTERNAL_SERVER_ERROR);
+        assert!(!api.message.contains("someone"), "{}", api.message);
+        assert!(api.message.contains("permission denied"), "{}", api.message);
     }
 }

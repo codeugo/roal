@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::Context as _;
 use mirage_core::metainfo::MAX_TORRENT_FILE_SIZE;
 use mirage_core::model::Torrent;
+use mirage_core::text::escape;
 use mirage_core::{DataDir, Metainfo, Timestamp};
 
 use crate::cli::TorrentsCommand;
@@ -87,7 +88,10 @@ async fn list(ctx: &Ctx, instance: Option<&ApiClient>) -> anyhow::Result<Vec<Tor
                     torrents.push(Torrent::from_metainfo(&metainfo));
                 }
             }
-            Err(error) => tracing::warn!("{}: invalid torrent ({error})", local.path.display()),
+            Err(error) => tracing::warn!(
+                "{}: invalid torrent ({error})",
+                escape(&local.path.display().to_string())
+            ),
         }
     }
     torrents.sort_by(|a, b| a.name.cmp(&b.name));
@@ -100,7 +104,7 @@ async fn add(ctx: &Ctx, instance: Option<&ApiClient>, files: &[PathBuf]) -> anyh
         match add_one(ctx, instance, path).await {
             Ok(torrent) => output::println(&format!(
                 "Added {} ({}, {})",
-                ctx.out.paint(&torrent.name, style::BOLD),
+                ctx.out.paint(&escape(&torrent.name), style::BOLD),
                 output::bytes(torrent.size),
                 torrent.info_hash
             ))?,
@@ -182,7 +186,7 @@ async fn remove(ctx: &Ctx, instance: Option<&ApiClient>, targets: &[String]) -> 
         }
         output::println(&format!(
             "Removed {} (moved to torrents/archived/)",
-            ctx.out.paint(&torrent.name, style::BOLD)
+            ctx.out.paint(&escape(&torrent.name), style::BOLD)
         ))?;
     }
     Ok(())
@@ -221,7 +225,7 @@ fn resolve<'a>(torrents: &'a [Torrent], target: &str) -> anyhow::Result<&'a Torr
         many => {
             let names: Vec<String> = many
                 .iter()
-                .map(|t| format!("{} ({})", t.name, &t.info_hash.to_string()[..10]))
+                .map(|t| format!("{} ({})", escape(&t.name), &t.info_hash.to_string()[..10]))
                 .collect();
             Err(Failure::usage(format!(
                 "`{target}` matches {} torrents: {}",

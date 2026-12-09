@@ -6,6 +6,7 @@ use std::time::Duration;
 use futures_util::StreamExt as _;
 use mirage_core::Timestamp;
 use mirage_core::model::{Event, Snapshot, Torrent};
+use mirage_core::text::escape;
 use serde::Deserialize;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -58,8 +59,12 @@ pub(crate) async fn run(ctx: &Ctx, args: StatusArgs) -> anyhow::Result<()> {
                 let text = match message {
                     Some(Ok(Message::Text(text))) => text,
                     Some(Ok(Message::Close(frame))) => {
-                        if frame.is_some_and(|f| u16::from(f.code) == mirage_server::CLOSE_UNAUTHORIZED) {
+                        let code = frame.map(|f| u16::from(f.code));
+                        if code == Some(mirage_server::CLOSE_UNAUTHORIZED) {
                             return Err(Failure::usage("the instance rejected the token").into());
+                        }
+                        if code == Some(mirage_server::CLOSE_THROTTLED) {
+                            return Err(Failure::usage("the instance rejected the token (too many wrong tokens from this address; retry in a minute)").into());
                         }
                         return Err(Failure::not_running("the instance closed the event stream").into());
                     }
@@ -78,7 +83,7 @@ pub(crate) async fn run(ctx: &Ctx, args: StatusArgs) -> anyhow::Result<()> {
                     Ok(Frame::Event(event)) => {
                         let Some(snapshot) = state.as_mut() else { continue };
                         if let Event::Notice { level, message } = &event {
-                            let line = format!("{} {level:?}: {message}", time_of_day(Timestamp::now()));
+                            let line = format!("{} {level:?}: {}", time_of_day(Timestamp::now()), escape(message));
                             if interactive {
                                 notices.push(line);
                                 if notices.len() > 5 {
@@ -237,8 +242,12 @@ pub(crate) fn render(
         paint("stopped", style::WARN.bold())
     };
     let client = match &snapshot.client {
-        Some(client) => format!("{} ({})", client.file, client.user_agent),
-        None => format!("{} {}", config.client, paint("(not running)", style::DIM)),
+        Some(client) => format!("{} ({})", escape(&client.file), escape(&client.user_agent)),
+        None => format!(
+            "{} {}",
+            escape(&config.client),
+            paint("(not running)", style::DIM)
+        ),
     };
     let ratio = if config.upload_ratio_target < 0.0 {
         "no ratio target".to_owned()
@@ -320,7 +329,7 @@ pub(crate) fn torrent_table(
             .map_or_else(|| "-".to_owned(), |at| output::relative(at, now));
         let hash = torrent.info_hash.to_string();
         table.push(vec![
-            Cell::new(torrent.name.clone()),
+            Cell::new(escape(&torrent.name).into_owned()),
             Cell::new(output::bytes(torrent.size)),
             Cell::styled(state, state_style),
             Cell::new(if torrent.active {

@@ -8,6 +8,13 @@ export function backoffDelay(attempt: number, random: number = Math.random()): n
   return Math.round(base * (0.8 + random * 0.4));
 }
 
+/** WebSocket close code: the token was rejected. */
+export const CLOSE_UNAUTHORIZED = 4401;
+/** WebSocket close code: too many wrong tokens from this address; retry later. */
+export const CLOSE_THROTTLED = 4429;
+/** Minimum delay before reconnecting after {@link CLOSE_THROTTLED} (the server's window is 60 s). */
+export const THROTTLED_RETRY_MS = 30_000;
+
 /** Resolves an API path relative to the page, so any server-side path prefix just works. */
 function apiUrl(path: string): URL {
   return new URL(`api/v1${path}`, document.baseURI);
@@ -25,6 +32,8 @@ function statusToCode(status: number): string {
       return 'conflict';
     case 413:
       return 'payload_too_large';
+    case 429:
+      return 'too_many_requests';
     default:
       return 'internal';
   }
@@ -146,18 +155,19 @@ export class HttpTransport implements Transport {
       socket.onclose = (ev: CloseEvent) => {
         if (ws === socket) ws = null;
         if (closed) return;
-        if (ev.code === 4401) {
+        if (ev.code === CLOSE_UNAUTHORIZED) {
           closed = true;
           onStatus({ state: 'unauthorized' });
           return;
         }
-        schedule();
+        // Throttled: not a sign-out, but no point in retrying before the lockout ends.
+        schedule(ev.code === CLOSE_THROTTLED ? THROTTLED_RETRY_MS : 0);
       };
     };
 
-    const schedule = () => {
+    const schedule = (minDelay = 0) => {
       attempt += 1;
-      const delay = backoffDelay(attempt);
+      const delay = Math.max(minDelay, backoffDelay(attempt));
       onStatus({ state: 'reconnecting', attempt, retryAt: Date.now() + delay });
       timer = setTimeout(connect, delay);
     };

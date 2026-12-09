@@ -1,5 +1,6 @@
 //! The axum application: REST routes, the event stream route, the UI and the common layers.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -13,7 +14,8 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{delete, get, post};
 use mirage_core::model::{Config, Snapshot, Torrent};
-use mirage_core::{EngineHandle, InfoHash, Metainfo};
+use mirage_core::text::Escaped;
+use mirage_core::{EngineHandle, InfoHash, ParsedTorrent};
 use serde::Serialize;
 use tokio::sync::{Semaphore, mpsc, watch};
 
@@ -28,7 +30,7 @@ pub(crate) struct AppState(Arc<Shared>);
 
 struct Shared {
     engine: EngineHandle,
-    auth: Authenticator,
+    auth: Arc<Authenticator>,
     shutdown: watch::Receiver<bool>,
     /// Held by every WebSocket session: the server waits for all clones to be dropped.
     drain: mpsc::Sender<()>,
@@ -62,12 +64,13 @@ impl AppState {
 pub(crate) fn build(
     config: &ServerConfig,
     engine: EngineHandle,
+    auth: Arc<Authenticator>,
     shutdown: watch::Receiver<bool>,
     drain: mpsc::Sender<()>,
 ) -> Router {
     let state = AppState(Arc::new(Shared {
         engine,
-        auth: Authenticator::new(config.token.clone()),
+        auth,
         shutdown,
         drain,
         event_streams: Arc::new(Semaphore::new(config.max_event_streams)),
@@ -259,8 +262,13 @@ async fn get_torrents(State(state): State<AppState>) -> Result<Json<Vec<Torrent>
     Ok(Json(state.engine().snapshot().await?.torrents))
 }
 
-/// `POST /torrents`: every `file` part is a `.torrent`. All parts are validated before any is
-/// added, so a malformed batch adds nothing.
+/// `POST /torrents`: every `file` part is a `.torrent`. The whole batch is validated before any
+/// torrent is added: every part must parse, no two parts may be the same torrent, and none may be
+/// in the list already; otherwise nothing is added (400 or 409).
+///
+/// Remaining race: a torrent added by someone else (another request, a file dropped into the
+/// torrents directory) between this validation and the addition still makes the batch fail
+/// half-way with 409; the torrents added before it stay.
 async fn add_torrents(
     State(state): State<AppState>,
     multipart: Result<Multipart, MultipartRejection>,
@@ -299,13 +307,6 @@ async fn add_torrents(
             .unwrap_or("upload.torrent")
             .to_owned();
         let bytes = field.bytes().await.map_err(multipart_error)?;
-        if let Err(error) = Metainfo::from_bytes(&bytes) {
-            return Err(ApiError::new(
-                StatusCode::BAD_REQUEST,
-                "invalid_torrent",
-                format!("{name}: {error}"),
-            ));
-        }
         files.push((name, bytes.to_vec()));
     }
     if files.is_empty() {
@@ -316,11 +317,63 @@ async fn add_torrents(
         ));
     }
 
-    let mut added = Vec::with_capacity(files.len());
-    for (name, bytes) in files {
-        added.push(state.engine().add_torrent(&name, bytes).await?);
+    // Parsing is CPU-bound: once per file, all of them on one blocking thread.
+    let parsed = tokio::task::spawn_blocking(move || parse_batch(files))
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "torrent parsing task failed");
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "internal error",
+            )
+        })??;
+    for (name, torrent) in &parsed {
+        let info_hash = torrent.metainfo().info_hash();
+        if state.engine().contains(info_hash).await? {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                format!("{name}: torrent {info_hash} is already present"),
+            ));
+        }
+    }
+
+    let mut added = Vec::with_capacity(parsed.len());
+    for (name, torrent) in parsed {
+        added.push(state.engine().add_parsed_torrent(&name, torrent).await?);
     }
     Ok((StatusCode::CREATED, Json(added)))
+}
+
+/// Parses every file of a batch; fails on the first invalid one, or on the second copy of a
+/// torrent (same info hash).
+fn parse_batch(files: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, ParsedTorrent)>, ApiError> {
+    let mut seen = HashMap::with_capacity(files.len());
+    let mut parsed = Vec::with_capacity(files.len());
+    for (name, bytes) in files {
+        let torrent = ParsedTorrent::parse(bytes).map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_torrent",
+                format!("{}: {error}", Escaped(&name)),
+            )
+        })?;
+        let info_hash = torrent.metainfo().info_hash();
+        if let Some(first) = seen.insert(info_hash, name.clone()) {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                format!(
+                    "{} and {} are the same torrent ({info_hash})",
+                    Escaped(&first),
+                    Escaped(&name)
+                ),
+            ));
+        }
+        parsed.push((name, torrent));
+    }
+    Ok(parsed)
 }
 
 async fn remove_torrent(
