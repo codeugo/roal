@@ -15,8 +15,9 @@ use crate::types::{InfoHash, PeerId};
 
 /// Length of a peer id, in bytes.
 pub(crate) const PEER_ID_LENGTH: usize = 20;
-/// Longest key Mirage generates, in bytes.
-pub(crate) const MAX_KEY_LENGTH: usize = 32;
+/// Longest key Mirage generates, in bytes. JOAL has no limit; real clients send 8 characters,
+/// and a few hundred bytes is far more than any tracker expects in a request line.
+pub(crate) const MAX_KEY_LENGTH: usize = 255;
 /// `TORRENT_PERSISTENT` entries unused for this long are forgotten (JOAL: 120 minutes).
 const PERSISTENT_EVICTION: Duration = Duration::from_secs(120 * 60);
 
@@ -33,7 +34,7 @@ impl Key {
         let len = bytes.len().min(MAX_KEY_LENGTH);
         let mut buf = [0_u8; MAX_KEY_LENGTH];
         buf[..len].copy_from_slice(&bytes[..len]);
-        // len <= MAX_KEY_LENGTH (32) always fits in a u8.
+        // len <= MAX_KEY_LENGTH (255) always fits in a u8.
         Self {
             len: u8::try_from(len).unwrap_or(u8::MAX),
             bytes: buf,

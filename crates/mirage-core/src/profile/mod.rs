@@ -396,8 +396,13 @@ impl RawPeerIdGenerator {
                         "peerId algorithm charactersPool must not be null or empty".into(),
                     ));
                 }
-                if prefix_bytes.len() >= PEER_ID_LENGTH - 1 {
-                    return Err(ProfileError::Invalid("peer id prefix is too long".into()));
+                // JOAL accepts any prefix but only a prefix of at most 19 characters generates
+                // (19 gives the prefix plus the checksum character, `charactersPool[0]`).
+                if prefix_bytes.len() >= PEER_ID_LENGTH {
+                    return Err(ProfileError::Invalid(format!(
+                        "peer id prefix is too long (at most {} bytes)",
+                        PEER_ID_LENGTH - 1
+                    )));
                 }
                 let base = u8::try_from(base)
                     .ok()
@@ -795,6 +800,58 @@ mod tests {
             ),
             Err(ProfileError::Json(_))
         ));
+    }
+
+    #[test]
+    fn accepts_what_joal_accepts_when_the_result_is_usable() {
+        let mut rng = StdRng::seed_from_u64(3);
+        let now = tokio::time::Instant::now();
+        let identity = |profile: ClientProfile, rng: &mut StdRng| {
+            Emulator::new(std::sync::Arc::new(profile)).identity(
+                InfoHash::new([1; 20]),
+                AnnounceEvent::Started,
+                now,
+                rng,
+            )
+        };
+
+        // A 19-character RANDOM_POOL_WITH_CHECKSUM prefix: JOAL appends the checksum character
+        // alone, which is charactersPool[0] (no random character, so the sum is 0).
+        let random_pool = |prefix: &str| {
+            mutate(
+                r#"{"type": "REGEX", "pattern": "-AZ5750-[a-zA-Z0-9]{12}"}"#,
+                &format!(
+                    r#"{{"type": "RANDOM_POOL_WITH_CHECKSUM", "prefix": "{prefix}", "charactersPool": "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ", "base": 62}}"#
+                ),
+            )
+        };
+        let (peer_id, _) = identity(random_pool("-TR3000-ABCDEFGHIJK").unwrap(), &mut rng);
+        assert_eq!(peer_id.as_bytes(), b"-TR3000-ABCDEFGHIJK0");
+        // 20 characters leave no room for the checksum (JOAL fails at generation time).
+        assert!(
+            matches!(random_pool("-TR3000-ABCDEFGHIJKL"), Err(ProfileError::Invalid(m)) if m.contains("too long"))
+        );
+
+        // Keys longer than 32 bytes.
+        let key = |algorithm: &str| {
+            mutate(
+                r#"{"type": "REGEX", "pattern": "[A-Za-z0-9]{8}"}"#,
+                algorithm,
+            )
+        };
+        let (_, hash_key) = identity(key(r#"{"type": "HASH", "length": 40}"#).unwrap(), &mut rng);
+        let hash_key = hash_key.unwrap();
+        assert_eq!(hash_key.as_bytes().len(), 40);
+        assert!(hash_key.as_bytes().iter().all(u8::is_ascii_hexdigit));
+        let (_, regex_key) = identity(
+            key(r#"{"type": "REGEX", "pattern": "[a-f0-9]{64}"}"#).unwrap(),
+            &mut rng,
+        );
+        assert_eq!(regex_key.unwrap().as_bytes().len(), 64);
+        // Still rejected: an empty key, and keys no tracker would take in a request line.
+        assert!(key(r#"{"type": "HASH", "length": 0}"#).is_err());
+        assert!(key(r#"{"type": "HASH", "length": 256}"#).is_err());
+        assert!(key(r#"{"type": "REGEX", "pattern": "[a-f]{300}"}"#).is_err());
     }
 
     #[test]

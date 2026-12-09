@@ -1,6 +1,14 @@
 import { addEach, ApiError } from './transport';
 import type { AddTorrentResult, ConnectionStatus, NativeDropHandlers, Transport } from './transport';
-import type { AppInfo, Config, MirageEvent, Snapshot, StreamMessage, Torrent } from './types';
+import type {
+  AppInfo,
+  Config,
+  DesktopSettings,
+  Snapshot,
+  StreamMessage,
+  Torrent,
+  WindowTheme,
+} from './types';
 
 type Invoke = <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
 
@@ -68,6 +76,23 @@ export class TauriTransport implements Transport {
     return call<AppInfo>('get_app_info');
   }
 
+  getDesktopSettings(): Promise<DesktopSettings> {
+    return call<DesktopSettings>('get_desktop_settings');
+  }
+
+  setDesktopSettings(settings: DesktopSettings): Promise<DesktopSettings> {
+    return call<DesktopSettings>('set_desktop_settings', { settings });
+  }
+
+  async setWindowTheme(theme: WindowTheme | null): Promise<void> {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window');
+    await getCurrentWindow().setTheme(theme);
+  }
+
+  quit(): Promise<void> {
+    return call<void>('quit_app');
+  }
+
   async listenNativeDrop(handlers: NativeDropHandlers): Promise<() => void> {
     const { getCurrentWebview } = await import('@tauri-apps/api/webview');
     return getCurrentWebview().onDragDropEvent(({ payload }) => {
@@ -88,10 +113,12 @@ export class TauriTransport implements Transport {
   }
 
   /**
-   * There is no snapshot frame over IPC: we start listening first, buffer events while
+   * There is no initial snapshot frame over IPC: we start listening first, buffer events while
    * `get_state` is in flight, emit the state as a synthetic `snapshot`, then replay the buffer.
    * The reducer is idempotent for replayed events, so an event already reflected in the
-   * snapshot is harmless.
+   * snapshot is harmless. When the desktop app's forwarder falls behind and drops events, it
+   * sends a `{type: 'snapshot'}` message on the same channel (like the WebSocket does), which
+   * goes through as a full resync.
    */
   subscribe(
     onMessage: (msg: StreamMessage) => void,
@@ -99,13 +126,13 @@ export class TauriTransport implements Transport {
   ): () => void {
     let closed = false;
     let unlisten: (() => void) | null = null;
-    let buffer: MirageEvent[] | null = [];
+    let buffer: StreamMessage[] | null = [];
 
     onStatus({ state: 'connecting' });
 
     const run = async () => {
       const { listen } = await import('@tauri-apps/api/event');
-      const stop = await listen<MirageEvent>('mirage://event', ({ payload }) => {
+      const stop = await listen<StreamMessage>('mirage://event', ({ payload }) => {
         if (closed) return;
         if (buffer) buffer.push(payload);
         else onMessage(payload);

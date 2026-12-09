@@ -1,0 +1,92 @@
+{
+  "$schema": "../../web/node_modules/@tauri-apps/cli/config.schema.json",
+  "productName": "Mirage",
+  "identifier": "app.mirage.desktop",
+  "build": {
+    "frontendDist": "../../web/dist",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "npm --prefix ../web run dev -- --port 5173 --strictPort",
+    "beforeBuildCommand": "npm --prefix ../web run build"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Mirage",
+        "create": false,
+        "visible": false,
+        "center": true,
+        "width": 1200,
+        "height": 780,
+        "minWidth": 760,
+        "minHeight": 540,
+        "theme": "Dark",
+        "backgroundColor": "#0F0E17",
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "devCsp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:5173; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "dangerousDisableAssetCspModification": ["style-src"],
+      "freezePrototype": true,
+      "capabilities": ["main-window"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Utility",
+    "shortDescription": "A faithful illusion for your trackers.",
+    "longDescription": "Mirage emulates real BitTorrent clients towards trackers and reports a plausible upload, without transferring any data.",
+    "publisher": "Mirage",
+    "copyright": "Licensed under the Apache License 2.0",
+    "license": "Apache-2.0",
+    "icon": [
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "fileAssociations": [
+      {
+        "ext": ["torrent"],
+        "name": "BitTorrent file",
+        "description": "BitTorrent metainfo file",
+        "mimeType": "application/x-bittorrent",
+        "role": "Viewer",
+        "rank": "Alternate"
+      }
+    ],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "displayLanguageSelector": false,
+        "installerIcon": "icons/icon.ico"
+      },
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      }
+    },
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "linux": {
+      "deb": {
+        "depends": ["libayatana-appindicator3-1"],
+        "desktopTemplate": "linux/mirage.desktop"
+      },
+      "rpm": {
+        "depends": ["libayatana-appindicator-gtk3"],
+        "desktopTemplate": "linux/mirage.desktop"
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  }
+}

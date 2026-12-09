@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name={{name}}
+GenericName=BitTorrent ratio emulator
+{{#if comment}}
+Comment={{comment}}
+{{/if}}
+Exec={{exec}} %F
+Icon={{icon}}
+StartupWMClass={{exec}}
+Terminal=false
+Categories=Network;P2P;
+Keywords=bittorrent;torrent;tracker;ratio;
+{{#if mime_type}}
+MimeType={{mime_type}};
+{{/if}}

@@ -1,12 +1,20 @@
 //! UDP tracker protocol (BEP 15) with BEP 41 URL data.
+//!
+//! Like libtorrent and Transmission, tracker traffic leaves from the peer port: an [`Endpoint`]
+//! holds one socket per address family bound on it and multiplexes every exchange of the engine,
+//! matching replies by transaction id and source address. Addresses the endpoint cannot serve
+//! (the port could not be bound for UDP, or not for that family) get a socket of their own.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
-use std::sync::Mutex;
+use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rand::RngExt;
 use tokio::net::UdpSocket;
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::{AnnounceRequest, AnnounceResponse, TrackerError, response::truncate};
@@ -19,6 +27,9 @@ const ACTION_ERROR: u32 = 3;
 const CONNECTION_ID_LIFETIME: Duration = Duration::from_secs(60);
 /// Size of the fixed part of an announce request.
 pub(crate) const ANNOUNCE_LEN: usize = 98;
+/// Receive buffer size: any UDP datagram fits. With a smaller buffer, Windows fails the receive
+/// (`WSAEMSGSIZE`) instead of truncating, and an IPv6 tracker returning 200 peers sends 3620 bytes.
+pub(crate) const MAX_DATAGRAM: usize = 65_536;
 
 /// Retransmission settings: attempt `n` (from 0) waits `base_timeout * 2^n`.
 #[derive(Debug, Clone, Copy)]
@@ -55,6 +66,272 @@ impl ConnectionCache {
     }
 }
 
+/// Exchanges waiting for a reply: transaction id -> (tracker address, registration number,
+/// where to deliver the datagram).
+type Waiters = Mutex<HashMap<u32, (SocketAddr, u64, oneshot::Sender<Vec<u8>>)>>;
+
+/// The UDP sockets bound on the peer port, shared by every UDP tracker exchange of the engine.
+/// Locks are never held across an await.
+#[derive(Debug)]
+pub(crate) struct Endpoint {
+    v4: Mutex<Option<Arc<UdpSocket>>>,
+    v6: Mutex<Option<Arc<UdpSocket>>>,
+    waiters: Arc<Waiters>,
+    registrations: AtomicU64,
+    readers: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl Endpoint {
+    /// Starts receiving on the given sockets; `None` without any. Must be called within a Tokio
+    /// runtime.
+    pub(crate) fn new(v4: Option<UdpSocket>, v6: Option<UdpSocket>) -> Option<Self> {
+        if v4.is_none() && v6.is_none() {
+            return None;
+        }
+        let waiters = Arc::new(Waiters::default());
+        let mut readers = Vec::new();
+        let mut start = |socket: Option<UdpSocket>| {
+            socket.map(|socket| {
+                let socket = Arc::new(socket);
+                readers.push(tokio::spawn(read_loop(
+                    Arc::clone(&socket),
+                    Arc::clone(&waiters),
+                )));
+                socket
+            })
+        };
+        let (v4, v6) = (start(v4), start(v6));
+        Some(Self {
+            v4: Mutex::new(v4),
+            v6: Mutex::new(v6),
+            waiters,
+            registrations: AtomicU64::new(0),
+            readers: Mutex::new(readers),
+        })
+    }
+
+    /// The socket for the family of `addr`, unless closed or never bound.
+    fn socket(&self, addr: SocketAddr) -> Option<Arc<UdpSocket>> {
+        let slot = if addr.is_ipv4() { &self.v4 } else { &self.v6 };
+        slot.lock().ok()?.clone()
+    }
+
+    /// The local port of the endpoint (the peer port).
+    #[cfg(test)]
+    pub(crate) fn port(&self) -> Option<u16> {
+        let socket = self.socket(SocketAddr::from((Ipv4Addr::LOCALHOST, 1)))?;
+        socket.local_addr().ok().map(|a| a.port())
+    }
+
+    /// Reserves a fresh transaction id for an exchange with `addr`.
+    fn register(&self, addr: SocketAddr) -> Registration<'_> {
+        let number = self.registrations.fetch_add(1, Ordering::Relaxed);
+        let (sender, reply) = oneshot::channel();
+        let mut transaction_id = rand::rng().random::<u32>();
+        if let Ok(mut waiters) = self.waiters.lock() {
+            while waiters.contains_key(&transaction_id) {
+                transaction_id = rand::rng().random();
+            }
+            waiters.insert(transaction_id, (addr, number, sender));
+        }
+        Registration {
+            transaction_id,
+            number,
+            reply,
+            waiters: &self.waiters,
+        }
+    }
+
+    /// Stops receiving and releases the sockets; exchanges still waiting fail.
+    pub(crate) async fn close(&self) {
+        for slot in [&self.v4, &self.v6] {
+            if let Ok(mut socket) = slot.lock() {
+                socket.take();
+            }
+        }
+        let readers = self
+            .readers
+            .lock()
+            .map(|mut readers| std::mem::take(&mut *readers))
+            .unwrap_or_default();
+        for reader in readers {
+            reader.abort();
+            // Completes once the task (and its socket) is dropped.
+            let _ = reader.await;
+        }
+        if let Ok(mut waiters) = self.waiters.lock() {
+            waiters.clear();
+        }
+    }
+}
+
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        if let Ok(readers) = self.readers.get_mut() {
+            for reader in readers.iter() {
+                reader.abort();
+            }
+        }
+    }
+}
+
+/// A transaction id reserved on an [`Endpoint`], released when dropped.
+struct Registration<'a> {
+    transaction_id: u32,
+    number: u64,
+    reply: oneshot::Receiver<Vec<u8>>,
+    waiters: &'a Waiters,
+}
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut waiters) = self.waiters.lock()
+            && waiters
+                .get(&self.transaction_id)
+                .is_some_and(|(_, number, _)| *number == self.number)
+        {
+            waiters.remove(&self.transaction_id);
+        }
+    }
+}
+
+/// Delivers each datagram to the exchange waiting for its transaction id, if it comes from the
+/// tracker that exchange talks to; everything else is dropped.
+async fn read_loop(socket: Arc<UdpSocket>, waiters: Arc<Waiters>) {
+    let mut buf = vec![0_u8; MAX_DATAGRAM];
+    loop {
+        match socket.recv_from(&mut buf).await {
+            Ok((len, from)) => {
+                if len < 8 {
+                    continue;
+                }
+                let transaction_id = read_u32(&buf, 4);
+                let waiter = waiters.lock().ok().and_then(|mut waiters| {
+                    let (expected, ..) = waiters.get(&transaction_id)?;
+                    if same_endpoint(*expected, from) {
+                        waiters.remove(&transaction_id)
+                    } else {
+                        None
+                    }
+                });
+                if let Some((.., sender)) = waiter {
+                    let _ = sender.send(buf[..len].to_vec());
+                } else {
+                    tracing::trace!(%from, len, "ignoring an unexpected UDP datagram");
+                }
+            }
+            // An ICMP "port unreachable" caused by an earlier datagram (reported on unconnected
+            // sockets by Windows): it says nothing about the other exchanges.
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionRefused
+                ) => {}
+            Err(error) => {
+                tracing::debug!(%error, "UDP receive failed");
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        }
+    }
+}
+
+/// Same IP (IPv4-mapped IPv6 and IPv4 compare equal) and port; flow info and scope are ignored.
+fn same_endpoint(a: SocketAddr, b: SocketAddr) -> bool {
+    a.port() == b.port() && a.ip().to_canonical() == b.ip().to_canonical()
+}
+
+/// How one tracker address is reached.
+enum Link<'a> {
+    /// Through the shared endpoint, from the peer port.
+    Shared {
+        endpoint: &'a Endpoint,
+        addr: SocketAddr,
+    },
+    /// Through a socket of its own (ephemeral port), connected to the tracker.
+    Own {
+        socket: UdpSocket,
+        buf: &'a mut Vec<u8>,
+    },
+}
+
+impl<'a> Link<'a> {
+    async fn open(
+        endpoint: Option<&'a Endpoint>,
+        addr: SocketAddr,
+        buf: &'a mut Vec<u8>,
+    ) -> Result<Self, TrackerError> {
+        if let Some(endpoint) = endpoint
+            && endpoint.socket(addr).is_some()
+        {
+            return Ok(Self::Shared { endpoint, addr });
+        }
+        let bind: SocketAddr = if addr.is_ipv4() {
+            (Ipv4Addr::UNSPECIFIED, 0).into()
+        } else {
+            (Ipv6Addr::UNSPECIFIED, 0).into()
+        };
+        let socket = UdpSocket::bind(bind)
+            .await
+            .map_err(|e| TrackerError::Io(e.to_string()))?;
+        socket
+            .connect(addr)
+            .await
+            .map_err(|e| TrackerError::Connect(e.to_string()))?;
+        // Allocated once per announce, on the first address that needs it.
+        if buf.len() < MAX_DATAGRAM {
+            buf.resize(MAX_DATAGRAM, 0);
+        }
+        Ok(Self::Own { socket, buf })
+    }
+
+    /// Sends the packet `encode` writes for a fresh transaction id, and waits up to `timeout` for
+    /// the reply carrying that id (`None` on timeout).
+    async fn exchange(
+        &mut self,
+        packet: &mut Vec<u8>,
+        timeout: Duration,
+        encode: impl FnOnce(&mut Vec<u8>, u32),
+    ) -> Result<Option<Vec<u8>>, TrackerError> {
+        packet.clear();
+        match self {
+            Self::Shared { endpoint, addr } => {
+                let mut registration = endpoint.register(*addr);
+                encode(packet, registration.transaction_id);
+                let closed = || TrackerError::Io("the UDP endpoint is closed".into());
+                // Not kept while waiting, so that closing the endpoint releases the port.
+                let socket = endpoint.socket(*addr).ok_or_else(closed)?;
+                socket
+                    .send_to(packet, *addr)
+                    .await
+                    .map_err(|e| TrackerError::Io(e.to_string()))?;
+                drop(socket);
+                match tokio::time::timeout(timeout, &mut registration.reply).await {
+                    Err(_) => Ok(None),
+                    Ok(Ok(reply)) => Ok(Some(reply)),
+                    Ok(Err(_)) => Err(closed()),
+                }
+            }
+            Self::Own { socket, buf } => {
+                let transaction_id = rand::rng().random::<u32>();
+                encode(packet, transaction_id);
+                socket
+                    .send(packet)
+                    .await
+                    .map_err(|e| TrackerError::Io(e.to_string()))?;
+                Ok(receive(socket, buf, transaction_id, timeout)
+                    .await?
+                    .map(<[u8]>::to_vec))
+            }
+        }
+    }
+}
+
+fn encode_connect(out: &mut Vec<u8>, transaction_id: u32) {
+    out.extend_from_slice(&PROTOCOL_ID.to_be_bytes());
+    out.extend_from_slice(&ACTION_CONNECT.to_be_bytes());
+    out.extend_from_slice(&transaction_id.to_be_bytes());
+}
+
 /// Encodes an announce request (98 bytes + BEP 41 options).
 pub(crate) fn encode_announce(
     out: &mut Vec<u8>,
@@ -88,77 +365,100 @@ pub(crate) fn encode_announce(
     }
 }
 
-/// Announces to a UDP tracker.
+/// Announces to a UDP tracker, trying its resolved addresses in order (an IPv6-first answer
+/// must not fail the announce on a machine without IPv6 connectivity).
 pub(crate) async fn announce(
     request: &AnnounceRequest,
     settings: UdpSettings,
     cache: &ConnectionCache,
+    endpoint: Option<&Endpoint>,
 ) -> Result<AnnounceResponse, TrackerError> {
     let host = request.url.host().to_connect_string();
-    let addr = tokio::net::lookup_host((host.as_str(), request.url.port()))
+    let mut addrs: Vec<SocketAddr> = Vec::new();
+    for addr in tokio::net::lookup_host((host.as_str(), request.url.port()))
         .await
         .map_err(|e| TrackerError::Connect(format!("{}: {e}", request.url.host())))?
-        .next()
-        .ok_or_else(|| TrackerError::Connect(format!("{}: no address", request.url.host())))?;
-    let bind: SocketAddr = if addr.is_ipv4() {
-        ([0, 0, 0, 0], 0).into()
-    } else {
-        ([0_u16; 8], 0).into()
-    };
-    let socket = UdpSocket::bind(bind)
-        .await
-        .map_err(|e| TrackerError::Io(e.to_string()))?;
-    socket
-        .connect(addr)
-        .await
-        .map_err(|e| TrackerError::Connect(e.to_string()))?;
+    {
+        if !addrs.contains(&addr) {
+            addrs.push(addr);
+        }
+    }
+    if addrs.is_empty() {
+        return Err(TrackerError::Connect(format!(
+            "{}: no address",
+            request.url.host()
+        )));
+    }
+    announce_to_any(request, settings, cache, endpoint, &addrs).await
+}
 
+/// Announces to the first of `addrs` that answers. A tracker answer (even an error) ends the
+/// search; unreachable addresses and timeouts move on to the next address.
+async fn announce_to_any(
+    request: &AnnounceRequest,
+    settings: UdpSettings,
+    cache: &ConnectionCache,
+    endpoint: Option<&Endpoint>,
+    addrs: &[SocketAddr],
+) -> Result<AnnounceResponse, TrackerError> {
+    let mut buf = Vec::new();
+    let mut last = TrackerError::Connect(format!("{}: no address", request.url.host()));
+    for &addr in addrs {
+        match announce_to(request, settings, cache, endpoint, addr, &mut buf).await {
+            result @ (Ok(_) | Err(TrackerError::Failure(_) | TrackerError::InvalidResponse(_))) => {
+                return result;
+            }
+            Err(error) => {
+                tracing::debug!(tracker = %request.url, %addr, %error, "UDP tracker address failed");
+                last = error;
+            }
+        }
+    }
+    Err(last)
+}
+
+async fn announce_to(
+    request: &AnnounceRequest,
+    settings: UdpSettings,
+    cache: &ConnectionCache,
+    endpoint: Option<&Endpoint>,
+    addr: SocketAddr,
+    buf: &mut Vec<u8>,
+) -> Result<AnnounceResponse, TrackerError> {
+    let mut link = Link::open(endpoint, addr, buf).await?;
     let mut packet = Vec::with_capacity(ANNOUNCE_LEN + 64);
-    let mut buf = vec![0_u8; 2048];
     for attempt in 0..settings.max_attempts.max(1) {
         let timeout = settings.base_timeout.saturating_mul(1 << attempt.min(8));
         let connection_id = if let Some(id) = cache.get(addr, Instant::now()) {
             id
         } else {
-            let transaction_id = rand::rng().random::<u32>();
-            let mut connect = [0_u8; 16];
-            connect[..8].copy_from_slice(&PROTOCOL_ID.to_be_bytes());
-            connect[8..12].copy_from_slice(&ACTION_CONNECT.to_be_bytes());
-            connect[12..].copy_from_slice(&transaction_id.to_be_bytes());
-            send(&socket, &connect).await?;
-            let Some(reply) = receive(&socket, &mut buf, transaction_id, timeout).await? else {
+            let Some(reply) = link.exchange(&mut packet, timeout, encode_connect).await? else {
                 continue;
             };
-            let id = parse_connect(reply)?;
+            let id = parse_connect(&reply)?;
             cache.put(addr, id, Instant::now());
             id
         };
-        let transaction_id = rand::rng().random::<u32>();
-        packet.clear();
-        encode_announce(&mut packet, connection_id, transaction_id, request);
-        send(&socket, &packet).await?;
-        if let Some(reply) = receive(&socket, &mut buf, transaction_id, timeout).await? {
-            let result = parse_announce(reply);
+        let reply = link
+            .exchange(&mut packet, timeout, |out, transaction_id| {
+                encode_announce(out, connection_id, transaction_id, request);
+            })
+            .await?;
+        if let Some(reply) = reply {
+            let result = parse_announce(&reply);
             if result.is_err() {
                 cache.forget(addr);
             }
             return result;
         }
-        tracing::debug!(tracker = %request.url, attempt, "UDP announce timed out");
+        tracing::debug!(tracker = %request.url, %addr, attempt, "UDP announce timed out");
     }
     cache.forget(addr);
     Err(TrackerError::Timeout)
 }
 
-async fn send(socket: &UdpSocket, packet: &[u8]) -> Result<(), TrackerError> {
-    socket
-        .send(packet)
-        .await
-        .map(|_| ())
-        .map_err(|e| TrackerError::Io(e.to_string()))
-}
-
-/// Waits for a datagram with `transaction_id`, ignoring stray ones. `None` on timeout.
+/// Waits on a connected socket for a datagram with `transaction_id`, ignoring stray ones. `None`
+/// on timeout.
 async fn receive<'b>(
     socket: &UdpSocket,
     buf: &'b mut [u8],
@@ -225,6 +525,23 @@ fn parse_announce(reply: &[u8]) -> Result<AnnounceResponse, TrackerError> {
 }
 
 #[cfg(test)]
+pub(crate) async fn announce_to_addrs(
+    request: &AnnounceRequest,
+    settings: UdpSettings,
+    endpoint: Option<&Endpoint>,
+    addrs: &[SocketAddr],
+) -> Result<AnnounceResponse, TrackerError> {
+    announce_to_any(
+        request,
+        settings,
+        &ConnectionCache::default(),
+        endpoint,
+        addrs,
+    )
+    .await
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -250,5 +567,16 @@ mod tests {
         let r = parse_announce(&announce).unwrap();
         assert_eq!((r.interval, r.incomplete, r.complete), (1800, 5, 9));
         assert!(parse_announce(&announce[..16]).is_err());
+    }
+
+    #[test]
+    fn endpoints_compare_across_mapped_addresses() {
+        let v4: SocketAddr = "1.2.3.4:6969".parse().unwrap();
+        let mapped: SocketAddr = "[::ffff:1.2.3.4]:6969".parse().unwrap();
+        assert!(same_endpoint(v4, mapped));
+        assert!(!same_endpoint(v4, "1.2.3.4:6970".parse().unwrap()));
+        assert!(!same_endpoint(v4, "1.2.3.5:6969".parse().unwrap()));
+        let scoped: SocketAddr = "[fe80::1%3]:1".parse().unwrap();
+        assert!(same_endpoint(scoped, "[fe80::1]:1".parse().unwrap()));
     }
 }

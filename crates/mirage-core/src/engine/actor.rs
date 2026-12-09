@@ -10,21 +10,24 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 use tokio::sync::{Semaphore, broadcast, mpsc, oneshot};
-use tokio::task::{JoinHandle, JoinSet};
+use tokio::task::{AbortHandle, JoinHandle, JoinSet};
 use tokio::time::{Instant, sleep_until};
 
-use super::{AnnouncerFactory, Command, EngineOptions, net};
+use super::{AnnouncerFactory, Backend, Command, EngineOptions, net};
 use crate::bandwidth::{self, Meter};
 use crate::config::Config;
 use crate::data_dir::DataDir;
 use crate::error::{Error, Result};
 use crate::library::{self, DirChange, ScanCache, ScanOutcome, Watcher};
+use crate::lock::InstanceLock;
 use crate::metainfo::Metainfo;
 use crate::model::{
     AnnounceEvent, ClientInfo, Event, LastAnnounce, NoticeLevel, RemovalReason, Snapshot, Torrent,
     TorrentStats,
 };
 use crate::profile::{ClientProfile, Emulator, HeaderEnvironment};
+use crate::state::State;
+use crate::tracker::udp::Endpoint;
 use crate::tracker::{AnnounceRequest, AnnounceResponse, Announcer, TrackerError};
 use crate::types::{BytesPerSecond, InfoHash, Timestamp};
 use crate::url::{Scheme, TrackerUrl};
@@ -33,16 +36,24 @@ use crate::url::{Scheme, TrackerUrl};
 const MAX_ANNOUNCE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// Longest retry delay after failures.
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(60 * 60);
-/// External IPv4 refresh period (JOAL: 90 minutes).
+/// External address refresh period (JOAL: 90 minutes for `{ip}`; `{ipv6}` follows it too).
 const IP_REFRESH: Duration = Duration::from_secs(90 * 60);
 /// Delay used to coalesce bursts of file system notifications.
 const DEBOUNCE: Duration = Duration::from_millis(300);
+
+/// The result of one announce.
+type Outcome = Result<AnnounceResponse, TrackerError>;
 
 /// Messages from tasks spawned by the actor.
 enum Internal {
     Announced {
         meta: AnnounceMeta,
-        result: Result<AnnounceResponse, TrackerError>,
+        result: Outcome,
+    },
+    /// The task `id` of a torrent's lane ended (see [`Lane`]).
+    LaneIdle {
+        info_hash: InfoHash,
+        id: u64,
     },
     StopDone,
     ScanDone {
@@ -65,6 +76,84 @@ struct AnnounceMeta {
     event: AnnounceEvent,
     tracker: usize,
     uploaded: u64,
+}
+
+/// The latest announce task of a torrent.
+///
+/// Announces of one torrent are serialised: every task first waits for the previous one of its
+/// lane, so a `stopped` never races an earlier `started` or regular announce (if it landed last,
+/// the tracker would keep us registered), and a new `started` never races an earlier `stopped`.
+struct Lane {
+    id: u64,
+    /// Resolves when the task ends: with the outcome of its announce for an announce task; closed
+    /// without a value for a `stopped` task, or if the task was cancelled.
+    done: oneshot::Receiver<Outcome>,
+    abort: AbortHandle,
+    /// `(event, tracker index)` of the announce the task sends; `None` for a `stopped` task.
+    announce: Option<(AnnounceEvent, usize)>,
+}
+
+/// The `stopped` announce(s) of a torrent leaving the swarm, queued behind its previous task.
+struct StopJob {
+    previous: Option<Lane>,
+    /// To the tracker that acknowledged our `started`.
+    acknowledged: Option<(AnnounceRequest, AnnounceMeta)>,
+    /// To the tracker of a `started` still in flight: sent unless that `started` turns out to
+    /// have certainly not registered us.
+    unconfirmed: Option<(AnnounceRequest, AnnounceMeta)>,
+}
+
+impl StopJob {
+    fn len(&self) -> usize {
+        usize::from(self.acknowledged.is_some()) + usize::from(self.unconfirmed.is_some())
+    }
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Waits for the previous task of the lane (at most `wait`, then cancels it), then sends the
+    /// `stopped` announces; their results are reported as [`Internal::Announced`].
+    async fn run(
+        self,
+        announcer: Arc<dyn Announcer>,
+        internal: &mpsc::UnboundedSender<Internal>,
+        wait: Duration,
+        semaphore: Option<Arc<Semaphore>>,
+    ) {
+        let outcome = wait_previous(self.previous, Some(wait)).await;
+        let unconfirmed = self.unconfirmed.filter(|_| match &outcome {
+            // Cancelled or timed out: it may have reached the tracker.
+            None | Some(Ok(_)) => true,
+            Some(Err(error)) => error.may_have_reached(),
+        });
+        // The semaphore is never closed, so acquiring only fails if it were.
+        let _permit = match semaphore {
+            Some(semaphore) => semaphore.acquire_owned().await.ok(),
+            None => None,
+        };
+        for (request, meta) in self.acknowledged.into_iter().chain(unconfirmed) {
+            let result = announcer.announce(request).await;
+            let _ = internal.send(Internal::Announced { meta, result });
+        }
+    }
+}
+
+/// Waits for the previous task of a lane, at most `limit` (then cancels it). Returns the outcome
+/// of its announce; `None` if it was cancelled or was a `stopped` task.
+async fn wait_previous(previous: Option<Lane>, limit: Option<Duration>) -> Option<Outcome> {
+    let mut lane = previous?;
+    let finished = match limit {
+        Some(limit) => tokio::time::timeout(limit, &mut lane.done).await.ok(),
+        None => Some((&mut lane.done).await),
+    };
+    if let Some(outcome) = finished {
+        outcome.ok()
+    } else {
+        tracing::debug!("cancelling an announce still in flight");
+        lane.abort.abort();
+        None
+    }
 }
 
 /// Per-torrent state of the current seeding session.
@@ -183,6 +272,10 @@ struct Session {
     next_stats: Instant,
     next_speed_refresh: Instant,
     next_ip_refresh: Option<Instant>,
+    /// The profile uses `{ip}` and discovery is enabled.
+    discover_ipv4: bool,
+    /// The profile uses `{ipv6}`, discovery is enabled and no proxy is used.
+    discover_ipv6: bool,
     ipv4: Option<Ipv4Addr>,
     ipv6: Option<Ipv6Addr>,
 }
@@ -207,6 +300,14 @@ pub(crate) struct Actor {
     options: EngineOptions,
     env: HeaderEnvironment,
     factory: AnnouncerFactory,
+    local_ipv6: fn() -> Option<Ipv6Addr>,
+    /// Exclusive ownership of the data directory, released when the engine has stopped.
+    lock: Option<InstanceLock>,
+    /// UDP sockets on the peer port, shared by every session.
+    udp: Option<Arc<Endpoint>>,
+    /// The latest announce task of each torrent (see [`Lane`]).
+    lanes: HashMap<InfoHash, Lane>,
+    lane_ids: u64,
     events: broadcast::Sender<Event>,
     internal: mpsc::UnboundedSender<Internal>,
     config: Config,
@@ -233,20 +334,25 @@ impl Actor {
     pub(crate) async fn spawn(
         data_dir: DataDir,
         options: EngineOptions,
-        factory: AnnouncerFactory,
+        backend: Backend,
         events: broadcast::Sender<Event>,
         commands: mpsc::Receiver<Command>,
     ) -> Result<()> {
         let dir = data_dir.clone();
         let grace = options.invalid_torrent_grace;
-        let (config, cache, outcome) = tokio::task::spawn_blocking(move || -> Result<_> {
-            dir.ensure()?;
-            let config = dir.load_config()?;
-            let (cache, outcome) = library::scan(&dir.torrents_dir(), ScanCache::default(), grace);
-            Ok((config, cache, outcome?))
-        })
-        .await
-        .map_err(|e| Error::io("engine initialization failed", std::io::Error::other(e)))??;
+        let (lock, config, state, cache, outcome) =
+            tokio::task::spawn_blocking(move || -> Result<_> {
+                // First, so that a second engine touches nothing.
+                let lock = InstanceLock::try_acquire(&dir)?;
+                dir.ensure()?;
+                let config = dir.load_config()?;
+                let state = State::load(&dir.state_file());
+                let (cache, outcome) =
+                    library::scan(&dir.torrents_dir(), ScanCache::default(), grace);
+                Ok((lock, config, state, cache, outcome?))
+            })
+            .await
+            .map_err(|e| Error::io("engine initialization failed", std::io::Error::other(e)))??;
 
         let env = options
             .header_environment
@@ -255,9 +361,19 @@ impl Actor {
         let mut rng = options
             .rng_seed
             .map_or_else(rand::make_rng::<StdRng>, StdRng::seed_from_u64);
-        let (port, listener) = net::bind_peer_port(options.listen_port, &mut rng).await?;
-        tracing::info!(port, "peer port bound");
-        let accept_task = net::spawn_accept_loop(listener);
+        let saved_port = state.peer_port.filter(|_| options.listen_port.is_none());
+        let peer = net::bind_peer_port(options.listen_port, saved_port, &mut rng).await?;
+        let port = peer.port;
+        tracing::info!(port, udp = peer.udp_v4.is_some(), "peer port bound");
+        if options.listen_port.is_none() && state.peer_port != Some(port) {
+            let mut state = state;
+            state.peer_port = Some(port);
+            if let Err(error) = state.save(&data_dir.state_file()) {
+                tracing::warn!(%error, "cannot save the peer port; another one may be chosen next time");
+            }
+        }
+        let udp = Endpoint::new(peer.udp_v4, peer.udp_v6).map(Arc::new);
+        let accept_task = net::spawn_accept_loop(peer.listener);
 
         let (watch_tx, watch_rx) = mpsc::unbounded_channel();
         let watcher = if options.watch_filesystem {
@@ -279,7 +395,12 @@ impl Actor {
             available_clients: data_dir.available_clients(),
             data_dir,
             env,
-            factory,
+            factory: backend.announcers,
+            local_ipv6: backend.local_ipv6,
+            lock: Some(lock),
+            udp,
+            lanes: HashMap::new(),
+            lane_ids: 0,
             events,
             internal,
             config,
@@ -342,8 +463,18 @@ impl Actor {
             }
             self.on_timers(Instant::now());
         }
+        // Free the port and the data directory before reporting the shutdown, so that a new
+        // engine can use them as soon as `shutdown` returns.
         self.accept_task.abort();
+        let _ = (&mut self.accept_task).await;
+        if let Some(udp) = self.udp.take() {
+            udp.close().await;
+        }
+        drop(self.lock.take());
         tracing::info!("engine stopped");
+        for waiter in self.shutdown_waiters.drain(..) {
+            let _ = waiter.send(Ok(()));
+        }
     }
 
     fn emit(&self, event: Event) {
@@ -467,7 +598,7 @@ impl Actor {
         let profile = Arc::new(self.data_dir.load_client(&self.config.client, &self.env)?);
         let proxy = self.config.proxy_url()?;
         let proxied = proxy.is_some();
-        let announcer = (self.factory)(proxy)
+        let announcer = (self.factory)(proxy, self.udp.clone())
             .map_err(|e| Error::InvalidConfig(format!("cannot set up the tracker client: {e}")))?;
 
         self.generation += 1;
@@ -491,16 +622,24 @@ impl Actor {
             next_stats: now + self.options.stats_interval,
             next_speed_refresh: now + self.options.speed_refresh_interval,
             next_ip_refresh: None,
+            discover_ipv4: false,
+            discover_ipv6: false,
             ipv4: None,
             ipv6: None,
         };
         let (uses_ipv4, uses_ipv6) = session.profile.uses_ip_placeholders();
         if self.options.ip_discovery {
-            if uses_ipv6 && !proxied {
-                session.ipv6 = net::local_global_ipv6();
+            session.discover_ipv4 = uses_ipv4;
+            session.discover_ipv6 = uses_ipv6 && !proxied;
+            if session.discover_ipv6 {
+                // A local route lookup: cheap, and needed by the very first announces.
+                session.ipv6 = (self.local_ipv6)();
             }
-            if uses_ipv4 {
+            if session.discover_ipv4 {
+                // Through the network: in the background, right away.
                 session.next_ip_refresh = Some(now);
+            } else if session.discover_ipv6 {
+                session.next_ip_refresh = Some(now + IP_REFRESH);
             }
         }
         let info = client_info(&session);
@@ -532,44 +671,66 @@ impl Actor {
             return;
         };
         self.last_total_uploaded = session.total_uploaded;
-        let mut requests = Vec::new();
+        let timeout = self.options.stop_timeout;
+        // Announces still in flight get half of the deadline, the `stopped` the rest.
+        let wait = timeout / 2;
+        let mut set = JoinSet::new();
+        let mut count = 0;
         let wall = Timestamp::now();
         let mut updated = Vec::new();
         for (hash, entry) in &mut self.torrents {
             if !entry.s.active {
                 continue;
             }
-            if let Some(request) =
-                stop_request(&mut session, entry, *hash, now, &mut self.rng, self.port)
-            {
-                requests.push(request);
-            }
+            let previous = self.lanes.remove(hash);
+            let job = prepare_stop(
+                &mut session,
+                entry,
+                *hash,
+                now,
+                &mut self.rng,
+                self.port,
+                previous,
+            );
             entry.s.active = false;
             entry.s.speed = BytesPerSecond::ZERO;
             entry.s.next_announce = None;
             entry.s.in_flight = false;
             updated.push(entry.dto(now, wall));
+            if job.is_empty() {
+                if let Some(previous) = job.previous {
+                    self.lanes.insert(*hash, previous);
+                }
+                continue;
+            }
+            count += job.len();
+            self.lane_ids += 1;
+            let (id, info_hash) = (self.lane_ids, *hash);
+            let (done, done_rx) = oneshot::channel();
+            let announcer = Arc::clone(&session.announcer);
+            let internal = self.internal.clone();
+            let abort = set.spawn(async move {
+                // Dropped when the job ends, which releases the next task of the lane.
+                let _done = done;
+                job.run(announcer, &internal, wait, None).await;
+                let _ = internal.send(Internal::LaneIdle { info_hash, id });
+            });
+            self.lanes.insert(
+                info_hash,
+                Lane {
+                    id,
+                    done: done_rx,
+                    abort,
+                    announce: None,
+                },
+            );
         }
         for torrent in updated {
             self.emit(Event::TorrentUpdated { torrent });
         }
-        tracing::info!(
-            count = requests.len(),
-            "stopping: sending stopped announces"
-        );
-        let announcer = Arc::clone(&session.announcer);
+        tracing::info!(count, "stopping: sending stopped announces");
         let internal = self.internal.clone();
-        let timeout = self.options.stop_timeout;
         tokio::spawn(async move {
-            let mut set = JoinSet::new();
-            for (request, meta) in requests {
-                let announcer = Arc::clone(&announcer);
-                let internal = internal.clone();
-                set.spawn(async move {
-                    let result = announcer.announce(request).await;
-                    let _ = internal.send(Internal::Announced { meta, result });
-                });
-            }
             if tokio::time::timeout(timeout, async { while set.join_next().await.is_some() {} })
                 .await
                 .is_err()
@@ -619,10 +780,8 @@ impl Actor {
         }
     }
 
+    /// Ends the run loop; shutdown waiters are answered once resources are released.
     fn finish_shutdown(&mut self) {
-        for waiter in self.shutdown_waiters.drain(..) {
-            let _ = waiter.send(Ok(()));
-        }
         self.finished = true;
     }
 
@@ -724,17 +883,25 @@ impl Actor {
     /// sends a one-shot `stopped`; unless the file is already gone, it is archived.
     fn remove(&mut self, hash: InfoHash, reason: RemovalReason, now: Instant) -> Result<()> {
         self.accrue(now);
-        let Some(mut entry) = self.torrents.remove(&hash) else {
+        let Some(entry) = self.torrents.remove(&hash) else {
             return Ok(());
         };
         let was_active = entry.s.active;
         if was_active
             && reason != RemovalReason::TooManyFailures
             && let Some(session) = &mut self.session
-            && let Some((request, meta)) =
-                stop_request(session, &mut entry, hash, now, &mut self.rng, self.port)
         {
-            spawn_announce(session, request, meta, self.internal.clone());
+            let previous = self.lanes.remove(&hash);
+            let job = prepare_stop(
+                session,
+                &entry,
+                hash,
+                now,
+                &mut self.rng,
+                self.port,
+                previous,
+            );
+            self.spawn_stop_job(hash, job);
         }
         let archived = if reason == RemovalReason::FileRemoved {
             Ok(())
@@ -819,18 +986,60 @@ impl Actor {
             else {
                 continue;
             };
-            if let Some((request, meta)) =
-                stop_request(session, entry, hash, now, &mut self.rng, self.port)
-            {
-                spawn_announce(session, request, meta, self.internal.clone());
-            }
+            let previous = self.lanes.remove(&hash);
+            let job = prepare_stop(
+                session,
+                entry,
+                hash,
+                now,
+                &mut self.rng,
+                self.port,
+                previous,
+            );
             entry.s.active = false;
             entry.s.speed = BytesPerSecond::ZERO;
             entry.s.next_announce = None;
             entry.s.in_flight = false;
             let torrent = entry.dto(now, wall);
             self.emit(Event::TorrentUpdated { torrent });
+            self.spawn_stop_job(hash, job);
         }
+    }
+
+    /// Runs the `stopped` announce(s) of a torrent deactivated during a session, as the new last
+    /// task of its lane.
+    fn spawn_stop_job(&mut self, info_hash: InfoHash, job: StopJob) {
+        if job.is_empty() {
+            if let Some(previous) = job.previous {
+                self.lanes.insert(info_hash, previous);
+            }
+            return;
+        }
+        let Some(session) = &self.session else {
+            return;
+        };
+        let announcer = Arc::clone(&session.announcer);
+        let semaphore = Arc::clone(&session.semaphore);
+        let internal = self.internal.clone();
+        let wait = self.options.stop_timeout;
+        self.lane_ids += 1;
+        let id = self.lane_ids;
+        let (done, done_rx) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            // Dropped when the job ends, which releases the next task of the lane.
+            let _done = done;
+            job.run(announcer, &internal, wait, Some(semaphore)).await;
+            let _ = internal.send(Internal::LaneIdle { info_hash, id });
+        });
+        self.lanes.insert(
+            info_hash,
+            Lane {
+                id,
+                done: done_rx,
+                abort: task.abort_handle(),
+                announce: None,
+            },
+        );
     }
 
     /// Adds the upload since the last accrual to every active torrent.
@@ -956,7 +1165,37 @@ impl Actor {
             tracker,
             uploaded,
         };
-        spawn_announce(session, request, meta, self.internal.clone());
+        let announcer = Arc::clone(&session.announcer);
+        let semaphore = Arc::clone(&session.semaphore);
+        let internal = self.internal.clone();
+        let previous = self.lanes.remove(&hash);
+        self.lane_ids += 1;
+        let id = self.lane_ids;
+        let (done, done_rx) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            // If a `stopped` of an earlier activation is still being sent, let it land first.
+            wait_previous(previous, None).await;
+            let result = {
+                // The semaphore is never closed, so acquiring only fails if it were.
+                let _permit = semaphore.acquire_owned().await.ok();
+                announcer.announce(request).await
+            };
+            let _ = done.send(result.clone());
+            let _ = internal.send(Internal::Announced { meta, result });
+            let _ = internal.send(Internal::LaneIdle {
+                info_hash: hash,
+                id,
+            });
+        });
+        self.lanes.insert(
+            hash,
+            Lane {
+                id,
+                done: done_rx,
+                abort: task.abort_handle(),
+                announce: Some((event, tracker)),
+            },
+        );
     }
 
     fn on_announced(&mut self, meta: AnnounceMeta, result: Result<AnnounceResponse, TrackerError>) {
@@ -1125,7 +1364,7 @@ impl Actor {
                 self.emit_stats();
             }
             if ip_due {
-                self.spawn_ip_discovery(now);
+                self.refresh_addresses(now);
             }
         }
         if self.shutting_down {
@@ -1146,11 +1385,22 @@ impl Actor {
         }
     }
 
-    fn spawn_ip_discovery(&mut self, now: Instant) {
+    /// Refreshes the addresses for `{ipv6}` (local lookup) and `{ip}` (in the background).
+    fn refresh_addresses(&mut self, now: Instant) {
         let Some(session) = self.session.as_mut() else {
             return;
         };
         session.next_ip_refresh = Some(now + IP_REFRESH);
+        if session.discover_ipv6 {
+            let ipv6 = (self.local_ipv6)();
+            if ipv6 != session.ipv6 {
+                tracing::info!(?ipv6, "global IPv6 address changed");
+                session.ipv6 = ipv6;
+            }
+        }
+        if !session.discover_ipv4 {
+            return;
+        }
         let announcer = Arc::clone(&session.announcer);
         let generation = session.generation;
         let internal = self.internal.clone();
@@ -1253,6 +1503,11 @@ impl Actor {
     fn on_internal(&mut self, message: Internal) {
         match message {
             Internal::Announced { meta, result } => self.on_announced(meta, result),
+            Internal::LaneIdle { info_hash, id } => {
+                if self.lanes.get(&info_hash).is_some_and(|lane| lane.id == id) {
+                    self.lanes.remove(&info_hash);
+                }
+            }
             Internal::StopDone => self.on_stop_done(),
             Internal::ScanDone {
                 cache,
@@ -1285,61 +1540,69 @@ fn ratio_reached(uploaded: u64, size: u64, target: f64) -> bool {
     reached
 }
 
-/// The `stopped` announce of an active torrent, sent to the tracker that acknowledged `started`.
-/// `None` when no tracker knows about us.
-fn stop_request(
+/// The `stopped` announce(s) of an active torrent leaving the swarm, queued behind `previous`
+/// (its lane's last task): to the tracker that acknowledged `started`, and to the tracker of a
+/// `started` still in flight, which may register us after all. Empty when no tracker can know
+/// about us.
+fn prepare_stop(
     session: &mut Session,
-    entry: &mut Entry,
+    entry: &Entry,
     hash: InfoHash,
     now: Instant,
     rng: &mut StdRng,
     port: u16,
-) -> Option<(AnnounceRequest, AnnounceMeta)> {
-    let tracker = entry.s.started_on?;
-    let url = entry.trackers.get(tracker)?.clone();
+    previous: Option<Lane>,
+) -> StopJob {
+    let started_on = entry.s.started_on;
+    let in_flight_start =
+        previous
+            .as_ref()
+            .and_then(|lane| lane.announce)
+            .and_then(|(event, tracker)| {
+                (event == AnnounceEvent::Started && Some(tracker) != started_on).then_some(tracker)
+            });
+    let mut job = StopJob {
+        previous,
+        acknowledged: None,
+        unconfirmed: None,
+    };
+    if started_on.is_none() && in_flight_start.is_none() {
+        return job;
+    }
+    // One identity for both: the peer id / key refresh policies see a single `stopped`.
     let (peer_id, key) = session
         .emulator
         .identity(hash, AnnounceEvent::Stopped, now, rng);
     let uploaded = entry.s.meter.uploaded();
-    let request = AnnounceRequest {
-        url,
-        profile: Arc::clone(&session.profile),
-        info_hash: hash,
-        peer_id,
-        key,
-        event: AnnounceEvent::Stopped,
-        uploaded,
-        downloaded: 0,
-        left: 0,
-        port,
-        ipv4: session.ipv4,
-        ipv6: session.ipv6,
+    let stopped = |tracker: usize| {
+        let url = entry.trackers.get(tracker)?.clone();
+        let request = AnnounceRequest {
+            url,
+            profile: Arc::clone(&session.profile),
+            info_hash: hash,
+            peer_id,
+            key,
+            event: AnnounceEvent::Stopped,
+            uploaded,
+            downloaded: 0,
+            left: 0,
+            port,
+            ipv4: session.ipv4,
+            ipv6: session.ipv6,
+        };
+        let meta = AnnounceMeta {
+            generation: session.generation,
+            activation: entry.s.activation,
+            info_hash: hash,
+            event: AnnounceEvent::Stopped,
+            tracker,
+            uploaded,
+        };
+        Some((request, meta))
     };
-    let meta = AnnounceMeta {
-        generation: session.generation,
-        activation: entry.s.activation,
-        info_hash: hash,
-        event: AnnounceEvent::Stopped,
-        tracker,
-        uploaded,
-    };
-    Some((request, meta))
-}
-
-fn spawn_announce(
-    session: &Session,
-    request: AnnounceRequest,
-    meta: AnnounceMeta,
-    internal: mpsc::UnboundedSender<Internal>,
-) {
-    let announcer = Arc::clone(&session.announcer);
-    let semaphore = Arc::clone(&session.semaphore);
-    tokio::spawn(async move {
-        // The semaphore is never closed, so acquiring only fails if it were.
-        let _permit = semaphore.acquire_owned().await.ok();
-        let result = announcer.announce(request).await;
-        let _ = internal.send(Internal::Announced { meta, result });
-    });
+    job.acknowledged = started_on.and_then(stopped);
+    job.unconfirmed = in_flight_start.and_then(stopped);
+    job
 }
 
 async fn recv_optional<T>(receiver: &mut Option<mpsc::UnboundedReceiver<T>>) -> Option<T> {

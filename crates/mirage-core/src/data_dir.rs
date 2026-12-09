@@ -15,6 +15,8 @@ use crate::profile::{self, ClientProfile, HeaderEnvironment};
 /// ├─ clients/            optional user profiles (override bundled ones by file name)
 /// ├─ torrents/           watched
 /// │  └─ archived/        removed / finished torrents
+/// ├─ state.json          engine state kept across restarts (peer port)
+/// ├─ instance.lock       locked by the running engine (see `InstanceLock`)
 /// └─ instance.json       written by a running `mirage run`
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +58,23 @@ impl DataDir {
     /// `<root>/instance.json`.
     pub fn instance_file(&self) -> PathBuf {
         self.root.join("instance.json")
+    }
+
+    /// `<root>/instance.lock`, the file locked by the running engine.
+    pub fn lock_file(&self) -> PathBuf {
+        self.root.join("instance.lock")
+    }
+
+    /// `<root>/state.json`, engine state kept across restarts (not configuration).
+    pub fn state_file(&self) -> PathBuf {
+        self.root.join("state.json")
+    }
+
+    /// Whether an engine (of this or another process) currently holds the lock of this data
+    /// directory. `Ok(false)` when nobody does, including when the directory does not exist;
+    /// an error when it cannot be told (e.g. a read-only directory).
+    pub fn is_locked(&self) -> Result<bool> {
+        crate::lock::is_locked(self)
     }
 
     /// Creates the directories, and a default `config.json` if there is none.

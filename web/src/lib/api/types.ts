@@ -102,3 +102,16 @@ export interface AppInfo {
   version: string;
   dataDir: string;
 }
+
+/** Desktop app only (`get_desktop_settings` / `set_desktop_settings`). */
+export interface DesktopSettings {
+  /** Registered to start with the user session. */
+  launchAtLogin: boolean;
+  /** Start hidden in the tray instead of opening the window. */
+  startMinimized: boolean;
+  /** Start seeding as soon as the app is launched. */
+  seedOnLaunch: boolean;
+}
+
+/** Native window theme; `null` follows the OS. */
+export type WindowTheme = 'dark' | 'light';

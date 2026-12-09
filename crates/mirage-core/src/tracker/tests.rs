@@ -51,8 +51,70 @@ fn settings(proxy: Option<&str>) -> TransportSettings {
             base_timeout: Duration::from_millis(200),
             max_attempts: 3,
         },
+        udp_endpoint: None,
         extra_roots: Vec::new(),
     }
+}
+
+/// A shared UDP endpoint on an ephemeral loopback port (standing in for the peer port).
+async fn endpoint() -> Arc<udp::Endpoint> {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    Arc::new(udp::Endpoint::new(Some(socket), None).unwrap())
+}
+
+fn client_with(endpoint: &Arc<udp::Endpoint>) -> TrackerClient {
+    TrackerClient::new(TransportSettings {
+        udp_endpoint: Some(Arc::clone(endpoint)),
+        ..settings(None)
+    })
+    .unwrap()
+}
+
+type Sources = Arc<std::sync::Mutex<Vec<std::net::SocketAddr>>>;
+
+/// A UDP tracker answering every announce with `peers` compact IPv6 peers (18 bytes each).
+/// Returns its port and the source address of every datagram it received.
+async fn udp_tracker(peers: usize) -> (u16, Sources) {
+    let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let port = socket.local_addr().unwrap().port();
+    let sources = Sources::default();
+    let log = Arc::clone(&sources);
+    tokio::spawn(async move {
+        let mut buf = vec![0_u8; 2048];
+        loop {
+            let Ok((len, from)) = socket.recv_from(&mut buf).await else {
+                return;
+            };
+            if len < 16 {
+                continue;
+            }
+            log.lock().unwrap().push(from);
+            let action = u32::from_be_bytes(buf[8..12].try_into().unwrap());
+            let mut reply = action.to_be_bytes().to_vec();
+            reply.extend_from_slice(&buf[12..16]);
+            if action == 0 {
+                reply.extend_from_slice(&0x1234_u64.to_be_bytes());
+            } else {
+                for v in [1800_u32, 4, 11] {
+                    reply.extend_from_slice(&v.to_be_bytes());
+                }
+                reply.extend(std::iter::repeat_n(7_u8, peers * 18));
+            }
+            let _ = socket.send_to(&reply, from).await;
+        }
+    });
+    (port, sources)
+}
+
+fn udp_request(port: u16) -> AnnounceRequest {
+    request(
+        "qbittorrent-5.0.0.client",
+        &format!("udp://127.0.0.1:{port}/announce"),
+        b"-qB5000-abcdefghijkl",
+        b"1A2B3C4D",
+        AnnounceEvent::Started,
+        0,
+    )
 }
 
 fn client(proxy: Option<&str>) -> TrackerClient {
@@ -438,6 +500,127 @@ async fn udp_timeout_after_max_attempts() {
         Err(TrackerError::Timeout)
     );
     drop(socket);
+}
+
+/// Regression: a 2048-byte receive buffer made Windows fail (WSAEMSGSIZE) on bigger replies,
+/// such as an IPv6 tracker returning 200 peers (3620 bytes).
+#[tokio::test]
+async fn udp_replies_larger_than_2048_bytes_are_received() {
+    let (port, sources) = udp_tracker(200).await;
+    // From an ephemeral socket...
+    let response = client(None).announce(udp_request(port)).await.unwrap();
+    assert_eq!((response.interval, response.complete), (1800, 11));
+    // ...and through the shared endpoint.
+    let endpoint = endpoint().await;
+    let response = client_with(&endpoint)
+        .announce(udp_request(port))
+        .await
+        .unwrap();
+    assert_eq!((response.interval, response.complete), (1800, 11));
+    assert_eq!(sources.lock().unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn udp_exchanges_leave_from_the_peer_port() {
+    let (port_a, sources_a) = udp_tracker(0).await;
+    let (port_b, sources_b) = udp_tracker(0).await;
+    let endpoint = endpoint().await;
+    let peer_port = endpoint.port().unwrap();
+    let client = client_with(&endpoint);
+    // Concurrent exchanges over the one socket are told apart by transaction id.
+    let (a, b) = tokio::join!(
+        client.announce(udp_request(port_a)),
+        client.announce(udp_request(port_b))
+    );
+    assert_eq!(a.unwrap().interval, 1800);
+    assert_eq!(b.unwrap().interval, 1800);
+    client.announce(udp_request(port_a)).await.unwrap();
+    for (sources, datagrams) in [(&sources_a, 3), (&sources_b, 2)] {
+        let sources = sources.lock().unwrap();
+        // connect + announce(s): the connection id is reused.
+        assert_eq!(sources.len(), datagrams);
+        assert!(
+            sources.iter().all(|from| from.port() == peer_port),
+            "{sources:?}"
+        );
+    }
+    // A closed endpoint (engine shutting down) is not used any more.
+    endpoint.close().await;
+    client.announce(udp_request(port_a)).await.unwrap();
+    assert_ne!(sources_a.lock().unwrap().last().unwrap().port(), peer_port);
+}
+
+#[tokio::test]
+async fn udp_replies_from_another_address_are_ignored() {
+    let tracker = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let rogue = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let port = tracker.local_addr().unwrap().port();
+    let server = tokio::spawn(async move {
+        let mut buf = vec![0_u8; 2048];
+        let (_, from) = tracker.recv_from(&mut buf).await.unwrap();
+        let connect_reply = |id: u64| {
+            let mut reply = vec![0, 0, 0, 0];
+            reply.extend_from_slice(&buf[12..16]);
+            reply.extend_from_slice(&id.to_be_bytes());
+            reply
+        };
+        // Right transaction id, wrong source: must not be taken for the tracker's answer.
+        rogue.send_to(&connect_reply(0xBAD), from).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        tracker.send_to(&connect_reply(0x600D), from).await.unwrap();
+        let (_, from) = tracker.recv_from(&mut buf).await.unwrap();
+        let connection_id = u64::from_be_bytes(buf[..8].try_into().unwrap());
+        let mut reply = vec![0, 0, 0, 1];
+        reply.extend_from_slice(&buf[12..16]);
+        for v in [1800_u32, 1, 1] {
+            reply.extend_from_slice(&v.to_be_bytes());
+        }
+        tracker.send_to(&reply, from).await.unwrap();
+        connection_id
+    });
+    let endpoint = endpoint().await;
+    client_with(&endpoint)
+        .announce(udp_request(port))
+        .await
+        .unwrap();
+    assert_eq!(server.await.unwrap(), 0x600D);
+}
+
+#[tokio::test]
+async fn udp_tries_every_resolved_address() {
+    let (port, sources) = udp_tracker(0).await;
+    let closed = {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        socket.local_addr().unwrap().port()
+    };
+    // IPv6 first (unreachable, or no IPv6 at all), then a dead IPv4 address, then the tracker.
+    let addrs: Vec<std::net::SocketAddr> = vec![
+        (Ipv6Addr::LOCALHOST, closed).into(),
+        (Ipv4Addr::LOCALHOST, closed).into(),
+        (Ipv4Addr::LOCALHOST, port).into(),
+    ];
+    let quick = udp::UdpSettings {
+        base_timeout: Duration::from_millis(100),
+        max_attempts: 1,
+    };
+    let response = udp::announce_to_addrs(&udp_request(port), quick, None, &addrs)
+        .await
+        .unwrap();
+    assert_eq!(response.interval, 1800);
+    // Through the endpoint too (dead addresses then time out instead of failing fast).
+    let endpoint = endpoint().await;
+    let response = udp::announce_to_addrs(&udp_request(port), quick, Some(&endpoint), &addrs)
+        .await
+        .unwrap();
+    assert_eq!(response.interval, 1800);
+    assert_eq!(sources.lock().unwrap().len(), 4);
+    // When every address fails, the announce fails.
+    let dead = &addrs[..2];
+    assert!(
+        udp::announce_to_addrs(&udp_request(port), quick, None, dead)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

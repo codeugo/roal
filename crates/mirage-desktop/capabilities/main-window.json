@@ -1,0 +1,25 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-window",
+  "description": "What the bundled Mirage UI in the main window may do: the Mirage commands, listening to events (engine events, OS file drops) and following the UI theme. Nothing else: no filesystem, shell, HTTP or plugin access from the webview.",
+  "local": true,
+  "windows": ["main"],
+  "platforms": ["windows", "macOS", "linux"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-set-theme",
+    "allow-get-state",
+    "allow-start-seeding",
+    "allow-stop-seeding",
+    "allow-update-config",
+    "allow-add-torrents",
+    "allow-add-torrent-paths",
+    "allow-remove-torrent",
+    "allow-open-data-dir",
+    "allow-get-app-info",
+    "allow-get-desktop-settings",
+    "allow-set-desktop-settings",
+    "allow-quit-app"
+  ]
+}

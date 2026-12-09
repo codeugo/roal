@@ -6,6 +6,7 @@ mod net;
 #[cfg(test)]
 mod tests;
 
+use std::net::Ipv6Addr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,7 +20,8 @@ use crate::library;
 use crate::metainfo::{MAX_TORRENT_FILE_SIZE, Metainfo};
 use crate::model::{Event, Snapshot, Torrent};
 use crate::profile::HeaderEnvironment;
-use crate::tracker::{Announcer, TrackerClient, TrackerError, TransportSettings, udp::UdpSettings};
+use crate::tracker::udp::{self, UdpSettings};
+use crate::tracker::{Announcer, TrackerClient, TrackerError, TransportSettings};
 use crate::types::InfoHash;
 use crate::url::ProxyUrl;
 
@@ -30,8 +32,13 @@ use crate::url::ProxyUrl;
 pub struct EngineOptions {
     /// Values for `{java}`, `{os}`, `{locale}` header placeholders (`None`: detect).
     pub header_environment: Option<HeaderEnvironment>,
-    /// Peer listening port reported to trackers (`None`: the first free port from a random
-    /// starting point in 49152..=65534). The port is bound for the lifetime of the engine.
+    /// Peer listening port reported to trackers. `None`: the port of earlier runs, kept in
+    /// `<data-dir>/state.json` (real clients keep one port across restarts); the first time, or if
+    /// it cannot be bound any more, the first free port from a random starting point in
+    /// 49152..=65534, which is then saved. An explicit port is not saved.
+    ///
+    /// The port is bound for the lifetime of the engine, for TCP and, when possible, for UDP
+    /// (UDP tracker traffic leaves from it, like libtorrent's and Transmission's).
     pub listen_port: Option<u16>,
     /// Discover external addresses when the profile's query uses `{ip}` / `{ipv6}`.
     pub ip_discovery: bool,
@@ -96,26 +103,41 @@ impl Default for EngineOptions {
     }
 }
 
-/// Builds the tracker transport of a session (replaced by fakes in tests).
-pub(crate) type AnnouncerFactory =
-    Arc<dyn Fn(Option<ProxyUrl>) -> Result<Arc<dyn Announcer>, TrackerError> + Send + Sync>;
+/// Builds the tracker transport of a session from its proxy and the engine's UDP endpoint.
+pub(crate) type AnnouncerFactory = Arc<
+    dyn Fn(Option<ProxyUrl>, Option<Arc<udp::Endpoint>>) -> Result<Arc<dyn Announcer>, TrackerError>
+        + Send
+        + Sync,
+>;
 
-fn real_announcers(options: &EngineOptions) -> AnnouncerFactory {
+/// How the engine reaches the outside world (replaced by fakes in tests).
+#[derive(Clone)]
+pub(crate) struct Backend {
+    pub(crate) announcers: AnnouncerFactory,
+    /// The global IPv6 address the OS would use to reach the Internet (`{ipv6}`).
+    pub(crate) local_ipv6: fn() -> Option<Ipv6Addr>,
+}
+
+fn real_backend(options: &EngineOptions) -> Backend {
     let (connect_timeout, request_timeout) = (options.connect_timeout, options.request_timeout);
     let udp = UdpSettings {
         base_timeout: options.udp_timeout,
         max_attempts: options.udp_max_attempts,
     };
-    Arc::new(move |proxy| {
-        let client = TrackerClient::new(TransportSettings {
-            proxy,
-            connect_timeout,
-            request_timeout,
-            udp,
-            extra_roots: Vec::new(),
-        })?;
-        Ok(Arc::new(client) as Arc<dyn Announcer>)
-    })
+    Backend {
+        announcers: Arc::new(move |proxy, udp_endpoint| {
+            let client = TrackerClient::new(TransportSettings {
+                proxy,
+                connect_timeout,
+                request_timeout,
+                udp,
+                udp_endpoint,
+                extra_roots: Vec::new(),
+            })?;
+            Ok(Arc::new(client) as Arc<dyn Announcer>)
+        }),
+        local_ipv6: net::local_global_ipv6,
+    }
 }
 
 /// Commands sent by handles to the actor.
@@ -139,25 +161,31 @@ pub(crate) enum Command {
 pub struct Engine;
 
 impl Engine {
-    /// Prepares the data directory ([`DataDir::ensure`]), loads the configuration, scans the
-    /// torrents directory, binds the peer port and spawns the engine. Seeding does not start
-    /// until [`EngineHandle::start`].
+    /// Takes the data directory's lock ([`InstanceLock`]), prepares the directory
+    /// ([`DataDir::ensure`]), loads the configuration, scans the torrents directory, binds the
+    /// peer port and spawns the engine. Seeding does not start until [`EngineHandle::start`].
+    ///
+    /// Fails with [`Error::Conflict`] if another engine, in this process or another one, runs on
+    /// the same data directory. The lock is held until the engine has shut down (it is released
+    /// before [`EngineHandle::shutdown`] returns) or its process exits.
     ///
     /// Must be called within a Tokio runtime.
+    ///
+    /// [`InstanceLock`]: crate::InstanceLock
     pub async fn spawn(data_dir: DataDir, options: EngineOptions) -> Result<EngineHandle> {
-        let factory = real_announcers(&options);
-        Self::spawn_with(data_dir, options, factory).await
+        let backend = real_backend(&options);
+        Self::spawn_with(data_dir, options, backend).await
     }
 
     pub(crate) async fn spawn_with(
         data_dir: DataDir,
         options: EngineOptions,
-        factory: AnnouncerFactory,
+        backend: Backend,
     ) -> Result<EngineHandle> {
         let (events, _) = broadcast::channel(options.event_capacity.max(16));
         let (commands, receiver) = mpsc::channel(64);
         let torrents_dir: Arc<Path> = Arc::from(data_dir.torrents_dir());
-        actor::Actor::spawn(data_dir, options, factory, events.clone(), receiver).await?;
+        actor::Actor::spawn(data_dir, options, backend, events.clone(), receiver).await?;
         Ok(EngineHandle {
             commands,
             events,
@@ -254,6 +282,7 @@ impl EngineHandle {
     }
 
     /// Graceful shutdown: stops seeding (with `stopped` announces) and terminates the engine.
+    /// Once it returns, the peer port and the data directory are free again.
     pub async fn shutdown(self) -> Result<()> {
         match self.request(Command::Shutdown).await {
             Err(Error::EngineStopped) => Ok(()),

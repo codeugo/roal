@@ -98,11 +98,34 @@ class AppStore {
     }
     this.phase = 'app';
     this.#connect();
+    this.#wireDesktop(transport);
     if (transport.getAppInfo) {
       transport
         .getAppInfo()
         .then((info) => (this.appInfo = info))
         .catch(() => {});
+    }
+  }
+
+  /** Desktop shell niceties: the native title bar follows the theme, Ctrl/Cmd+Q quits. */
+  #wireDesktop(transport: Transport): void {
+    if (transport.setWindowTheme) {
+      const setWindowTheme = transport.setWindowTheme.bind(transport);
+      $effect.root(() => {
+        $effect(() => {
+          const theme = prefs.theme;
+          setWindowTheme(theme === 'system' ? null : theme).catch(() => {});
+        });
+      });
+    }
+    if (transport.quit) {
+      const quit = transport.quit.bind(transport);
+      window.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'q') {
+          e.preventDefault();
+          quit().catch(() => {});
+        }
+      });
     }
   }
 

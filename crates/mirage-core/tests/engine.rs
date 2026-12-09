@@ -15,6 +15,8 @@ use tokio::sync::broadcast;
 
 /// What a mock tracker saw: (tracker kind, event, uploaded, info hash).
 type Log = Arc<Mutex<Vec<(&'static str, AnnounceEvent, u64, InfoHash)>>>;
+/// UDP announces: (peer port in the announce, source port of the datagram).
+type Ports = Arc<Mutex<Vec<(u16, u16)>>>;
 
 fn torrent(name: &str, size: u64, announce: &str) -> Vec<u8> {
     let pieces = size.div_ceil(16384).max(1);
@@ -93,7 +95,7 @@ async fn http_tracker(log: Log) -> u16 {
     port
 }
 
-async fn udp_tracker(log: Log) -> u16 {
+async fn udp_tracker(log: Log, ports: Ports) -> u16 {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let port = socket.local_addr().unwrap().port();
     tokio::spawn(async move {
@@ -120,6 +122,8 @@ async fn udp_tracker(log: Log) -> u16 {
                 };
                 let uploaded = u64::from_be_bytes(buf[72..80].try_into().unwrap());
                 let hash: [u8; 20] = buf[16..36].try_into().unwrap();
+                let peer_port = u16::from_be_bytes(buf[96..98].try_into().unwrap());
+                ports.lock().unwrap().push((peer_port, from.port()));
                 log.lock()
                     .unwrap()
                     .push(("udp", event, uploaded, InfoHash::new(hash)));
@@ -163,7 +167,8 @@ fn count(log: &Log, kind: &str, event: AnnounceEvent) -> usize {
 async fn full_engine_against_mock_trackers() {
     let log: Log = Arc::default();
     let http = http_tracker(Arc::clone(&log)).await;
-    let udp = udp_tracker(Arc::clone(&log)).await;
+    let ports: Ports = Arc::default();
+    let udp = udp_tracker(Arc::clone(&log), Arc::clone(&ports)).await;
 
     let dir = tempfile::tempdir().unwrap();
     let data = DataDir::new(dir.path());
@@ -195,7 +200,8 @@ async fn full_engine_against_mock_trackers() {
         locale: "en-US".into(),
     });
     options.ip_discovery = false;
-    options.listen_port = Some(0);
+    // The default: a random port free for TCP and UDP, saved in state.json.
+    options.listen_port = None;
     options.min_announce_interval = Duration::from_secs(1);
     options.stats_interval = Duration::from_millis(200);
     options.rescan_interval = Duration::from_secs(600);
@@ -333,4 +339,15 @@ async fn full_engine_against_mock_trackers() {
     );
 
     engine.shutdown().await.unwrap();
+
+    // UDP announces left from the peer port they report, which was saved for the next runs.
+    let state: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(data.state_file()).unwrap()).unwrap();
+    let saved = u16::try_from(state["peerPort"].as_u64().unwrap()).unwrap();
+    let ports = ports.lock().unwrap();
+    assert!(ports.len() >= 3, "{ports:?}");
+    assert!(
+        ports.iter().all(|&p| p == (saved, saved)),
+        "{ports:?} vs {saved}"
+    );
 }

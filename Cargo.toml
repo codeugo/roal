@@ -3,18 +3,19 @@ resolver = "3"
 # Every crate under `crates/` is a member: new crates are picked up without touching this list.
 members = ["crates/*"]
 # Crates built by a bare `cargo build` / `cargo test`. The desktop app is deliberately left out
-# (it needs system webview libraries). Add `crates/mirage-server` and `crates/mirage-cli` here
-# when they land.
-default-members = ["crates/mirage-core"]
+# (it needs system webview libraries).
+default-members = ["crates/mirage-core", "crates/mirage-server", "crates/mirage-cli"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.88"
+# 1.89: the single-engine-per-data-directory lock uses `File::try_lock`.
+rust-version = "1.89"
 license = "Apache-2.0"
 
 [workspace.dependencies]
 mirage-core = { path = "crates/mirage-core", version = "0.1.0" }
+mirage-server = { path = "crates/mirage-server", version = "0.1.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -1,4 +1,14 @@
-import type { ApiErrorBody, AppInfo, Config, ErrorCode, Snapshot, StreamMessage, Torrent } from './types';
+import type {
+  ApiErrorBody,
+  AppInfo,
+  Config,
+  DesktopSettings,
+  ErrorCode,
+  Snapshot,
+  StreamMessage,
+  Torrent,
+  WindowTheme,
+} from './types';
 
 export type TransportKind = 'http' | 'tauri' | 'mock';
 
@@ -87,6 +97,12 @@ export interface Transport {
   openDataDir?(): Promise<void>;
   getAppInfo?(): Promise<AppInfo>;
   listenNativeDrop?(handlers: NativeDropHandlers): Promise<() => void>;
+  getDesktopSettings?(): Promise<DesktopSettings>;
+  setDesktopSettings?(settings: DesktopSettings): Promise<DesktopSettings>;
+  /** Native title bar theme (`null`: follow the OS, which also drives `prefers-color-scheme`). */
+  setWindowTheme?(theme: WindowTheme | null): Promise<void>;
+  /** Quits the desktop app gracefully (Ctrl/Cmd+Q). */
+  quit?(): Promise<void>;
 }
 
 export type AddTorrentResult =

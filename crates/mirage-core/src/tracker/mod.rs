@@ -108,6 +108,21 @@ pub(crate) enum TrackerError {
     UdpThroughProxy,
 }
 
+impl TrackerError {
+    /// Whether the announce may have reached the tracker (and registered us) despite the error:
+    /// `false` only when the request was certainly never delivered, or was refused.
+    pub(crate) fn may_have_reached(&self) -> bool {
+        !matches!(
+            self,
+            Self::Connect(_)
+                | Self::Tls(_)
+                | Self::Proxy(_)
+                | Self::UdpThroughProxy
+                | Self::Failure(_)
+        )
+    }
+}
+
 /// A boxed, `'static` future.
 pub(crate) type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
@@ -135,6 +150,8 @@ pub(crate) struct TransportSettings {
     pub(crate) connect_timeout: Duration,
     pub(crate) request_timeout: Duration,
     pub(crate) udp: udp::UdpSettings,
+    /// The engine's UDP sockets on the peer port (`None`: one ephemeral socket per announce).
+    pub(crate) udp_endpoint: Option<Arc<udp::Endpoint>>,
     pub(crate) extra_roots: Vec<CertificateDer<'static>>,
 }
 
@@ -150,6 +167,7 @@ struct Inner {
     request_timeout: Duration,
     udp: udp::UdpSettings,
     udp_connections: udp::ConnectionCache,
+    udp_endpoint: Option<Arc<udp::Endpoint>>,
 }
 
 impl TrackerClient {
@@ -161,6 +179,7 @@ impl TrackerClient {
                 request_timeout: settings.request_timeout,
                 udp: settings.udp,
                 udp_connections: udp::ConnectionCache::default(),
+                udp_endpoint: settings.udp_endpoint,
             }),
         })
     }
@@ -172,7 +191,13 @@ impl Inner {
             if self.connector.proxy().is_some() {
                 return Err(TrackerError::UdpThroughProxy);
             }
-            return udp::announce(&request, self.udp, &self.udp_connections).await;
+            return udp::announce(
+                &request,
+                self.udp,
+                &self.udp_connections,
+                self.udp_endpoint.as_deref(),
+            )
+            .await;
         }
         let query = request.query();
         let url = request

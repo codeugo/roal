@@ -1,9 +1,9 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { app } from '../state/app.svelte';
-  import type { Config } from '../api';
+  import { ApiError, type Config, type DesktopSettings } from '../api';
   import { sameConfig, toForm, validateConfig, type ConfigForm } from '../validation';
-  import { i18n, LOCALES, t } from '../i18n/index.svelte';
+  import { i18n, LOCALES, t, type MessageKey } from '../i18n/index.svelte';
   import { prefs, type ThemePref } from '../prefs.svelte';
   import { toasts } from '../toasts.svelte';
   import { isLocale } from '../i18n/dict';
@@ -102,6 +102,40 @@
       serverError = (error as Error).message;
     } finally {
       saving = false;
+    }
+  }
+
+  // Desktop app only: shell settings, applied immediately (not part of the config form).
+  const DESKTOP_TOGGLES: { key: keyof DesktopSettings; label: MessageKey; hint: MessageKey }[] = [
+    { key: 'launchAtLogin', label: 'settings.launchAtLogin', hint: 'settings.launchAtLoginHint' },
+    { key: 'startMinimized', label: 'settings.startMinimized', hint: 'settings.startMinimizedHint' },
+    { key: 'seedOnLaunch', label: 'settings.seedOnLaunch', hint: 'settings.seedOnLaunchHint' },
+  ];
+  let desktop = $state<DesktopSettings | null>(null);
+  let desktopSaving = $state(false);
+
+  // Re-read on every opening: the OS-level login item can change outside the app.
+  $effect(() => {
+    const transport = app.transport;
+    if (!open || !transport?.getDesktopSettings) return;
+    transport
+      .getDesktopSettings()
+      .then((settings) => (desktop = settings))
+      .catch((error: unknown) =>
+        toasts.push('error', t('settings.desktopFailed', { message: ApiError.from(error).message })),
+      );
+  });
+
+  async function setDesktop(key: keyof DesktopSettings, value: boolean) {
+    const transport = app.transport;
+    if (!desktop || !transport?.setDesktopSettings) return;
+    desktopSaving = true;
+    try {
+      desktop = await transport.setDesktopSettings({ ...desktop, [key]: value });
+    } catch (error) {
+      toasts.push('error', t('settings.desktopFailed', { message: ApiError.from(error).message }));
+    } finally {
+      desktopSaving = false;
     }
   }
 
@@ -349,6 +383,30 @@
           </select>
         </div>
       </section>
+
+      {#if app.transport?.getDesktopSettings}
+        <section class="section">
+          <div class="section-head">
+            <h3>{t('settings.desktop')}</h3>
+            <p>{t('settings.desktopHint')}</p>
+          </div>
+          {#each DESKTOP_TOGGLES as item (item.key)}
+            <div class="toggle-row">
+              <div>
+                <span class="field-label" id="desktop-{item.key}-label">{t(item.label)}</span>
+                <p class="field-hint" id="desktop-{item.key}-hint">{t(item.hint)}</p>
+              </div>
+              <Switch
+                checked={desktop?.[item.key] ?? false}
+                disabled={!desktop || desktopSaving}
+                labelledBy="desktop-{item.key}-label"
+                describedBy="desktop-{item.key}-hint"
+                onChange={(v) => setDesktop(item.key, v)}
+              />
+            </div>
+          {/each}
+        </section>
+      {/if}
 
       <section class="section about">
         <div class="section-head">

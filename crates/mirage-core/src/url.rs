@@ -72,11 +72,6 @@ impl Host {
         Ok(Self::Domain(trimmed.to_ascii_lowercase()))
     }
 
-    /// The host as it appears in a URL authority (IPv6 literals bracketed).
-    pub(crate) fn to_url_string(&self) -> String {
-        self.to_string()
-    }
-
     /// The host as needed for DNS resolution / socket APIs (IPv6 without brackets).
     pub(crate) fn to_connect_string(&self) -> String {
         match self {
@@ -119,6 +114,8 @@ pub(crate) enum UrlError {
 pub(crate) struct TrackerUrl {
     scheme: Scheme,
     host: Host,
+    /// The host as spelled in the URL (case kept), for the `Host` header.
+    host_text: String,
     port: u16,
     /// Path and query exactly as given (minus the fragment), always starting with `/`.
     target: String,
@@ -139,7 +136,7 @@ impl TrackerUrl {
         if authority.contains('@') {
             return Err(UrlError::UnexpectedCredentials);
         }
-        let (host, port) = split_host_port(authority)?;
+        let (host, host_text, port) = split_host_port(authority)?;
         let port = match port {
             Some(port) => port,
             None if scheme == Scheme::Udp => return Err(UrlError::InvalidPort),
@@ -154,6 +151,7 @@ impl TrackerUrl {
         Ok(Self {
             scheme,
             host,
+            host_text: host_text.to_owned(),
             port,
             target,
         })
@@ -180,17 +178,14 @@ impl TrackerUrl {
         matches!(self.scheme, Scheme::Http | Scheme::Https)
     }
 
-    /// The request target with `query` appended (`?query`, or `&query` when the announce URL
-    /// already carries a query such as a passkey).
+    /// The request target with `query` appended: `?query`, or `&query` whenever the announce URL
+    /// already has a query, even an empty one or one ending with `&` (`/a?` gives `/a?&query`),
+    /// like JOAL, libtorrent and Transmission.
     pub(crate) fn target_with_query(&self, query: &str) -> String {
         let mut target = String::with_capacity(self.target.len() + query.len() + 1);
         target.push_str(&self.target);
         if !query.is_empty() {
-            match self.target.find('?') {
-                None => target.push('?'),
-                Some(_) if self.target.ends_with(['?', '&']) => {}
-                Some(_) => target.push('&'),
-            }
+            target.push(if self.target.contains('?') { '&' } else { '?' });
             target.push_str(query);
         }
         target
@@ -201,18 +196,19 @@ impl TrackerUrl {
         Self {
             scheme: self.scheme,
             host: self.host.clone(),
+            host_text: self.host_text.clone(),
             port: self.port,
             target,
         }
     }
 
-    /// `host` or `host:port` when the port is not the scheme default: what real clients send in
-    /// the `Host` header.
+    /// `host` or `host:port` when the port is not the scheme default, with the host spelled as in
+    /// the announce URL: what real clients (JOAL, libtorrent, curl) send in the `Host` header.
     pub(crate) fn host_header(&self) -> String {
         if self.port == self.scheme.default_port() {
-            self.host.to_url_string()
+            self.host_text.clone()
         } else {
-            format!("{}:{}", self.host, self.port)
+            format!("{}:{}", self.host_text, self.port)
         }
     }
 
@@ -248,7 +244,8 @@ impl fmt::Display for TrackerUrl {
     }
 }
 
-fn split_host_port(authority: &str) -> Result<(Host, Option<u16>), UrlError> {
+/// The host, its spelling in `authority`, and the port if any.
+fn split_host_port(authority: &str) -> Result<(Host, &str, Option<u16>), UrlError> {
     let (host_text, port_text) = if authority.starts_with('[') {
         let end = authority.find(']').ok_or(UrlError::InvalidHost)?;
         let (host, rest) = authority.split_at(end + 1);
@@ -278,7 +275,7 @@ fn split_host_port(authority: &str) -> Result<(Host, Option<u16>), UrlError> {
             }
         }
     };
-    Ok((host, port))
+    Ok((host, host_text, port))
 }
 
 /// Copies `tail` into `out`, percent-encoding bytes that cannot appear in a request target
@@ -355,7 +352,7 @@ impl ProxyUrl {
             }
             None => (None, rest),
         };
-        let (host, port) = split_host_port(authority)?;
+        let (host, _, port) = split_host_port(authority)?;
         Ok(Self {
             kind,
             host,
@@ -400,7 +397,22 @@ mod tests {
         assert_eq!(url.host(), &Host::Domain("tracker.example.org".into()));
         assert_eq!(url.port(), 443);
         assert_eq!(url.target(), "/an%6Eounce.php?passkey=AbC&x=1");
-        assert_eq!(url.host_header(), "tracker.example.org");
+        // Resolution uses the normalised name; the `Host` header keeps the spelling.
+        assert_eq!(url.host().to_connect_string(), "tracker.example.org");
+        assert_eq!(url.host_header(), "Tracker.Example.org");
+        assert_eq!(
+            url.to_string(),
+            "https://Tracker.Example.org/an%6Eounce.php?passkey=AbC&x=1"
+        );
+        let moved = url.with_target("/x".into());
+        assert_eq!(moved.host_header(), "Tracker.Example.org");
+        let url = TrackerUrl::parse("http://T.Example:8080/a").unwrap();
+        assert_eq!(url.host_header(), "T.Example:8080");
+        assert_eq!(
+            url.join("/b").unwrap().host_header(),
+            "T.Example:8080",
+            "kept across redirects"
+        );
 
         let url = TrackerUrl::parse("http://10.0.0.1:6969?a=b").unwrap();
         assert_eq!(url.target(), "/?a=b");
@@ -410,6 +422,22 @@ mod tests {
         assert_eq!(url.host(), &Host::V6("2001:db8::1".parse().unwrap()));
         assert_eq!(url.host_header(), "[2001:db8::1]:1337");
         assert_eq!(url.to_string(), "udp://[2001:db8::1]:1337/announce");
+    }
+
+    #[test]
+    fn query_separator_matches_real_clients() {
+        let target = |url: &str| TrackerUrl::parse(url).unwrap().target_with_query("X=1");
+        assert_eq!(target("http://t/announce"), "/announce?X=1");
+        assert_eq!(target("http://t/announce?pk=1"), "/announce?pk=1&X=1");
+        // Like JOAL / libtorrent / Transmission: `&` whenever the URL has a `?`.
+        assert_eq!(target("http://t/announce?"), "/announce?&X=1");
+        assert_eq!(target("http://t/a?pk=1&"), "/a?pk=1&&X=1");
+        assert_eq!(
+            TrackerUrl::parse("http://t/a?pk=1")
+                .unwrap()
+                .target_with_query(""),
+            "/a?pk=1"
+        );
     }
 
     #[test]
