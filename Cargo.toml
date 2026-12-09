@@ -2,8 +2,9 @@
 resolver = "3"
 # Every crate under `crates/` is a member: new crates are picked up without touching this list.
 members = ["crates/*"]
-# Crates built by a bare `cargo build` / `cargo test`. The desktop app is deliberately left out
-# (it needs system webview libraries).
+# Crates built by a bare `cargo build` / `cargo test`. The desktop app is deliberately left out:
+# it builds wxWidgets from source (a C++ toolchain, CMake, libclang and, on Linux, the GTK 3
+# development packages).
 default-members = ["crates/mirage-core", "crates/mirage-server", "crates/mirage-cli"]
 
 [workspace.package]

@@ -1,36 +1,71 @@
-//! # Mirage desktop
+//! Mirage desktop application: a native window (menu bar, toolbar, torrent list, status bar)
+//! and a tray icon around the in-process `mirage-core` engine.
 //!
-//! The native desktop application of Mirage (Tauri v2). The `mirage-core` engine runs
-//! in-process on Tauri's async runtime; the shared Svelte UI (`web/`) talks to it over Tauri IPC
-//! (see `commands` and `events`). Around it: a tray icon that keeps seeding while the window is
-//! closed, single-instance handling, `.torrent` file association, OS drag-and-drop, launch at
-//! login, window state persistence and a graceful shutdown that sends the `stopped` announces.
+//! Start-up order:
 //!
-//! Module map:
-//! - [`app`]: wires the Tauri builder (plugins, commands, event handlers);
-//! - [`lifecycle`]: startup (data dir, engine, window, tray), quit and graceful shutdown;
-//! - [`commands`] / [`error`]: the IPC commands and their `{code, message}` rejections;
-//! - [`events`]: engine events → the `mirage://event` webview event;
-//! - [`tray`], [`window`]: native shell; [`torrents`]: adding `.torrent` files from paths;
-//! - [`settings`]: desktop-only preferences; [`cli`]: launch arguments; [`logging`];
-//!   [`notify`]: native notifications; [`state`]: the managed application state.
+//! 1. parse the launch arguments ([`cli`]), pick the UI language ([`i18n`]), start logging;
+//! 2. become the single instance, or hand the arguments to the running one and exit
+//!    ([`instance`]); `--quit` with no instance running exits at once;
+//! 3. start the toolkit, the engine and the window ([`ui`]).
+//!
+//! Exit status: 0 after a normal quit, 1 when the engine cannot start (a dialog says why).
 
+// Release builds are GUI programs on Windows: no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod app;
+mod autostart;
+mod bridge;
 mod cli;
-mod commands;
-mod error;
-mod events;
+mod clients;
+mod format;
+mod i18n;
+mod instance;
 mod lifecycle;
 mod logging;
-mod notify;
+mod model;
+mod paths;
 mod settings;
-mod state;
+mod settings_form;
 mod torrents;
-mod tray;
-mod window;
+mod ui;
 
-fn main() {
-    app::run();
+use std::process::ExitCode;
+
+fn main() -> ExitCode {
+    let args = cli::LaunchArgs::from_env();
+    i18n::init(i18n::Lang::detect());
+    logging::init(paths::log_dir().as_deref());
+    tracing::info!(version = env!("CARGO_PKG_VERSION"), "Mirage desktop");
+
+    let server = match paths::state_dir() {
+        Some(dir) => {
+            let request = instance::Request {
+                cwd: std::env::current_dir().unwrap_or_default(),
+                args: std::env::args_os()
+                    .skip(1)
+                    .map(|arg| arg.to_string_lossy().into_owned())
+                    .collect(),
+            };
+            match instance::acquire(&dir, &request) {
+                Ok(instance::Acquired::Forwarded) => {
+                    tracing::info!("handed over to the running instance");
+                    return ExitCode::SUCCESS;
+                }
+                Ok(instance::Acquired::Primary(server)) => Some(server),
+                Err(error) => {
+                    tracing::warn!(%error, "single-instance setup failed; continuing alone");
+                    None
+                }
+            }
+        }
+        None => None,
+    };
+    if args.quit {
+        tracing::info!("--quit: no instance is running");
+        return ExitCode::SUCCESS;
+    }
+
+    // Start-up failures exit with status 1 from inside (see `ui::run`).
+    ui::run(args, server);
+    ExitCode::SUCCESS
 }

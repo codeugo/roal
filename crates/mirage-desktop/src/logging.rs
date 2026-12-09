@@ -22,6 +22,7 @@ pub(crate) fn init(log_dir: Option<&Path>) {
         .unwrap_or_else(|| EnvFilter::new("info"));
 
     let file = log_dir.and_then(|dir| {
+        std::fs::create_dir_all(dir).ok()?;
         RollingFileAppender::builder()
             .rotation(Rotation::DAILY)
             .filename_prefix("mirage")

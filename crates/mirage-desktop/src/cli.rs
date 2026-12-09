@@ -1,8 +1,8 @@
 //! Launch arguments.
 //!
 //! The desktop app is started by the user, by the OS (file association, "Open with", launch at
-//! login) or by a second launch that the single-instance plugin forwards to the running
-//! instance. All of them go through [`LaunchArgs::parse`]:
+//! login) or by a second launch that forwards its arguments to the running instance (see
+//! [`crate::instance`]). All of them go through [`LaunchArgs::parse`]:
 //!
 //! ```text
 //! mirage-desktop [--data-dir <dir>] [--quit] [--] [<file.torrent> | file:///…/x.torrent]...
@@ -91,7 +91,7 @@ pub(crate) fn resolve_data_dir(
 pub(crate) fn torrent_path(arg: &OsStr, cwd: &Path) -> Option<PathBuf> {
     let text = arg.to_string_lossy();
     let path = if text.starts_with("file://") {
-        tauri::Url::parse(&text).ok()?.to_file_path().ok()?
+        url::Url::parse(&text).ok()?.to_file_path().ok()?
     } else {
         absolute(Path::new(arg), cwd)
     };
@@ -109,6 +109,20 @@ fn absolute(path: &Path, cwd: &Path) -> PathBuf {
         path.to_path_buf()
     } else {
         cwd.join(path)
+    }
+}
+
+/// Arguments of the launch-at-login entry: `--data-dir <dir>` when this instance does not use
+/// the platform default data directory (because of `--data-dir` or `MIRAGE_DATA_DIR`), so that
+/// the app started at login seeds the same library.
+pub(crate) fn autostart_args(data_dir: &Path, platform_default: Option<&Path>) -> Vec<String> {
+    if Some(data_dir) == platform_default {
+        Vec::new()
+    } else {
+        vec![
+            "--data-dir".to_owned(),
+            data_dir.to_string_lossy().into_owned(),
+        ]
     }
 }
 
@@ -203,5 +217,22 @@ mod tests {
             Some(PathBuf::from("default"))
         );
         assert_eq!(resolve_data_dir(None, || None), None);
+    }
+
+    /// Regression: the launch-at-login entry dropped `--data-dir`, so the app started at login
+    /// seeded another (the default) library.
+    #[test]
+    fn autostart_keeps_a_custom_data_dir() {
+        let default = Path::new("/home/me/.config/mirage");
+        let none: [&str; 0] = [];
+        assert_eq!(autostart_args(default, Some(default)), none);
+        assert_eq!(
+            autostart_args(Path::new("/srv/joal conf"), Some(default)),
+            ["--data-dir", "/srv/joal conf"]
+        );
+        assert_eq!(
+            autostart_args(Path::new("/srv/conf"), None),
+            ["--data-dir", "/srv/conf"]
+        );
     }
 }

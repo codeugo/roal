@@ -8,7 +8,8 @@ name: Release
 # - prepare: checks that the tag matches the workspace version; decides whether to publish.
 # - web: builds the SPA once; every build leg embeds that exact web/dist.
 # - build: per OS, the `mirage` CLI archives and the desktop installers (one runner per OS, so
-#   dependencies are compiled once per platform).
+#   dependencies are compiled once per platform). The desktop app is native (wxWidgets, built
+#   from source by wxdragon-sys) and packaged by cargo-packager (+ cargo-generate-rpm): no Node.
 # - publish: SHA256SUMS, multi-arch container image (from the musl binaries, no QEMU), GitHub
 #   Release. Nothing is published unless every leg succeeded.
 #
@@ -44,6 +45,9 @@ env:
   # Zig drives the Linux musl cross-compilation (cargo-zigbuild); 0.17.0 is in cargo-zigbuild's
   # CI matrix, including rustls/ring builds for aarch64.
   ZIG_VERSION: "0.17.0"
+  # Desktop packaging tools (cargo-packager has no RPM output).
+  CARGO_PACKAGER_VERSION: "0.11.8"
+  CARGO_GENERATE_RPM_VERSION: "0.21.1"
 
 jobs:
   prepare:
@@ -164,6 +168,10 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
       CLI_TARGETS: ${{ matrix.cli-targets }}
+      # The wxWidgets source and C++ builds of the desktop app live outside target/ (rust-cache
+      # only keeps target/*/{build,deps,.fingerprint}) and have a cache of their own.
+      WX_ROOT: ${{ github.workspace }}/.wx
+      WXWIDGETS_DIR: ${{ github.workspace }}/.wx/src
     steps:
       - uses: actions/checkout@v7
 
@@ -171,14 +179,6 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      # Only for the Tauri CLI (a devDependency of web/); the SPA itself comes from the artifact.
-      - run: npm ci --prefix web --no-audit --no-fund
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -190,13 +190,17 @@ jobs:
           # manual dry run on main warms the cache for the next tagged release).
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      # wxWidgets (GTK 3) for the desktop app, kept in sync with the desktop job of ci.yml; file and
+      # qemu-user-static check the CLI binaries.
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
-            build-essential curl wget file patchelf qemu-user-static
+            build-essential cmake ninja-build pkg-config clang libclang-dev \
+            libgtk-3-dev libayatana-appindicator3-dev libxtst-dev libsm-dev libxkbcommon-dev \
+            libwayland-dev libgl-dev libegl-dev libpng-dev libjpeg-dev libtiff-dev libexpat1-dev \
+            zlib1g-dev file qemu-user-static
       - if: runner.os == 'Linux'
         uses: mlugg/setup-zig@v2
         with:
@@ -266,31 +270,101 @@ jobs:
           ls -l dist
 
       # ------------------------------------------------------------ Desktop
+      - if: runner.os == 'Linux'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@${{ env.CARGO_PACKAGER_VERSION }},cargo-generate-rpm@${{ env.CARGO_GENERATE_RPM_VERSION }}
+      - if: runner.os != 'Linux'
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@${{ env.CARGO_PACKAGER_VERSION }}
+      # wxdragon-sys builds wxWidgets with CMake + Ninja and MSVC: put cl.exe & co. on the PATH.
+      - if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - id: wx-key
+        name: wxWidgets cache key
+        run: |
+          version=$(awk '$0 == "name = \"wxdragon-sys\"" { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
+          echo "key=wx-$RUNNER_OS-release-$version" >> "$GITHUB_OUTPUT"
+      - id: wx-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .wx
+          key: ${{ steps.wx-key.outputs.key }}
+      # Without its C++ build, a wxdragon-sys build script that cargo still deems fresh (from
+      # rust-cache) would leave the link step without the wxWidgets libraries: make it run again.
+      - name: Rebuild wxWidgets if its cache is missing
+        if: steps.wx-cache.outputs.cache-hit != 'true'
+        run: |
+          if [ -d target ]; then
+            find target -maxdepth 4 -type d \( -path '*/build/wxdragon-sys-*' -o -path '*/.fingerprint/wxdragon-sys-*' \) -prune -exec rm -rf {} +
+          fi
+
       - name: Build the desktop app
+        env:
+          # Self-contained Windows executable, as the CLI (and sharing its dependency builds).
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+          # Matches minimum-system-version in crates/mirage-desktop/Cargo.toml (wxWidgets too).
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          build() { # <target>: one C++ build directory per target
+            WXWIDGETS_BUILD_DIR="$WX_ROOT/$1/build" WXDRAGON_SYS_BUILD_DIR="$WX_ROOT/$1/wrapper" \
+              cargo build --release --locked -p mirage-desktop --target "$1"
+          }
+          case "$RUNNER_OS" in
+            Linux) build x86_64-unknown-linux-gnu ;;
+            macOS)
+              build aarch64-apple-darwin
+              build x86_64-apple-darwin
+              mkdir -p target/universal-apple-darwin/release
+              lipo -create -output target/universal-apple-darwin/release/mirage-desktop \
+                target/aarch64-apple-darwin/release/mirage-desktop \
+                target/x86_64-apple-darwin/release/mirage-desktop
+              lipo -archs target/universal-apple-darwin/release/mirage-desktop
+              ;;
+            Windows) build x86_64-pc-windows-msvc ;;
+          esac
+
+      - name: Package the desktop app
         env:
           # linuxdeploy (AppImage) is itself an AppImage: run it without FUSE, and do not let its
           # old `strip` choke on binaries produced by the current toolchain.
           APPIMAGE_EXTRACT_AND_RUN: "1"
           NO_STRIP: "true"
         run: |
-          # Bundle the web/dist downloaded above instead of letting Tauri rebuild it.
-          cfg="$RUNNER_TEMP/tauri-release.json"
-          if command -v cygpath >/dev/null; then cfg=$(cygpath -m "$cfg"); fi
-          echo '{"build":{"beforeBuildCommand":null}}' > "$cfg"
-          rm -rf target/release/bundle target/universal-apple-darwin/release/bundle
+          rm -rf target/packages target/x86_64-unknown-linux-gnu/generate-rpm
+          package() { # <target> <formats>
+            cargo packager --release -p mirage-desktop --target "$1" -f "$2"
+          }
           case "$RUNNER_OS" in
-            Linux) tauri_args=(--bundles "deb,rpm,appimage") ;;
-            macOS) tauri_args=(--target universal-apple-darwin --bundles "app,dmg") ;;
+            Linux)
+              package x86_64-unknown-linux-gnu deb,appimage
+              cargo generate-rpm -p crates/mirage-desktop --target x86_64-unknown-linux-gnu
+              # The .deb's dependencies must resolve on the distribution it is built on.
+              sudo apt-get install -y --no-install-recommends ./target/packages/*.deb
+              dpkg -L mirage-desktop | grep -E '^/usr/(bin/mirage-desktop|share/applications/mirage-desktop\.desktop)$'
+              ;;
+            macOS) package universal-apple-darwin app,dmg ;;
             Windows)
               # WiX (MSI) only accepts numeric versions: pre-releases ship the NSIS installer only.
               if [ "$PRERELEASE" = true ]; then
-                tauri_args=(--bundles nsis)
+                package x86_64-pc-windows-msvc nsis
               else
-                tauri_args=(--bundles "nsis,msi")
+                package x86_64-pc-windows-msvc nsis,wix
               fi
               ;;
           esac
-          npm --prefix web run tauri -- build --config "$cfg" "${tauri_args[@]}" -- --locked
+
+      # Libraries only: the object files are rebuilt on demand if the build script ever reruns.
+      - name: Trim the wxWidgets build for its cache
+        if: github.ref == 'refs/heads/main' && steps.wx-cache.outputs.cache-hit != 'true'
+        run: find .wx -type f \( -name '*.o' -o -name '*.obj' -o -name '*.gch' -o -name '*.pch' -o -name '*.pdb' \) -delete
+      - if: github.ref == 'refs/heads/main' && steps.wx-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .wx
+          key: ${{ steps.wx-key.outputs.key }}
 
       - name: Collect the desktop bundles
         run: |
@@ -307,17 +381,17 @@ jobs:
           base="mirage-desktop-$VERSION"
           case "$RUNNER_OS" in
             Linux)
-              take 'target/release/bundle/deb/*.deb' "$base-linux-amd64.deb"
-              take 'target/release/bundle/rpm/*.rpm' "$base-linux-x86_64.rpm"
-              take 'target/release/bundle/appimage/*.AppImage' "$base-linux-amd64.AppImage"
+              take 'target/packages/*.deb' "$base-linux-amd64.deb"
+              take 'target/x86_64-unknown-linux-gnu/generate-rpm/*.rpm' "$base-linux-x86_64.rpm"
+              take 'target/packages/*.AppImage' "$base-linux-amd64.AppImage"
               ;;
             macOS)
-              take 'target/universal-apple-darwin/release/bundle/dmg/*.dmg' "$base-macos-universal.dmg"
+              take 'target/packages/*.dmg' "$base-macos-universal.dmg"
               ;;
             Windows)
-              take 'target/release/bundle/nsis/*-setup.exe' "$base-windows-x64-setup.exe"
+              take 'target/packages/*-setup.exe' "$base-windows-x64-setup.exe"
               if [ "$PRERELEASE" != true ]; then
-                take 'target/release/bundle/msi/*.msi' "$base-windows-x64.msi"
+                take 'target/packages/*.msi' "$base-windows-x64.msi"
               fi
               ;;
           esac

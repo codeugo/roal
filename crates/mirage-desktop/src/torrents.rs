@@ -1,74 +1,80 @@
-//! Adding `.torrent` files given by path: OS drag-and-drop onto the window (through the
-//! `add_torrent_paths` command), launch arguments, single-instance forwarding and the macOS
-//! "open file" event.
+//! Reading `.torrent` files given by path: the file dialog, drag-and-drop onto the window,
+//! launch arguments, second launches and the macOS "open file" event.
 //!
-//! The webview can name any path, so reading is restricted to regular files with a `.torrent`
-//! extension and at most [`MAX_TORRENT_FILE_SIZE`] bytes: the command cannot be turned into a
-//! general file reader.
+//! Paths can come from other programs (a second launch, a drop), so reading is restricted to
+//! regular files with a `.torrent` extension, at most [`MAX_TORRENT_FILE_SIZE`] bytes, on a
+//! local drive: this cannot be turned into a general file reader nor into an NTLM leak.
 
-use std::path::{Path, PathBuf};
+use std::fmt;
+use std::path::Path;
 
 use mirage_core::metainfo::MAX_TORRENT_FILE_SIZE;
-use mirage_core::model::Torrent;
-use mirage_core::{EngineHandle, ErrorCode};
-use tauri::{AppHandle, Manager};
 
 use crate::cli::is_torrent_file_name;
-use crate::error::{CommandError, CommandResult};
-use crate::lifecycle::PendingOpens;
-use crate::state::AppState;
-use crate::{notify, window};
+use crate::i18n::Strings;
 
-/// Reads a `.torrent` file and hands it to the engine (which validates and copies it into the
-/// torrents directory).
-pub(crate) async fn add_path(engine: &EngineHandle, path: &Path) -> CommandResult<Torrent> {
-    let (name, bytes) = read_torrent_file(path).await?;
-    Ok(engine.add_torrent(&name, bytes).await?)
+/// Why a `.torrent` file could not be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ReadError {
+    /// The name does not end in `.torrent`.
+    NotTorrent,
+    /// A network or device path (Windows), or a relative path.
+    NetworkPath,
+    /// No such file.
+    NotFound,
+    /// A directory or another non-file.
+    NotAFile,
+    /// Larger than [`MAX_TORRENT_FILE_SIZE`].
+    TooLarge,
+    /// Another I/O error.
+    Io(String),
+}
+
+impl ReadError {
+    /// The message shown to the user.
+    pub(crate) fn message(&self, s: &Strings) -> String {
+        match self {
+            Self::NotTorrent => s.err_not_torrent.to_owned(),
+            Self::NetworkPath => s.err_network_path.to_owned(),
+            Self::NotFound => s.err_not_found.to_owned(),
+            Self::NotAFile => s.err_not_a_file.to_owned(),
+            Self::TooLarge => s.err_too_large.to_owned(),
+            Self::Io(error) => format!("{}: {error}", s.err_read),
+        }
+    }
+}
+
+impl fmt::Display for ReadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.message(crate::i18n::strings(crate::i18n::Lang::En)))
+    }
 }
 
 /// Reads `path` after checking that it is a reasonably sized regular `.torrent` file. Returns
 /// the file name (a hint for the engine) and the content.
-pub(crate) async fn read_torrent_file(path: &Path) -> CommandResult<(String, Vec<u8>)> {
-    let display = path.display();
+pub(crate) async fn read_torrent_file(path: &Path) -> Result<(String, Vec<u8>), ReadError> {
     if !is_torrent_file_name(path) {
-        return Err(CommandError::new(
-            ErrorCode::InvalidTorrent,
-            format!("{display} is not a .torrent file"),
-        ));
+        return Err(ReadError::NotTorrent);
     }
     if is_network_path(path) {
-        return Err(CommandError::new(
-            ErrorCode::InvalidTorrent,
-            format!("{display} is on a network share: copy it to this computer first"),
-        ));
+        return Err(ReadError::NetworkPath);
     }
     let metadata = tokio::fs::metadata(path)
         .await
         .map_err(|error| match error.kind() {
-            std::io::ErrorKind::NotFound => {
-                CommandError::new(ErrorCode::NotFound, format!("{display} not found"))
-            }
-            _ => CommandError::internal(format!("cannot read {display}: {error}")),
+            std::io::ErrorKind::NotFound => ReadError::NotFound,
+            _ => ReadError::Io(error.to_string()),
         })?;
     if !metadata.is_file() {
-        return Err(CommandError::new(
-            ErrorCode::InvalidTorrent,
-            format!("{display} is not a file"),
-        ));
+        return Err(ReadError::NotAFile);
     }
     let limit = u64::try_from(MAX_TORRENT_FILE_SIZE).unwrap_or(u64::MAX);
     if metadata.len() > limit {
-        return Err(CommandError::new(
-            ErrorCode::PayloadTooLarge,
-            format!(
-                "{display} is {} bytes, more than the limit of {MAX_TORRENT_FILE_SIZE} bytes",
-                metadata.len()
-            ),
-        ));
+        return Err(ReadError::TooLarge);
     }
     let bytes = tokio::fs::read(path)
         .await
-        .map_err(|error| CommandError::internal(format!("cannot read {display}: {error}")))?;
+        .map_err(|error| ReadError::Io(error.to_string()))?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -79,9 +85,9 @@ pub(crate) async fn read_torrent_file(path: &Path) -> CommandResult<(String, Vec
 /// Whether `path` is anything but an absolute path on a drive letter: a network location
 /// (`\\server\share\…`, `\\?\UNC\…`), a device namespace path (`\\.\…`, `\\?\GLOBALROOT\…`) or a
 /// relative path. Merely opening a network path makes Windows connect to the server and
-/// authenticate with the user's credentials (NTLM), which a page in the webview could abuse to
-/// leak them; relative paths depend on the working directory. (A network share mapped to a drive
-/// letter is not detected: the user mapped it.)
+/// authenticate with the user's credentials (NTLM), which a crafted drop or second launch could
+/// abuse to leak them; relative paths depend on the working directory. (A network share mapped
+/// to a drive letter is not detected: the user mapped it.)
 fn is_network_path(path: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -101,38 +107,12 @@ fn is_network_path(path: &Path) -> bool {
     }
 }
 
-/// Adds files the OS asked us to open (double-click, "Open with", second launch), then brings
-/// the window up so the user sees the result. Failures are reported as native notifications:
-/// the window may not be loaded yet when this runs at launch.
-pub(crate) fn open_from_os(app: &AppHandle, paths: Vec<PathBuf>) {
-    if paths.is_empty() {
-        return;
-    }
-    let Some(engine) = app.try_state::<AppState>().map(|s| s.engine.clone()) else {
-        // Not started yet: `lifecycle::setup` picks these up.
-        app.state::<PendingOpens>().push(paths);
-        return;
-    };
-    window::show(app);
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        for path in paths {
-            match add_path(&engine, &path).await {
-                Ok(torrent) => tracing::info!(
-                    name = %mirage_core::text::Escaped(&torrent.name),
-                    "torrent added from the OS"
-                ),
-                Err(error) => {
-                    tracing::warn!(path = %path.display(), code = error.code(), %error, "cannot add torrent");
-                    let file = path.file_name().map_or_else(
-                        || path.display().to_string(),
-                        |n| n.to_string_lossy().into_owned(),
-                    );
-                    notify::show(&app, &format!("Could not add {file}"), error.message());
-                }
-            }
-        }
-    });
+/// The file name of `path` for messages (the whole path when it has none).
+pub(crate) fn display_name(path: &Path) -> String {
+    path.file_name().map_or_else(
+        || path.display().to_string(),
+        |n| n.to_string_lossy().into_owned(),
+    )
 }
 
 #[cfg(test)]
@@ -144,11 +124,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("secret.txt");
         std::fs::write(&path, "x").unwrap();
-        let error = read_torrent_file(&path).await.unwrap_err();
-        assert_eq!(error.code(), "invalid_torrent");
+        assert_eq!(read_torrent_file(&path).await, Err(ReadError::NotTorrent));
     }
 
-    /// Regression: the webview could name `\\attacker\share\x.torrent`, making Windows send the
+    /// Regression: a crafted path like `\\attacker\share\x.torrent` would make Windows send the
     /// user's NTLM credentials to that server.
     #[tokio::test]
     async fn rejects_network_and_relative_paths() {
@@ -165,8 +144,11 @@ mod tests {
         #[cfg(not(windows))]
         let refused = ["x.torrent", "../x.torrent"];
         for path in refused {
-            let error = read_torrent_file(Path::new(path)).await.unwrap_err();
-            assert_eq!(error.code(), "invalid_torrent", "{path}");
+            assert_eq!(
+                read_torrent_file(Path::new(path)).await,
+                Err(ReadError::NetworkPath),
+                "{path}"
+            );
         }
         assert!(!is_network_path(&std::env::temp_dir().join("x.torrent")));
         #[cfg(windows)]
@@ -176,10 +158,8 @@ mod tests {
     #[tokio::test]
     async fn missing_files_are_not_found() {
         let dir = tempfile::tempdir().unwrap();
-        let error = read_torrent_file(&dir.path().join("gone.torrent"))
-            .await
-            .unwrap_err();
-        assert_eq!(error.code(), "not_found");
+        let error = read_torrent_file(&dir.path().join("gone.torrent")).await;
+        assert_eq!(error, Err(ReadError::NotFound));
     }
 
     #[tokio::test]
@@ -187,8 +167,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("folder.torrent");
         std::fs::create_dir(&path).unwrap();
-        let error = read_torrent_file(&path).await.unwrap_err();
-        assert_eq!(error.code(), "invalid_torrent");
+        assert_eq!(read_torrent_file(&path).await, Err(ReadError::NotAFile));
+    }
+
+    #[tokio::test]
+    async fn rejects_huge_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("huge.torrent");
+        let file = std::fs::File::create(&path).unwrap();
+        file.set_len(u64::try_from(MAX_TORRENT_FILE_SIZE).unwrap() + 1)
+            .unwrap();
+        assert_eq!(read_torrent_file(&path).await, Err(ReadError::TooLarge));
     }
 
     #[tokio::test]
@@ -199,5 +188,17 @@ mod tests {
         let (name, bytes) = read_torrent_file(&path).await.unwrap();
         assert_eq!(name, "Ubuntu.Torrent");
         assert_eq!(bytes, b"d4:infod4:name1:aee");
+    }
+
+    #[test]
+    fn messages_are_localised() {
+        let fr = crate::i18n::strings(crate::i18n::Lang::Fr);
+        assert!(ReadError::NotFound.message(fr).contains("n’existe pas"));
+        assert!(
+            ReadError::Io("denied".into())
+                .message(fr)
+                .ends_with(": denied")
+        );
+        assert_eq!(display_name(Path::new("dir/a.torrent")), "a.torrent");
     }
 }

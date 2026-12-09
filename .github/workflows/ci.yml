@@ -44,8 +44,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      # Consumed by the Rust jobs that embed the UI (mirage-server) or need it at compile time
-      # (mirage-desktop's `tauri::generate_context!`).
+      # Consumed by the Rust job that embeds the UI (mirage-server).
       - uses: actions/upload-artifact@v7
         with:
           name: web-dist
@@ -121,22 +120,29 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked
 
+  # The desktop app (wxWidgets, built from source by wxdragon-sys) on Linux only: its Windows and
+  # macOS builds are exercised by the release workflow (a manual dry run builds everything).
   desktop:
     name: Desktop app (Linux)
-    needs: web
     runs-on: ubuntu-24.04
+    env:
+      # The wxWidgets source and C++ builds live outside target/ (rust-cache only keeps
+      # target/*/{build,deps,.fingerprint}) and have a cache of their own, keyed on the
+      # wxdragon-sys version.
+      WXWIDGETS_DIR: ${{ github.workspace }}/.wx/src
+      WXWIDGETS_BUILD_DIR: ${{ github.workspace }}/.wx/build
+      WXDRAGON_SYS_BUILD_DIR: ${{ github.workspace }}/.wx/wrapper
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
-        with:
-          name: web-dist
-          path: web/dist
+      # Keep in sync with the Linux leg of release.yml.
       - name: Install system libraries
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev \
-            build-essential curl wget file patchelf
+            build-essential cmake ninja-build pkg-config clang libclang-dev \
+            libgtk-3-dev libayatana-appindicator3-dev libxtst-dev libsm-dev libxkbcommon-dev \
+            libwayland-dev libgl-dev libegl-dev libpng-dev libjpeg-dev libtiff-dev libexpat1-dev \
+            zlib1g-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -144,8 +150,35 @@ jobs:
         with:
           shared-key: desktop-linux
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - id: wx-key
+        name: wxWidgets cache key
+        run: |
+          version=$(awk '$0 == "name = \"wxdragon-sys\"" { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
+          echo "key=wx-$RUNNER_OS-debug-$version" >> "$GITHUB_OUTPUT"
+      - id: wx-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .wx
+          key: ${{ steps.wx-key.outputs.key }}
+      # Without its C++ build, a wxdragon-sys build script that cargo still deems fresh (from
+      # rust-cache) would leave the link step without the wxWidgets libraries: make it run again.
+      - name: Rebuild wxWidgets if its cache is missing
+        if: steps.wx-cache.outputs.cache-hit != 'true'
+        run: |
+          if [ -d target ]; then
+            find target -maxdepth 4 -type d \( -path '*/build/wxdragon-sys-*' -o -path '*/.fingerprint/wxdragon-sys-*' \) -prune -exec rm -rf {} +
+          fi
       - run: cargo clippy -p mirage-desktop --all-targets --locked -- -D warnings
       - run: cargo test -p mirage-desktop --locked
+      # Libraries only: the object files are rebuilt on demand if the build script ever reruns.
+      - name: Trim the wxWidgets build for its cache
+        if: github.ref == 'refs/heads/main' && steps.wx-cache.outputs.cache-hit != 'true'
+        run: find .wx -type f \( -name '*.o' -o -name '*.gch' -o -name '*.pch' \) -delete
+      - if: github.ref == 'refs/heads/main' && steps.wx-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .wx
+          key: ${{ steps.wx-key.outputs.key }}
 
   docker:
     name: Container image (from source)
