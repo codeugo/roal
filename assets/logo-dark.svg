@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 235 64" role="img" aria-label="ROAL">
+  <title>ROAL</title>
+  <defs><clipPath id="cap"><rect x="-6" y="0" width="170" height="40"/></clipPath></defs>
+  <rect width="64" height="64" rx="12" fill="#000"/>
+  <path fill="none" stroke="#F4511E" stroke-width="7.5" stroke-linecap="butt" stroke-linejoin="miter" d="M15 34 32 17l17 17M15 50 32 33l17 17"/>
+  <g transform="translate(84 12)"><g clip-path="url(#cap)" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="butt" stroke-linejoin="miter"><path d="M3 44V3h12a9 9 0 0 1 0 18H3M14 21l13 23"/><circle cx="56" cy="20" r="17"/><path d="M86.4 44 102 3l15.6 41M94 27h16"/><path d="M131-4v41h20"/></g></g>
+</svg>

@@ -7,9 +7,9 @@ use wxdragon::prelude::*;
 
 use crate::model::Dot;
 
-/// The application icon, 64×64 (generated from `assets/app-icon.png`).
+/// The application icon, 64×64 (generated from `assets/icon.svg` by `assets/export.mjs`).
 const APP_ICON_PNG: &[u8] = include_bytes!("../../icons/64x64.png");
-/// The tray icon, 64×64 (a copy of `assets/tray-icon.png`).
+/// The tray icon, 64×64 (generated from `assets/icon.svg` by `assets/export.mjs`).
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../../icons/tray.png");
 
 /// Toolbar glyphs (16×16 view box; `currentColor` is replaced by the text colour).

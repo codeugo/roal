@@ -1,11 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ROAL">
   <title>ROAL</title>
-  <defs>
-    <linearGradient id="roal" x1="0" y1="4" x2="0" y2="60" gradientUnits="userSpaceOnUse">
-      <stop offset="0" stop-color="#FFB347"/>
-      <stop offset=".6" stop-color="#FF6B5E"/>
-      <stop offset="1" stop-color="#7C5CFF"/>
-    </linearGradient>
-  </defs>
-  <path fill="url(#roal)" d="M4 32a28 28 0 0 1 56 0zM8 36h40a4 4 0 0 1 0 8H8a4 4 0 0 1 0-8zM18 48h36a2 2 0 0 1 0 4H18a2 2 0 0 1 0-4zM23.5 56h17a1.5 1.5 0 0 1 0 3h-17a1.5 1.5 0 0 1 0-3z"/>
+  <rect width="64" height="64" rx="12" fill="#000"/>
+  <path fill="none" stroke="#F4511E" stroke-width="7.5" stroke-linecap="butt" stroke-linejoin="miter" d="M15 34 32 17l17 17M15 50 32 33l17 17"/>
 </svg>

@@ -19,7 +19,8 @@ pub(crate) mod style {
     pub(crate) const GOOD: Style = AnsiColor::Green.on_default();
     pub(crate) const WARN: Style = AnsiColor::Yellow.on_default();
     pub(crate) const BAD: Style = AnsiColor::Red.on_default();
-    pub(crate) const ACCENT: Style = AnsiColor::Magenta.on_default();
+    /// Emphasis in the terminal's own text colour (no brand colour).
+    pub(crate) const ACCENT: Style = Style::new();
     pub(crate) const ERROR: Style = AnsiColor::Red.on_default().bold();
     pub(crate) const HINT: Style = AnsiColor::Cyan.on_default();
 }

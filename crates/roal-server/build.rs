@@ -48,14 +48,14 @@ cargo build --release</pre>
 
 /// Style of the placeholder page, in a file of its own: the Content Security Policy allows no
 /// inline style.
-const PLACEHOLDER_CSS: &str = r#"body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0F0E17;color:#ECEAF5;
+const PLACEHOLDER_CSS: &str = r#":root{color-scheme:light dark}
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:Canvas;color:CanvasText;
 font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:36rem;padding:2rem}
-h1{margin:0 0 .5rem;font-size:2rem;background:linear-gradient(90deg,#FFB347,#FF6B5E,#7C5CFF);
--webkit-background-clip:text;background-clip:text;color:transparent}
-code,pre{font-family:ui-monospace,Consolas,monospace;background:#1A1826;border:1px solid #2A2740;border-radius:6px}
+h1{margin:0 0 .5rem;font-size:2rem}
+code,pre{font-family:ui-monospace,Consolas,monospace;border:1px solid GrayText;border-radius:6px}
 code{padding:.1rem .3rem}pre{padding:.75rem 1rem;overflow:auto}
-p.muted{color:#9C98B5}
+p.muted{color:GrayText}
 "#;
 
 /// Files with this extension are compressed when it saves at least 10 %.

@@ -1,79 +1,73 @@
-# Mirage brand assets
+# ROAL brand assets
 
-**Mirage** — *A faithful illusion for your trackers.*
+**ROAL** ("JOAL in Rust"): *Reports simulated upload to BitTorrent trackers.*
 
-The mark is a setting sun. Below the horizon it breaks into three bands that get thinner and shift left and right, like heat shimmer over a desert. All files are hand-written SVG with no fonts, rasters or external links. The PNGs are rendered from them.
+The icon is a pure black rounded square holding a rust-coloured double chevron pointing up
+(upload). No letter, no gradient. All files are hand-written SVG; the PNGs, the desktop icon set
+and the favicon are generated from them by `export.mjs`.
 
 ## Files
 
 | File | Size | Use |
 | --- | --- | --- |
-| `logo-mark.svg` | viewBox 64×64, transparent | The mark on its own. Works on dark and light backgrounds. |
-| `logo.svg` | viewBox 200×59 | Horizontal lockup (mark + wordmark) for **dark** backgrounds (text `#ECEAF5`). |
-| `logo-light.svg` | viewBox 200×59 | Same lockup for **light** backgrounds (text `#0F0E17`). |
-| `app-icon.svg` / `app-icon.png` | 1024×1024 | Desktop app icon: the mark on a night rounded square. Source of the icons in `crates/mirage-desktop/icons/`. |
-| `tray-icon.png` | 64×64, transparent | System-tray icon (the bare mark). |
-| `favicon.svg` | viewBox 64×64 | Web UI favicon (the same artwork as `logo-mark.svg`). |
+| `icon.svg` / `icon.png` | viewBox 64×64 / 1024×1024 | The icon. Source of the desktop app icons (`crates/roal-desktop/icons/`) and of the web favicon (`web/public/favicon.svg`). |
+| `logo-light.svg` | viewBox 235×64 | Icon + "ROAL" lettering for **light** backgrounds (lettering `#111111`). |
+| `logo-dark.svg` | viewBox 235×64 | Same lockup for **dark** backgrounds (lettering `#FFFFFF`). |
 | `banner.svg` / `banner.png` | 1280×640 | GitHub social preview (Settings → Social preview). |
 | `banner-readme.svg` / `banner-readme.png` | 1280×360 | Shorter banner for the top of the README. |
-| `export.mjs` | — | Re-renders the PNGs from the SVGs (instructions are at the top of the file). |
+| `export.mjs` | — | Regenerates every derived file (instructions at the top of the file). |
 
-## Palette
+## Colours
 
 | Name | Hex | Role |
 | --- | --- | --- |
-| Sand | `#FFB347` | Gradient start (top of the sun) |
-| Coral | `#FF6B5E` | Gradient middle, accents |
-| Violet | `#7C5CFF` | Gradient end (lowest band), accents |
-| Night | `#0F0E17` | Main background, text on light backgrounds |
-| Surface | `#1A1826` | Raised surfaces, top of the app-icon background |
-| Text | `#ECEAF5` | Text on dark backgrounds |
-| Muted | `#9C98B5` | Secondary text |
+| Black | `#000000` | Icon background |
+| Rust | `#F4511E` | The chevrons, inside the icon only |
+| Ink | `#111111` | Lettering on light backgrounds |
+| White | `#FFFFFF` | Lettering and banner text on dark backgrounds |
+| Banner | `#161616` | Banner background |
 
-Signature gradient (vertical, top to bottom). Inside the mark it is defined in the mark's own 64-unit coordinates:
+The rust colour belongs to the icon. The web UI and the desktop app use the system's own colours
+(light and dark mode, accent) and never the rust colour as an accent.
 
-```svg
-<linearGradient id="mirage" x1="0" y1="4" x2="0" y2="60" gradientUnits="userSpaceOnUse">
-  <stop offset="0" stop-color="#FFB347"/>
-  <stop offset=".6" stop-color="#FF6B5E"/>
-  <stop offset="1" stop-color="#7C5CFF"/>
-</linearGradient>
-```
+## The icon
 
-CSS equivalent: `linear-gradient(180deg, #FFB347 0%, #FF6B5E 60%, #7C5CFF 100%)`.
-
-## The mark
-
-The mark is drawn on a 64×64 grid. Every horizontal edge falls on a multiple of 4 units, so the bands stay sharp at 16, 32 and 64 px. There is one path and one gradient:
+Drawn on a 64×64 grid:
 
 ```svg
-<path fill="url(#mirage)" d="M4 32a28 28 0 0 1 56 0zM8 36h40a4 4 0 0 1 0 8H8a4 4 0 0 1 0-8zM18 48h36a2 2 0 0 1 0 4H18a2 2 0 0 1 0-4zM23.5 56h17a1.5 1.5 0 0 1 0 3h-17a1.5 1.5 0 0 1 0-3z"/>
+<rect width="64" height="64" rx="12" fill="#000"/>
+<path fill="none" stroke="#F4511E" stroke-width="7.5" stroke-linecap="butt" stroke-linejoin="miter" d="M15 34 32 17l17 17M15 50 32 33l17 17"/>
 ```
 
-- Sun: a half-disc of radius 28, centred at (32, 32) and cut flat at the horizon (y = 32).
-- Band 1: y 36–44, x 4–52 (shifted left, flush with the sun's left edge).
-- Band 2: y 48–52, x 16–56 (shifted right).
-- Band 3: y 56–59, x 22–42 (centred).
+- Two identical chevrons, 34 units wide, 16 units apart, butt ends and mitred apexes.
+- It stays legible down to 16 px (the two chevrons remain separate); from 24 px it is crisp.
 
-## Typography
+## Lettering and text
 
-The wordmark and all banner text are converted to outlines, so no font has to be installed on the viewer's machine.
-
-- **Outfit** by The Outfit Project Authors, licensed under the **SIL Open Font License 1.1** (https://github.com/Outfitio/Outfit-Fonts). The OFL allows using outlines in logos.
-  - Wordmark: Outfit SemiBold (600), tracking −5/1000 em, the font's own kerning.
-  - Tagline: Outfit Regular (400). Capability labels: Outfit Medium (500), tracking +40/1000 em.
-- For UI text that has to be live (not outlines), use Outfit from Google Fonts or `@fontsource/outfit`.
-
-In the lockup the wordmark sits **on the horizon**: its baseline is the sun's flat edge, and its cap height equals the sun's height. Keep that relationship if you rebuild the lockup.
+- The "ROAL" lettering in the logos and banners is drawn with strokes (6 units wide, the same
+  geometric construction for every letter), not set in a font: nothing has to be installed to
+  render it.
+- The banner line is live text in **Segoe UI** (falling back to Helvetica Neue, then Arial), white
+  like the lettering: "Reports simulated upload to BitTorrent trackers." Because it is text,
+  `export.mjs` rasterises the banners with a Chromium-based browser (through `playwright-core`),
+  which uses the machine's installed fonts: export them on Windows for the reference rendering.
+  The icon has no text and is rasterised with resvg.
 
 ## Usage notes
 
-- **Clear space:** leave at least a quarter of the mark's height empty on every side of the mark or lockup.
-- **Minimum size:** the mark down to 16 px (it is built for that size). The lockup down to about 24 px tall. Below that, use the mark alone.
-- **Backgrounds:** dark first. Use `logo.svg` on night/surface backgrounds and `logo-light.svg` on white or light grey. The mark itself is the same everywhere. Don't recolour it, outline it, or put it on a busy photo.
-- **Don't** re-space the bands, change the band order, flip the gradient, or set "Mirage" in another font.
-- **Desktop app:** the `.ico`, `.icns` and PNG sizes in `crates/mirage-desktop/icons/` (used by the window, the About box and the installers) are rendered from `app-icon.png`; regenerate them with any icon tool after changing it. The night rounded square already has transparent margins (64 px at 1024) so it sits well among macOS icons. On Windows and Linux it stays clear down to 32 px.
-- **System tray:** `crates/mirage-desktop/icons/tray.png` is a copy of `tray-icon.png`, used on every platform. macOS menu-bar icons are usually monochrome "template" images. If that is wanted, fill the same path with solid black and set it as a template icon.
-- **Favicon:** `<link rel="icon" href="/favicon.svg" type="image/svg+xml">`.
-- **README header:** `<img src="assets/banner-readme.png" alt="Mirage: a faithful illusion for your trackers" width="100%">`.
-- **Regenerating PNGs:** edit the SVG, then run `assets/export.mjs` as described at the top of that file.
+- **Clear space:** leave at least a quarter of the icon's height empty around the icon or the
+  lockup.
+- **Minimum size:** the icon down to 16 px; the lockup down to about 24 px tall. Below that, use
+  the icon alone.
+- **Backgrounds:** `logo-light.svg` on white or light grey, `logo-dark.svg` on dark backgrounds.
+  The icon itself is the same everywhere. Don't recolour it, outline it, or put it on a busy photo.
+- **Desktop app:** `export.mjs` writes `crates/roal-desktop/icons/`: `64x64.png` (window and About
+  box) and `tray.png` (tray icon), both embedded in the binary by `src/ui/icons.rs`; `icon.ico`
+  (16–256 px, embedded in the Windows executable by `build.rs` and used by the installers);
+  `icon.icns` (macOS app bundle, with the icon on Apple's 824/1024 grid); `32x32.png`,
+  `128x128.png`, `128x128@2x.png` and `icon.png` (cargo-packager, `.deb`, `.rpm`, AppImage).
+- **Favicon:** `web/public/favicon.svg` is a copy of `icon.svg`
+  (`<link rel="icon" href="./favicon.svg" type="image/svg+xml">`).
+- **README header:** `<img src="assets/banner-readme.png" alt="ROAL: reports simulated upload to BitTorrent trackers" width="100%">`.
+- **Regenerating:** edit the SVGs, then run `assets/export.mjs` as described at the top of that
+  file, and commit the regenerated files.
