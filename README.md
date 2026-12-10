@@ -27,7 +27,7 @@ There are three ways to use it:
 
 | Desktop app | Web UI |
 |---|---|
-| ![Desktop app: menu bar, toolbar, torrent list and status bar](docs/screenshots/desktop-linux.png) | ![Web UI in light mode: toolbar, sortable torrent list, status bar](docs/screenshots/web-light.png) |
+| ![Desktop app on Windows: menu bar, toolbar, torrent list and status bar](docs/screenshots/desktop-windows.png) | ![Web UI in light mode: toolbar, sortable torrent list, status bar](docs/screenshots/web-light.png) |
 
 ## ROAL and JOAL compared
 
