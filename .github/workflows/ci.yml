@@ -170,6 +170,13 @@ jobs:
           fi
       - run: cargo clippy -p mirage-desktop --all-targets --locked -- -D warnings
       - run: cargo test -p mirage-desktop --locked
+      # The app must start and keep running on a display with no tray (0.1.0 crashed at startup
+      # on Linux), then quit cleanly. Empty data directory: no tracker is contacted.
+      - name: Launch test (Xvfb)
+        run: |
+          sudo apt-get install -y --no-install-recommends xvfb
+          cargo build -p mirage-desktop --locked
+          bash .github/scripts/smoke-test-desktop.sh target/debug/mirage-desktop
       # Libraries only: the object files are rebuilt on demand if the build script ever reruns.
       - name: Trim the wxWidgets build for its cache
         if: github.ref == 'refs/heads/main' && steps.wx-cache.outputs.cache-hit != 'true'

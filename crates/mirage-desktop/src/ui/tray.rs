@@ -2,14 +2,68 @@
 //! Show/Hide · Start/Stop seeding · Open data folder · Quit. A left click toggles the window
 //! (Windows and Linux; on macOS a click opens the menu, as status items do).
 
+#[cfg(target_os = "linux")]
+use std::time::Duration;
+
 use wxdragon::prelude::*;
 
+use crate::bridge::Runtime;
 use crate::i18n::tr;
 
 use super::{icons, ids};
 
-/// The tray icon. Its menu is a template that wxWidgets copies each time it pops up, so the
-/// labels are kept current on the template.
+/// How long the start-up may wait for the session bus to say whether there is a tray (Linux).
+#[cfg(target_os = "linux")]
+const HOST_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// Whether the desktop can show a tray icon. On Linux the icon is an application indicator
+/// (status notifier item), shown only while an `org.kde.StatusNotifierWatcher` runs on the
+/// session bus: GNOME without its app indicator extension, Windows' WSL GUI or a bare window
+/// manager have none, and the icon would then be invisible, the window impossible to bring back
+/// once hidden. Same test as `wxTaskBarIcon::IsAvailable()`, which wxdragon does not expose.
+#[cfg(target_os = "linux")]
+pub(crate) fn host_available(runtime: &Runtime) -> bool {
+    const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+    let probe = async {
+        let bus = zbus::Connection::session().await?;
+        let reply = bus
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "NameHasOwner",
+                &(WATCHER,),
+            )
+            .await?;
+        reply.body().deserialize::<bool>()
+    };
+    match runtime.block_on(HOST_PROBE_TIMEOUT, probe) {
+        Some(Ok(available)) => {
+            if !available {
+                tracing::info!("no {WATCHER} on the session bus: no tray icon");
+            }
+            available
+        }
+        Some(Err(error)) => {
+            tracing::warn!(%error, "cannot ask the session bus for a tray: no tray icon");
+            false
+        }
+        None => {
+            tracing::warn!("the session bus did not answer: no tray icon");
+            false
+        }
+    }
+}
+
+/// Whether the desktop can show a tray icon: the notification area (Windows) and the menu bar
+/// (macOS) are always there.
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn host_available(_runtime: &Runtime) -> bool {
+    true
+}
+
+/// The tray icon. Its menu is a template that wxWidgets copies (at each popup; on Linux each
+/// time the icon is set), so the labels are kept current on the template.
 pub(crate) struct Tray {
     icon: TaskBarIcon,
     bundle: BitmapBundle,
@@ -27,10 +81,11 @@ impl Tray {
     ) -> Self {
         let s = tr();
         let bundle = icons::tray_icon();
-        let icon = TaskBarIcon::builder()
-            .with_icon_bundle(bundle.clone())
-            .with_tooltip("Mirage")
-            .build();
+        // The menu must be in place before the icon is set: on Linux, setting the icon builds
+        // the AppIndicator, which takes its menu from wxWidgets' `CreatePopupMenu()` there and
+        // then, and wxWidgets (3.3, src/gtk/taskbar.cpp) dereferences that menu unchecked:
+        // wxdragon returns no menu until `set_popup_menu`, hence a crash at startup.
+        let icon = TaskBarIcon::builder().build();
         let mut menu = Menu::builder()
             .append_item(ids::TOGGLE_WINDOW, s.tray_hide, "")
             .append_separator()
@@ -40,6 +95,7 @@ impl Tray {
             .append_item(ids::QUIT, strip_accelerator(s.menu_quit), "")
             .build();
         icon.set_popup_menu(&mut menu);
+        icon.set_icon_bundle(&bundle, "Mirage");
         icon.on_menu(move |event| {
             event.skip(false);
             on_command(event.get_id());
@@ -68,7 +124,8 @@ impl Tray {
         tooltip: &str,
     ) {
         let state = (window_visible, seeding, quitting);
-        if self.state != Some(state) {
+        let state_changed = self.state != Some(state);
+        if state_changed {
             self.state = Some(state);
             let s = tr();
             self.set_label(
@@ -87,8 +144,19 @@ impl Tray {
                 self.menu.enable_item(id, !quitting);
             }
         }
-        if self.tooltip != tooltip {
+        let tooltip_changed = self.tooltip != tooltip;
+        if tooltip_changed {
             tooltip.clone_into(&mut self.tooltip);
+        }
+        // Linux (AppIndicator): the menu shown is the copy taken when the icon was last set, and
+        // there is no tooltip; setting the icon again publishes the new labels. Elsewhere the
+        // template is copied at each popup, and setting the icon updates the tooltip.
+        let refresh = if cfg!(target_os = "linux") {
+            state_changed
+        } else {
+            tooltip_changed
+        };
+        if refresh {
             self.icon.set_icon_bundle(&self.bundle, tooltip);
         }
     }

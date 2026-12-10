@@ -33,6 +33,9 @@ tempfile = "3.27.0"
 [build-dependencies]
 embed-resource = "3.0.12"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
+
 # Installers, built from an existing release binary (build it first):
 #   cargo build --release --locked -p mirage-desktop
 #   cargo packager --release -p mirage-desktop -f deb,appimage    # Linux

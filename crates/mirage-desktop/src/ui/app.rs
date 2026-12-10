@@ -28,7 +28,7 @@ use crate::model::{Change, Model};
 use crate::settings::SettingsStore;
 use crate::settings_form::Form;
 
-use super::tray::Tray;
+use super::tray::{self, Tray};
 use super::window::{Commands, MainWindow};
 use super::{dialogs, ids, settings_dialog};
 
@@ -124,9 +124,12 @@ pub(crate) fn install(parts: Parts) {
     let frame = window.frame;
     let timer = Timer::new(&frame);
     let autostart = Autostart::new(parts.data_dir.root());
-    let tray = Some(Tray::install(on_command, || {
-        dispatch(Controller::toggle_window);
-    }));
+    // Without a tray, closing the window quits and the app never starts hidden.
+    let tray = tray::host_available(&parts.runtime).then(|| {
+        Tray::install(on_command, || {
+            dispatch(Controller::toggle_window);
+        })
+    });
 
     let controller = Controller {
         wx: parts.wx,
@@ -360,10 +363,14 @@ fn modal<R>(f: impl FnOnce() -> R) -> R {
 
 /// Ends the app: removes the tray icon, destroys the window, leaves the event loop.
 fn exit() {
-    let Some(controller) = take() else {
+    let Some(mut controller) = take() else {
         return;
     };
     controller.timer.stop();
+    // Now, while the toolkit runs: on Linux a notification owns a popup window (wxWidgets'
+    // generic implementation), which wxWidgets deletes with the other top-level windows when
+    // the event loop ends; destroying the notification after that touches a freed window.
+    controller.notification = None;
     controller.remove_tray();
     controller.window.frame.destroy();
     controller.wx.exit_main_loop();
