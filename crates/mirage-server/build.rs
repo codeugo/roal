@@ -28,16 +28,7 @@ const PLACEHOLDER: &str = r#"<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
 <title>Mirage</title>
-<style>
-body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0F0E17;color:#ECEAF5;
-font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
-main{max-width:36rem;padding:2rem}
-h1{margin:0 0 .5rem;font-size:2rem;background:linear-gradient(90deg,#FFB347,#FF6B5E,#7C5CFF);
--webkit-background-clip:text;background-clip:text;color:transparent}
-code,pre{font-family:ui-monospace,Consolas,monospace;background:#1A1826;border:1px solid #2A2740;border-radius:6px}
-code{padding:.1rem .3rem}pre{padding:.75rem 1rem;overflow:auto}
-p.muted{color:#9C98B5}
-</style>
+<link rel="stylesheet" href="placeholder.css">
 </head>
 <body>
 <main>
@@ -53,6 +44,18 @@ cargo build --release</pre>
 </main>
 </body>
 </html>
+"#;
+
+/// Style of the placeholder page, in a file of its own: the Content Security Policy allows no
+/// inline style.
+const PLACEHOLDER_CSS: &str = r#"body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0F0E17;color:#ECEAF5;
+font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:36rem;padding:2rem}
+h1{margin:0 0 .5rem;font-size:2rem;background:linear-gradient(90deg,#FFB347,#FF6B5E,#7C5CFF);
+-webkit-background-clip:text;background-clip:text;color:transparent}
+code,pre{font-family:ui-monospace,Consolas,monospace;background:#1A1826;border:1px solid #2A2740;border-radius:6px}
+code{padding:.1rem .3rem}pre{padding:.75rem 1rem;overflow:auto}
+p.muted{color:#9C98B5}
 "#;
 
 /// Files with this extension are compressed when it saves at least 10 %.
@@ -170,6 +173,10 @@ fn main() -> Result<(), BoxError> {
         );
         println!("cargo:rustc-cfg=mirage_ui_placeholder");
         files.push(("index.html".to_owned(), PLACEHOLDER.as_bytes().to_vec()));
+        files.push((
+            "placeholder.css".to_owned(),
+            PLACEHOLDER_CSS.as_bytes().to_vec(),
+        ));
     }
     files.sort_by(|a, b| a.0.cmp(&b.0));
 

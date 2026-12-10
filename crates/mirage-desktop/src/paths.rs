@@ -1,6 +1,6 @@
 //! Per-user directories of the desktop app (not the data directory, which is shared with the
-//! CLI: see [`mirage_core::DataDir`]). The locations are the ones the previous (Tauri) desktop
-//! app used, under its identifier, so existing logs stay together:
+//! CLI: see [`mirage_core::DataDir`]), named after the application identifier shared with the
+//! installers (the NSIS uninstaller offers to delete it on Windows):
 //!
 //! | | Windows | macOS | Linux |
 //! |---|---|---|---|

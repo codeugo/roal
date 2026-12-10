@@ -1,4 +1,4 @@
-//! The public JSON model shared by every front-end (HTTP API, WebSocket, desktop IPC).
+//! The public JSON model shared by every front-end (HTTP API, WebSocket, CLI, desktop app).
 //!
 //! All types serialize to camelCase JSON. Timestamps are RFC 3339 UTC strings, sizes and counters
 //! are bytes, speeds are bytes per second, info hashes are 40 lowercase hex characters.

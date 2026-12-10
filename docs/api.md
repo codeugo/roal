@@ -5,8 +5,8 @@ endpoint of `mirage run`). The web UI and the CLI's management commands use noth
 implemented in [`crates/mirage-server`](../crates/mirage-server/src); the JSON model is defined in
 [`crates/mirage-core/src/model.rs`](../crates/mirage-core/src/model.rs).
 
-The desktop app does not use HTTP: its UI calls the same operations through Tauri IPC commands
-with the same JSON payloads (see [architecture.md](architecture.md#front-ends-and-transports)).
+The desktop app does not use this API: it runs the engine in its own process and calls it
+directly (see [architecture.md](architecture.md#front-ends-and-transports)).
 
 ## Contents
 
@@ -118,7 +118,7 @@ Errors have a JSON body:
 | 503 | `internal` | The request took longer than 60 s, or too many event streams are open. |
 
 `unauthorized`, `too_many_requests`, `bad_request` and `forbidden` come from the HTTP layer; the
-other codes are the engine's error codes, shared with the desktop IPC and the CLI. Clients should
+other codes are the engine's error codes, shared with the CLI. Clients should
 treat unknown codes as generic failures of the given HTTP status.
 
 Paths outside `/api/v1` that are not UI files get an empty `404`; UI files only accept `GET` and

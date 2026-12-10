@@ -1,8 +1,8 @@
 # Mirage architecture
 
 Mirage is a Cargo workspace of four crates plus a web front-end. One engine library does all the
-work; three front-ends (CLI, web UI, desktop app) drive it through two transports (HTTP/WebSocket
-and Tauri IPC) that carry the same JSON model.
+work; three front-ends drive it: the CLI and the web UI through the HTTP/WebSocket API, the
+native desktop app directly, in-process, through the same `EngineHandle` and JSON model.
 
 ```mermaid
 flowchart LR
@@ -12,15 +12,14 @@ flowchart LR
     end
     server["mirage-server<br/>axum REST + WebSocket<br/>embedded web/dist"]
     cli["mirage-cli<br/>binary `mirage`"]
-    desktop["mirage-desktop<br/>Tauri v2 app"]
-    web["web/<br/>Svelte 5 SPA"]
+    desktop["mirage-desktop<br/>native wxWidgets app"]
+    web["web/<br/>Svelte 5 SPA (browser)"]
 
     cli -->|"run / serve: in-process"| engine
     cli -->|"run / serve: hosts"| server
     server -->|EngineHandle| engine
     cli -. "status, start, stop, torrents, config:<br/>HTTP + WebSocket client" .-> server
-    web -->|"browser: HTTP + WebSocket"| server
-    web -->|"desktop: Tauri IPC"| desktop
+    web -->|"HTTP + WebSocket"| server
     desktop -->|"EngineHandle, in-process"| engine
     engine -->|"HTTP(S) / UDP announces"| trackers[(Trackers)]
 ```
@@ -32,8 +31,8 @@ flowchart LR
 | [`mirage-core`](../crates/mirage-core) | library | Everything that is not a user interface: the data directory, `config.json`, `.torrent` parsing (bencode, info hash, trackers), client profiles (bundled at compile time by `build.rs`, plus user files), peer id/key generation, the announce query encoder, the tracker transports (HTTP/1.1 written by hand, TLS with rustls, HTTP/HTTPS/SOCKS5 proxies, UDP), the bandwidth model, and the engine actor. No HTTP server, no UI. |
 | [`mirage-server`](../crates/mirage-server) | library | The HTTP front-end over an `EngineHandle`: REST routes, the WebSocket event stream, token authentication with a brute-force damper, the allowed hosts and the path prefix, security headers, limits and graceful shutdown. Its `build.rs` embeds `web/dist` (gzip-compressed, with ETags) or a placeholder page when the UI was not built. |
 | [`mirage-cli`](../crates/mirage-cli) | binary `mirage` | `run`/`serve` host an engine and a server in one process; the other commands are clients of a running instance (discovered through `instance.json`) or work offline on the data directory. |
-| [`mirage-desktop`](../crates/mirage-desktop) | binary | The Tauri v2 app: the engine in-process, the same web UI in a webview, a tray icon, notifications, launch at login, single instance, file associations. Not a default workspace member (it needs the system webview libraries). |
-| [`web`](../web) | Svelte 5 + TypeScript | The single-page UI shared by the server and the desktop app. It picks its transport at runtime: Tauri IPC when `window.__TAURI_INTERNALS__` exists, HTTP + WebSocket otherwise. |
+| [`mirage-desktop`](../crates/mirage-desktop) | binary `mirage-desktop` | The native desktop app: wxWidgets (statically linked, through the `wxdragon` binding) for the window, menu bar, toolbar, virtual report list, status bar, stock dialogs, tray icon and notifications; the engine in-process; single instance, `.torrent` association, launch at login (`auto-launch`), English/French from the OS locale. Not a default workspace member (building wxWidgets needs a C++ toolchain, CMake, Ninja, libclang and, on Linux, the GTK 3 development packages). |
+| [`web`](../web) | Svelte 5 + TypeScript | The browser UI served by `mirage-server`: one plain, system-styled page (toolbar, sortable virtualised table, status bar, `<dialog>` settings) over the HTTP API and the event stream. |
 
 Dependency rules: front-ends depend on `mirage-core`; only the CLI depends on `mirage-server`;
 nothing depends on the CLI or the desktop crate. TLS is rustls with the ring provider everywhere
@@ -50,7 +49,7 @@ statistics. Nothing is shared behind locks; the rest of the program talks to it 
 flowchart TB
     handles["EngineHandle (cloneable)<br/>snapshot · start · stop · update_config<br/>add_torrent · remove_torrent · shutdown"]
     actor(("Actor loop<br/>tokio::select!"))
-    subscribers["Subscribers<br/>(WebSocket sessions, CLI log,<br/>desktop forwarder)"]
+    subscribers["Subscribers<br/>(WebSocket sessions, CLI log,<br/>desktop event forwarder)"]
     tasks["Spawned tasks<br/>announces · stopped jobs · directory scans · IP discovery"]
     fs["File system watcher<br/>torrents/ and clients/"]
 
@@ -153,9 +152,9 @@ sequenceDiagram
 |---|---|---|---|
 | Process | `mirage run` | `mirage serve` (`run --web`) | `mirage-desktop` |
 | Engine | in-process | in-process | in-process |
-| Transport to the engine | control endpoint: the same HTTP API, loopback, random port and token | HTTP REST + WebSocket (`/api/v1`) | Tauri IPC commands + the `mirage://event` Tauri event |
+| Transport to the engine | control endpoint: the same HTTP API, loopback, random port and token | HTTP REST + WebSocket (`/api/v1`) | none: direct `EngineHandle` calls and event subscription, in the same process |
 | Discovery | `<data-dir>/instance.json` | URL + token printed at startup (and in `instance.json`) | none needed |
-| Auth | bearer token | bearer token (HTTP), auth frame (WebSocket) | none: Tauri capabilities restrict what the webview may invoke |
+| Auth | bearer token | bearer token (HTTP), auth frame (WebSocket) | none needed (nothing is exposed; second launches use a token-protected loopback socket, see below) |
 
 **HTTP.** The server is axum on hyper, behind a hand-written accept loop that enforces global and
 per-client connection limits and header timeouts, checks the request's host against the allowed
@@ -173,13 +172,35 @@ exit with status 3, while the file-based commands still work and the running eng
 changes up through its watcher. `--url` with `--token-file`/`--token` targets a remote instance
 over HTTP(S), with a warning when the token would travel in clear to another machine.
 
-**Desktop IPC.** The commands mirror the API with the same JSON payloads: `get_state`,
-`start_seeding`, `stop_seeding`, `update_config`, `add_torrents` (file contents from the webview),
-`add_torrent_paths` (OS drag and drop, file associations, launch arguments; restricted to
-`.torrent` files), `remove_torrent`, `open_data_dir`, `get_app_info`, plus the desktop settings
-and `quit_app`. Errors are `{code, message}` with the API's codes. Engine events are forwarded as
-`mirage://event`, with a snapshot message after a lag, so the web UI runs the same reducer on both
-transports.
+**Desktop app.** Two threads, and no HTTP:
+
+```text
+ UI thread (wxWidgets)            Tokio runtime (background thread)
+   ── Command ─────────────────►  command loop ──► EngineHandle
+   ◄── call_after ◄── Message ◄── event forwarder ◄──┘ subscribe()
+```
+
+A Tokio runtime on a background thread owns the engine. The UI thread sends it `Command`s (start,
+stop, add files, remove, shutdown); the settings dialog calls `EngineHandle::update_config`, the
+same operation as `PUT /config`, and waits for it with a timeout. An event forwarder subscribes
+to the engine's broadcast channel before taking its first snapshot and passes snapshots, events
+and command
+failures back as `Message`s, queued on a channel and drained on the UI thread through wxWidgets'
+`call_after`; when it lags behind the broadcast channel, it sends a fresh snapshot. The UI keeps
+its own model (sorted rows, global figures) and redraws only the rows that changed (the list is
+a virtual report list).
+
+Files given to the app (launch arguments, drag and drop, the file picker, macOS "open file") are
+read in the engine runtime, limited to regular local `.torrent` files (network paths are refused)
+and added through `EngineHandle`. Single instance: the first instance of a user session takes an
+OS lock on `desktop.lock` in its per-user state directory and listens on a loopback port with a
+random token, both recorded in `desktop-endpoint.json` (written as a private file); a second
+launch sends it `{token, cwd, args}` and exits, which is how file associations, "Open with" and
+`mirage-desktop --quit` reach the running app. Preferences (window geometry, sort order, start
+minimised, seed on launch) are in `<data-dir>/desktop.json`; launch at login is read back from
+the OS registration (a `HKCU\…\Run` value, a `LaunchAgent` or an XDG autostart entry) rather
+than stored. Quitting, and the end of the OS session, stop the engine with a bounded wait so the
+`stopped` announces go out.
 
 ## Deliberate differences from JOAL
 
@@ -191,10 +212,10 @@ transports.
 | Proxy | JVM system properties | `proxy` key in `config.json` (HTTP, HTTPS, SOCKS5, credentials); UDP refused rather than leaked |
 | Peer port | Reported to trackers | Also really listened on, and kept across restarts (`state.json`) |
 | Profiles | Unknown query placeholders fail at announce time | Profiles fully validated when loaded |
-| UI protocol | STOMP over WebSocket | REST API + one-way JSON event stream; the same model over Tauri IPC |
+| UI protocol | STOMP over WebSocket | REST API + one-way JSON event stream; the desktop app uses the engine in-process |
 | UI location | `/<prefix>/ui/` | `/<prefix>/` |
 | Management | Web UI | Web UI, desktop app, and CLI commands (local or remote) |
-| Desktop app | Separate Electron project | Tauri app in the same repository, sharing the engine and the UI |
+| Desktop app | Separate Electron project | Native wxWidgets app in the same repository, sharing the engine |
 
 Mirage also adds guarantees of its own: per-torrent announce lanes (a `stopped` never races a
 `started`), one engine per data directory (an OS file lock shared by the CLI and the desktop
@@ -215,6 +236,8 @@ removal rules.
   test of the built binary, and the container build when its files change.
 - Release ([`.github/workflows/release.yml`](../.github/workflows/release.yml)), on a `v*` tag:
   the SPA once, then one job per OS building the CLI (Linux musl x86_64/arm64 with
-  `cargo-zigbuild`, macOS arm64/x86_64, Windows x64) and the desktop installers, then a final job
-  that publishes the container image (from the musl binaries), `SHA256SUMS` and the GitHub Release
-  only if everything succeeded.
+  `cargo-zigbuild`, macOS arm64/x86_64, Windows x64) and the desktop app (wxWidgets built from
+  source by `wxdragon-sys`, with its C++ build cached; packaged by `cargo-packager` as NSIS and MSI
+  installers, a universal macOS app and `.dmg`, a `.deb` and an AppImage, plus `cargo-generate-rpm`
+  for the `.rpm`), then a final job that publishes the container image (from the musl binaries),
+  `SHA256SUMS` and the GitHub Release only if everything succeeded. Nothing is code-signed.

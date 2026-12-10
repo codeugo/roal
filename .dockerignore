@@ -13,6 +13,5 @@
 **/target/
 web/node_modules/
 web/dist/
-crates/mirage-desktop/gen/
 **/*.log
 **/.DS_Store

@@ -11,7 +11,7 @@ The mark is a setting sun. Below the horizon it breaks into three bands that get
 | `logo-mark.svg` | viewBox 64×64, transparent | The mark on its own. Works on dark and light backgrounds. |
 | `logo.svg` | viewBox 200×59 | Horizontal lockup (mark + wordmark) for **dark** backgrounds (text `#ECEAF5`). |
 | `logo-light.svg` | viewBox 200×59 | Same lockup for **light** backgrounds (text `#0F0E17`). |
-| `app-icon.svg` / `app-icon.png` | 1024×1024 | Desktop app icon: the mark on a night rounded square. Source for `tauri icon`. |
+| `app-icon.svg` / `app-icon.png` | 1024×1024 | Desktop app icon: the mark on a night rounded square. Source of the icons in `crates/mirage-desktop/icons/`. |
 | `tray-icon.png` | 64×64, transparent | System-tray icon (the bare mark). |
 | `favicon.svg` | viewBox 64×64 | Web UI favicon (the same artwork as `logo-mark.svg`). |
 | `banner.svg` / `banner.png` | 1280×640 | GitHub social preview (Settings → Social preview). |
@@ -72,8 +72,8 @@ In the lockup the wordmark sits **on the horizon**: its baseline is the sun's fl
 - **Minimum size:** the mark down to 16 px (it is built for that size). The lockup down to about 24 px tall. Below that, use the mark alone.
 - **Backgrounds:** dark first. Use `logo.svg` on night/surface backgrounds and `logo-light.svg` on white or light grey. The mark itself is the same everywhere. Don't recolour it, outline it, or put it on a busy photo.
 - **Don't** re-space the bands, change the band order, flip the gradient, or set "Mirage" in another font.
-- **Desktop app:** `tauri icon assets/app-icon.png` (or the SVG) generates the `.ico`, `.icns` and PNG sizes. The night rounded square already has transparent margins (64 px at 1024) so it sits well among macOS icons. On Windows and Linux it stays clear down to 32 px.
-- **System tray:** use `tray-icon.png` on Windows and Linux. macOS menu-bar icons are usually monochrome "template" images. If that is wanted, fill the same path with solid black and set it as a template icon.
+- **Desktop app:** the `.ico`, `.icns` and PNG sizes in `crates/mirage-desktop/icons/` (used by the window, the About box and the installers) are rendered from `app-icon.png`; regenerate them with any icon tool after changing it. The night rounded square already has transparent margins (64 px at 1024) so it sits well among macOS icons. On Windows and Linux it stays clear down to 32 px.
+- **System tray:** `crates/mirage-desktop/icons/tray.png` is a copy of `tray-icon.png`, used on every platform. macOS menu-bar icons are usually monochrome "template" images. If that is wanted, fill the same path with solid black and set it as a template icon.
 - **Favicon:** `<link rel="icon" href="/favicon.svg" type="image/svg+xml">`.
 - **README header:** `<img src="assets/banner-readme.png" alt="Mirage: a faithful illusion for your trackers" width="100%">`.
 - **Regenerating PNGs:** edit the SVG, then run `assets/export.mjs` as described at the top of that file.

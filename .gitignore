@@ -7,10 +7,6 @@ node_modules/
 /web/dist/
 *.tsbuildinfo
 
-# Tauri
-/crates/mirage-desktop/gen/schemas/
-/crates/mirage-desktop/target/
-
 # Editors / OS
 .idea/
 .vscode/

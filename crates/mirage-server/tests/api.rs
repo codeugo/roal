@@ -403,6 +403,8 @@ async fn ui_is_served_with_security_headers_and_caching() {
         .to_str()
         .unwrap();
     assert!(csp.contains("default-src 'self'"), "{csp}");
+    assert!(csp.contains("style-src 'self';"), "{csp}");
+    assert!(!csp.contains("unsafe-inline"), "{csp}");
     assert!(csp.contains("frame-ancestors 'none'"), "{csp}");
     let html = String::from_utf8(index.body.to_vec()).unwrap();
     assert!(html.contains("<title>Mirage</title>"), "{html}");

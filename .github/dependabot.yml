@@ -9,9 +9,6 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     groups:
-      # Tauri and its plugins must move together.
-      tauri:
-        patterns: ["tauri", "tauri-*"]
       cargo-minor:
         update-types: [minor, patch]
       cargo-major:
@@ -24,9 +21,6 @@ updates:
       day: monday
     open-pull-requests-limit: 5
     groups:
-      # Must stay on the same minor version as the `tauri` crate.
-      tauri:
-        patterns: ["@tauri-apps/*"]
       npm-minor:
         update-types: [minor, patch]
       npm-major:

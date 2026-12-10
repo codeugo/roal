@@ -57,8 +57,8 @@ More documentation: [HTTP and WebSocket API](docs/api.md) · [Architecture](docs
   external IP discovery through an HTTP, HTTPS or SOCKS5 proxy, with optional credentials. UDP
   trackers are refused while a proxy is set, so they cannot leak your address.
 - **Three front-ends.** A headless daemon (`mirage run`), the web UI (`mirage serve`) and a
-  desktop app (tray icon, notifications, drag and drop, `.torrent` file association, launch at
-  login).
+  native desktop app (wxWidgets: menu bar, toolbar, torrent list, tray icon, notifications, drag
+  and drop, `.torrent` file association, launch at login).
 - **Full CLI control.** `status` (with a live `--watch` view), `start`, `stop`, `torrents`,
   `config` and `clients` work against the running instance, against a remote one (`--url`), or
   directly on the data directory when nothing runs. `--json` output for scripts.
@@ -74,23 +74,32 @@ More documentation: [HTTP and WebSocket API](docs/api.md) · [Architecture](docs
   `state.json`, or fixed with `--peer-port`) that accepts and closes connections, like a live
   client.
 - Graceful shutdown: `stopped` announces are sent when seeding stops or the program exits.
-- Web UI with live updates over a WebSocket, English and French, dark and light themes, usable on
-  a phone.
+- Deliberately plain user interfaces that look like the system they run on: the desktop app uses
+  native controls, the web UI the browser's own; both follow the system light or dark mode and
+  are in English and French. The web UI updates live over a WebSocket and is usable on a phone.
 - Security for the web UI: random 256-bit token by default, brute-force damper (which never locks
   out the right token), DNS rebinding protection, optional secret path prefix, strict Content
-  Security Policy, frames denied, owner-only data files on Unix.
+  Security Policy (no inline script or style), frames denied, owner-only data files on Unix.
 - Multi-arch (amd64, arm64) container image on `scratch`, running as an unprivileged user.
 - New qBittorrent releases get a profile automatically (scheduled workflow).
 
 ## Screenshots
 
-| Dashboard (dark) | Dashboard (light) |
+**Desktop app** (Windows, dark mode, French system locale)
+
+| Main window | Settings |
 |---|---|
-| ![Dashboard, dark theme](docs/screenshots/dashboard-dark.png) | ![Dashboard, light theme](docs/screenshots/dashboard-light.png) |
+| ![Desktop app: menu bar, toolbar, torrent list and status bar](docs/screenshots/desktop-windows.png) | ![Desktop app: settings dialog](docs/screenshots/desktop-settings.png) |
+
+**Web UI**
+
+| Light | Dark |
+|---|---|
+| ![Web UI in light mode: toolbar, sortable torrent list, status bar](docs/screenshots/web-light.png) | ![Web UI in dark mode](docs/screenshots/web-dark.png) |
 
 | Settings | Phone |
 |---|---|
-| ![Settings drawer](docs/screenshots/settings.png) | <img src="docs/screenshots/mobile.png" alt="Phone layout" width="260"> |
+| ![Web UI: settings dialog](docs/screenshots/web-settings.png) | <img src="docs/screenshots/web-mobile.png" alt="Web UI on a phone" width="260"> |
 
 ## Install
 
@@ -101,7 +110,7 @@ Every [release](https://github.com/codeugo/mirage/releases) provides:
 | CLI, Linux x86_64 / arm64 (static) | `mirage-<version>-x86_64-unknown-linux-musl.tar.gz`, `mirage-<version>-aarch64-unknown-linux-musl.tar.gz` |
 | CLI, macOS Apple Silicon / Intel | `mirage-<version>-aarch64-apple-darwin.tar.gz`, `mirage-<version>-x86_64-apple-darwin.tar.gz` |
 | CLI, Windows x64 | `mirage-<version>-x86_64-pc-windows-msvc.zip` |
-| Desktop app, Windows 10/11 | `mirage-desktop-<version>-windows-x64-setup.exe` (per-user installer), `mirage-desktop-<version>-windows-x64.msi` |
+| Desktop app, Windows x64 | `mirage-desktop-<version>-windows-x64-setup.exe` (per-user installer, English and French), `mirage-desktop-<version>-windows-x64.msi` |
 | Desktop app, macOS 11+ (universal) | `mirage-desktop-<version>-macos-universal.dmg` |
 | Desktop app, Linux | `mirage-desktop-<version>-linux-amd64.deb`, `…-linux-x86_64.rpm`, `…-linux-amd64.AppImage` |
 | Container image | `ghcr.io/codeugo/mirage:<version>` and `:latest` (linux/amd64, linux/arm64) |
@@ -112,6 +121,11 @@ Every [release](https://github.com/codeugo/mirage/releases) provides:
 > publisher ("More info" › "Run anyway"). On macOS, after copying Mirage.app to Applications,
 > clear the quarantine flag once: `xattr -dr com.apple.quarantine /Applications/Mirage.app`
 > (do the same for the `mirage` CLI binary if Gatekeeper blocks it).
+
+> [!WARNING]
+> The desktop app has been tested by hand on Windows only. The macOS and Linux desktop packages
+> are built by the release workflow but have not been tried on a real machine yet: please report
+> any problem.
 
 ### CLI
 
@@ -128,9 +142,18 @@ Shell completions: `mirage completions <bash|zsh|fish|powershell|elvish>`, e.g.
 
 ### Desktop app
 
-Run the installer for your platform. The desktop app embeds the engine and the same web UI; it
-keeps running in the tray when its window is closed. On Linux the tray icon needs the
-AppIndicator library (`libayatana-appindicator3-1` on Debian/Ubuntu, pulled in by the `.deb`).
+Run the installer for your platform: the Windows `setup.exe` installs for the current user
+without administrator rights; on macOS, open the `.dmg` and copy Mirage.app to Applications; on
+Linux,
+install the `.deb` (`sudo apt install ./mirage-desktop-<version>-linux-amd64.deb`) or the `.rpm`,
+or make the AppImage executable and run it. The installers and packages (not the AppImage)
+declare Mirage as an application for `.torrent` files.
+
+The desktop app is a single native executable (wxWidgets, linked statically) with the engine
+built in: it needs no web browser, no web runtime and no other Mirage program. On Linux it uses
+GTK 3, and its tray icon needs the AppIndicator library (`libayatana-appindicator3-1` on
+Debian/Ubuntu, a dependency of the `.deb`). The Linux packages are built on Ubuntu 24.04 and
+linked against its glibc (2.39), so older distributions may be unable to run them.
 
 ### Docker
 
@@ -212,10 +235,18 @@ mirage serve
 
 The banner shows the URL to open, `http://127.0.0.1:8080/#token=…`: the fragment signs the
 browser in and is removed from the address bar. Without `--token` (or `MIRAGE_TOKEN`), a new
-random token is generated at every start. Add torrents by dragging them onto the page, change
-the settings from the drawer, and start or stop seeding from the header. The upload speed in the
-header is the sum of the torrents' speeds: the configured rate range is a global budget shared by
-the active torrents, not a per-torrent rate.
+random token is generated at every start.
+
+The page is a plain list, styled by the browser and following the system light or dark mode: a
+toolbar (**Start seeding** / **Stop seeding**, **Add…**, **Remove**, **Settings…**), the torrent
+list (Name, Status, Speed, Uploaded, Peers; click a header to sort, Ctrl/Shift-click or the
+keyboard to select, right-click or Delete to remove) and a status bar (upload speed, uploaded this
+session, emulated client, number of torrents). `.torrent` files can also be dropped anywhere on
+the page. **Settings…** opens a dialog with the configuration, the language (browser default,
+English or French) and **Sign out**. The token, the language and the sort order are kept in the
+browser's local storage. The upload speed in the status bar is the sum of the torrents' speeds:
+the configured rate range is a global budget shared by the active torrents, not a per-torrent
+rate.
 
 `mirage serve` is `mirage run --web`: the same daemon, with the UI served on its endpoint
 (127.0.0.1:8080 by default; `--bind` to change it). Read
@@ -224,22 +255,62 @@ loopback.
 
 ### Desktop
 
-Launch Mirage from your applications menu. The window shows the same dashboard as the web UI,
-without any token or port: the UI talks to the in-process engine directly. Drop `.torrent` files
-on the window, or open them with Mirage from your file manager. The tray menu shows the seeding
-status and lets you show the window, start or stop seeding, open the data folder and quit
-(`stopped` announces are sent first). The settings drawer
-has desktop-only options: launch at login, start minimised to the tray, start seeding on launch.
+Launch Mirage from your applications menu. It is an ordinary native window, in English or French
+according to the system language, light or dark like the system, with no token or port: the
+engine runs inside the app.
+
+- **Menu bar:** File (Add Torrents… Ctrl+O, Start Seeding, Stop Seeding, Open Data Folder, Close
+  Window Ctrl+W, Quit Ctrl+Q), Edit (Remove Del, Select All Ctrl+A, Settings… Ctrl+,), Help
+  (About Mirage). On macOS, Quit, Settings… and About Mirage are in the application menu, with
+  the Cmd shortcuts.
+- **Toolbar:** Start, Stop, Add…, Remove, Settings….
+- **Torrent list:** Name, Status, Speed, Uploaded, Peers; click a header to sort (the order is
+  remembered), right-click for Remove and Open Data Folder. Drop `.torrent` files on the list, or
+  open them with Mirage from your file manager.
+- **Status bar:** upload speed (or "Not seeding"), uploaded this session, emulated client, number
+  of torrents.
+- **Settings…:** a standard dialog with the configuration (upload rate range, simultaneous seeds,
+  emulated client, ratio target, zero-leecher rule, proxy) and three desktop options: launch Mirage
+  at sign-in, start minimised to the tray (notification area, or menu bar on macOS), start seeding
+  when Mirage starts.
+- **Tray icon:** its tooltip shows the seeding status and speed; its menu shows or hides the
+  window, starts or stops seeding, opens the data folder and quits. On Windows and Linux a click
+  on the icon shows or hides the window.
+
+Closing the window keeps Mirage seeding in the tray (a notification says so the first time);
+**Quit** sends the `stopped` announces, then exits. Engine warnings and errors appear as desktop
+notifications. Only one copy runs per user session: opening Mirage again, or opening a `.torrent`
+file with it, hands the files over to the running copy, which shows its window.
+
+The desktop executable (`mirage-desktop`) accepts a few arguments, for scripts and shortcuts:
+
+```text
+mirage-desktop [--data-dir <DIR>] [--quit] [FILE.torrent | file:///…/FILE.torrent]...
+```
+
+`--data-dir` overrides `MIRAGE_DATA_DIR` and the default location (it is only honoured by the
+first copy); `--quit` asks the running copy to quit gracefully.
 
 The desktop app and the CLI share the same data directory by default (see
-[Data directory](#data-directory)); the desktop app's own logs and window state live in its
-application directories (identifier `app.mirage.desktop`). Only one engine can use a data
-directory at a time, which a lock enforces: while the desktop app runs, `mirage run` exits with
-status 4, and the desktop app started on a directory that `mirage run` uses shows an "already
-running" dialog and exits. While the desktop app owns the directory, `mirage status`,
-`start` and `stop` exit with status 3 and say so (the desktop app has no control endpoint), but
-`mirage torrents add/remove` and `mirage config set` still work on the files, and the desktop app
-picks the changes up live.
+[Data directory](#data-directory)); the desktop preferences (window position and size, sort
+order, startup options) are stored in it as `desktop.json`. The desktop app's own files live
+elsewhere, named after its identifier `app.mirage.desktop`:
+
+| | Windows | macOS | Linux |
+|---|---|---|---|
+| Logs (one file per day, 7 kept) | `%LOCALAPPDATA%\app.mirage.desktop\logs` | `~/Library/Logs/app.mirage.desktop` | `~/.local/share/app.mirage.desktop/logs` |
+| Single-instance lock and endpoint | `%LOCALAPPDATA%\app.mirage.desktop` | `~/Library/Application Support/app.mirage.desktop` | `~/.local/share/app.mirage.desktop` |
+
+(On Linux, `~/.local/share` is `$XDG_DATA_HOME` when that is set.) `MIRAGE_LOG` (or `RUST_LOG`)
+sets the log filter, `info` by default. The uninstaller of the Windows `setup.exe` offers to
+delete these files (unticked by default); no uninstaller deletes the data directory.
+
+Only one engine can use a data directory at a time, which a lock enforces: while the desktop app
+runs, `mirage run` exits with status 4, and the desktop app started on a directory that
+`mirage run` uses shows an "already running" dialog and exits. While the desktop app owns the
+directory, `mirage status`, `start` and `stop` exit with status 3 and say so (the desktop app has
+no control endpoint), but `mirage torrents add/remove` and `mirage config set` still work on the
+files, and the desktop app picks the changes up live.
 
 ## Data directory
 
@@ -263,7 +334,7 @@ and the desktop app). The layout is JOAL's, plus a few files of Mirage's own:
 ├─ state.json         engine state kept across restarts (the peer port)
 ├─ instance.lock      locked by the running engine (one engine per data directory)
 ├─ instance.json      written by `mirage run`/`serve`: control URL and token (removed on exit)
-└─ desktop.json       desktop app preferences
+└─ desktop.json       desktop app preferences (window, sort order, startup options)
 ```
 
 **Permissions.** `instance.json` contains the API token, and the torrent files contain your
@@ -284,7 +355,8 @@ icacls C:\joal-conf /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F" "SYSTEM:(OI)(
 ## Configuration
 
 `config.json` uses JOAL's keys and semantics. Mirage writes it pretty-printed and keeps keys it
-does not know. Change it from the web UI, with `mirage config set`, through the API, or by hand:
+does not know. Change it from the web UI or the desktop app, with `mirage config set`, through the
+API, or by hand:
 a running engine notices the edited file and applies it like any other change (an invalid file is
 reported and ignored, the current configuration stays in effect).
 
@@ -519,42 +591,81 @@ BitComet cannot be emulated (as with JOAL). Any client can be added as a `.clien
 
 ## Building from source
 
+### CLI and web UI
+
 Prerequisites:
 
-- [Rust](https://rustup.rs/) stable (`rust-toolchain.toml` selects it). Minimum: 1.89 for the CLI
-  and libraries, 1.94 for the desktop app.
+- [Rust](https://rustup.rs/) stable (`rust-toolchain.toml` selects it); the declared minimum
+  (`rust-version`) is 1.89.
 - [Node.js](https://nodejs.org/) 22.12 or newer (24 LTS recommended), for the web UI.
-- Desktop app only, the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/):
-  - Debian/Ubuntu: `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential curl wget file patchelf`
-  - Windows: the Microsoft C++ Build Tools ("Desktop development with C++"); WebView2 is part of
-    Windows 10/11.
-  - macOS: the Xcode Command Line Tools (`xcode-select --install`).
 
 No OpenSSL or other system library is needed for the CLI: TLS is rustls with ring.
 
 ```sh
-# 1. The web UI (embedded into the binaries at compile time)
+# 1. The web UI (embedded into the `mirage` binary at compile time)
 npm ci --prefix web
 npm --prefix web run build
 
 # 2. The CLI: target/release/mirage
 cargo build --release
-
-# 3. The desktop app: installers under target/release/bundle/
-npm --prefix web run tauri -- build
-#    macOS universal build:
-#    rustup target add aarch64-apple-darwin x86_64-apple-darwin
-#    npm --prefix web run tauri -- build --target universal-apple-darwin
 ```
 
-If `web/dist` does not exist when `cargo build` runs, the binary embeds a placeholder page
-explaining how to build the UI (the API works regardless). `MIRAGE_WEB_DIST=<dir>` makes the build
-embed another directory.
+A bare `cargo build` / `cargo test` covers the core, the server and the CLI: the desktop app is
+not a default workspace member. If `web/dist` does not exist when `cargo build` runs, the binary
+embeds a placeholder page explaining how to build the UI (the API works regardless).
+`MIRAGE_WEB_DIST=<dir>` makes the build embed another directory.
 
-Development: `cargo test` (core, server, CLI), `cargo test -p mirage-desktop`,
-`npm --prefix web run dev` (Vite dev server, proxied to a Mirage running on 127.0.0.1:8080;
-`npm --prefix web run dev:mock` runs the UI on mock data), `npm --prefix web run check`,
-`npm --prefix web run lint`, `npm --prefix web test`.
+### Desktop app
+
+The desktop app does not use the web UI or Node.js. Its build compiles wxWidgets from source
+(through the `wxdragon` crate): the first build downloads the wxWidgets 3.3.4 sources from GitHub
+and takes several minutes. Prerequisites, besides Rust:
+
+- **Windows:** Visual Studio or its Build Tools with "Desktop development with C++" and the
+  "C++ CMake tools for Windows" component (CMake and Ninja; both must be on the `PATH`), and LLVM
+  for libclang (`winget install LLVM.LLVM`; set `LIBCLANG_PATH` to the folder containing
+  `libclang.dll` if it is not found). Build from a "Developer PowerShell" / "x64 Native Tools"
+  prompt, so that the MSVC compiler is on the `PATH`.
+- **macOS:** the Xcode Command Line Tools (`xcode-select --install`, which also provide libclang),
+  CMake and Ninja (`brew install cmake ninja`).
+- **Debian/Ubuntu:**
+  `sudo apt install build-essential cmake ninja-build pkg-config clang libclang-dev libgtk-3-dev libayatana-appindicator3-dev libxtst-dev libsm-dev libxkbcommon-dev libwayland-dev libgl-dev libegl-dev libpng-dev libjpeg-dev libtiff-dev libexpat1-dev zlib1g-dev`
+
+```sh
+cargo run -p mirage-desktop                         # debug build, started at once
+cargo build --release --locked -p mirage-desktop    # target/release/mirage-desktop
+```
+
+Installers are made from that release binary with
+[cargo-packager](https://github.com/crabnebula-dev/cargo-packager) (0.11.8 in the release
+workflow) and, for the RPM, [cargo-generate-rpm](https://github.com/cat-in-136/cargo-generate-rpm)
+(0.21.1); they land in `target/packages/` (RPM: `target/[<triple>/]generate-rpm/`):
+
+```sh
+# Linux (after `cargo build --release --locked -p mirage-desktop`)
+cargo packager --release -p mirage-desktop -f deb,appimage
+cargo generate-rpm -p crates/mirage-desktop
+```
+
+```powershell
+# Windows: setup.exe and .msi, without the Visual C++ runtime DLLs (as the release workflow does)
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C target-feature=+crt-static"
+cargo build --release --locked -p mirage-desktop --target x86_64-pc-windows-msvc
+cargo packager --release -p mirage-desktop --target x86_64-pc-windows-msvc -f nsis,wix
+```
+
+On macOS the release workflow builds both architectures, joins them with `lipo` into
+`target/universal-apple-darwin/release/mirage-desktop`, then runs
+`cargo packager --release -p mirage-desktop --target universal-apple-darwin -f app,dmg`; see the
+comments of [`crates/mirage-desktop/Cargo.toml`](crates/mirage-desktop/Cargo.toml) and
+[`release.yml`](.github/workflows/release.yml).
+
+### Development
+
+`cargo test` (core, server, CLI), `cargo test -p mirage-desktop` (needs the desktop
+prerequisites), `npm --prefix web run dev` (Vite dev server, proxied to a Mirage running on
+127.0.0.1:8080, or `VITE_API_TARGET`; `npm --prefix web run dev:mock` runs the UI on mock data),
+`npm --prefix web run check`, `npm --prefix web run lint`, `npm --prefix web test`.
 
 ## Project layout
 
@@ -563,8 +674,8 @@ crates/
 ├─ mirage-core/       engine library: torrents, profiles, trackers (HTTP/UDP), proxy, actor
 ├─ mirage-server/     REST + WebSocket API (axum) and the embedded web UI
 ├─ mirage-cli/        the `mirage` binary
-└─ mirage-desktop/    the Tauri v2 desktop app (not a default workspace member)
-web/                  Svelte 5 + TypeScript single-page app, shared by the server and the desktop app
+└─ mirage-desktop/    the native desktop app, wxWidgets via wxdragon (not a default workspace member)
+web/                  Svelte 5 + TypeScript single-page app (the web UI), embedded by mirage-server
 resources/clients/    bundled emulation profiles (embedded at compile time)
 scripts/client-update-detector/   profile generators (from JOAL)
 assets/               logo, icons, banners

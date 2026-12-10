@@ -60,8 +60,9 @@ Documentation complémentaire (en anglais) : [API HTTP et WebSocket](docs/api.md
   identifiants facultatifs. Les trackers UDP sont refusés tant qu'un proxy est défini, pour ne
   pas divulguer votre adresse.
 - **Trois interfaces.** Un démon sans interface (`mirage run`), l'interface web (`mirage serve`) et
-  une application de bureau (icône de zone de notification, notifications, glisser-déposer,
-  association des fichiers `.torrent`, lancement à l'ouverture de session).
+  une application de bureau native (wxWidgets : barre de menus, barre d'outils, liste des
+  torrents, icône de zone de notification, notifications, glisser-déposer, association des
+  fichiers `.torrent`, lancement à l'ouverture de session).
 - **Pilotage complet en ligne de commande.** `status` (avec une vue en direct `--watch`), `start`,
   `stop`, `torrents`, `config` et `clients` agissent sur l'instance en cours, sur une instance
   distante (`--url`), ou directement sur le dossier de données quand rien ne tourne. Sortie
@@ -80,25 +81,35 @@ Documentation complémentaire (en anglais) : [API HTTP et WebSocket](docs/api.md
   les connexions, comme un client actif.
 - Arrêt propre : les annonces `stopped` sont envoyées quand le partage s'arrête ou que le
   programme se termine.
-- Interface web mise à jour en direct par WebSocket, en anglais et en français, thèmes sombre et
-  clair, utilisable sur téléphone.
+- Des interfaces volontairement sobres, à l'image du système qui les exécute : l'application de
+  bureau utilise les contrôles natifs, l'interface web ceux du navigateur ; toutes deux suivent le
+  mode clair ou sombre du système et existent en anglais et en français. L'interface web se met à
+  jour en direct par WebSocket et s'utilise aussi sur téléphone.
 - Sécurité de l'interface web : jeton aléatoire de 256 bits par défaut, frein contre la force
   brute (qui ne bloque jamais le bon jeton), protection contre le DNS rebinding, préfixe de chemin
-  secret facultatif, Content Security Policy stricte, cadres interdits, fichiers de données
-  réservés au propriétaire sous Unix.
+  secret facultatif, Content Security Policy stricte (aucun script ni style en ligne), cadres
+  interdits, fichiers de données réservés au propriétaire sous Unix.
 - Image conteneur multi-architecture (amd64, arm64) sur `scratch`, exécutée par un utilisateur
   non privilégié.
 - Les nouvelles versions de qBittorrent reçoivent automatiquement un profil (workflow planifié).
 
 ## Captures d'écran
 
-| Tableau de bord (sombre) | Tableau de bord (clair) |
-|---|---|
-| ![Tableau de bord, thème sombre](docs/screenshots/dashboard-dark.png) | ![Tableau de bord, thème clair](docs/screenshots/dashboard-light.png) |
+**Application de bureau** (Windows, mode sombre, système en français)
 
-| Réglages | Téléphone |
+| Fenêtre principale | Paramètres |
 |---|---|
-| ![Panneau des réglages](docs/screenshots/settings.png) | <img src="docs/screenshots/mobile.png" alt="Affichage sur téléphone" width="260"> |
+| ![Application de bureau : barre de menus, barre d'outils, liste des torrents et barre d'état](docs/screenshots/desktop-windows.png) | ![Application de bureau : fenêtre des paramètres](docs/screenshots/desktop-settings.png) |
+
+**Interface web**
+
+| Clair | Sombre |
+|---|---|
+| ![Interface web en mode clair : barre d'outils, liste triable des torrents, barre d'état](docs/screenshots/web-light.png) | ![Interface web en mode sombre](docs/screenshots/web-dark.png) |
+
+| Paramètres | Téléphone |
+|---|---|
+| ![Interface web : fenêtre des paramètres](docs/screenshots/web-settings.png) | <img src="docs/screenshots/web-mobile.png" alt="Interface web sur téléphone" width="260"> |
 
 ## Installation
 
@@ -109,7 +120,7 @@ Chaque [version publiée](https://github.com/codeugo/mirage/releases) fournit :
 | CLI, Linux x86_64 / arm64 (statique) | `mirage-<version>-x86_64-unknown-linux-musl.tar.gz`, `mirage-<version>-aarch64-unknown-linux-musl.tar.gz` |
 | CLI, macOS Apple Silicon / Intel | `mirage-<version>-aarch64-apple-darwin.tar.gz`, `mirage-<version>-x86_64-apple-darwin.tar.gz` |
 | CLI, Windows x64 | `mirage-<version>-x86_64-pc-windows-msvc.zip` |
-| Application de bureau, Windows 10/11 | `mirage-desktop-<version>-windows-x64-setup.exe` (installation par utilisateur), `mirage-desktop-<version>-windows-x64.msi` |
+| Application de bureau, Windows x64 | `mirage-desktop-<version>-windows-x64-setup.exe` (installation par utilisateur, en anglais et en français), `mirage-desktop-<version>-windows-x64.msi` |
 | Application de bureau, macOS 11+ (universelle) | `mirage-desktop-<version>-macos-universal.dmg` |
 | Application de bureau, Linux | `mirage-desktop-<version>-linux-amd64.deb`, `…-linux-x86_64.rpm`, `…-linux-amd64.AppImage` |
 | Image conteneur | `ghcr.io/codeugo/mirage:<version>` et `:latest` (linux/amd64, linux/arm64) |
@@ -121,6 +132,11 @@ Chaque [version publiée](https://github.com/codeugo/mirage/releases) fournit :
 > copié Mirage.app dans Applications, retirez une fois l'attribut de quarantaine :
 > `xattr -dr com.apple.quarantine /Applications/Mirage.app` (de même pour le binaire `mirage` si
 > Gatekeeper le bloque).
+
+> [!WARNING]
+> L'application de bureau n'a été testée à la main que sous Windows. Les paquets macOS et Linux de
+> l'application de bureau sont produits par le workflow de publication mais n'ont pas encore été
+> essayés sur une vraie machine : signalez tout problème.
 
 ### CLI
 
@@ -137,10 +153,19 @@ Complétion du shell : `mirage completions <bash|zsh|fish|powershell|elvish>`, p
 
 ### Application de bureau
 
-Lancez l'installeur correspondant à votre système. L'application embarque le moteur et la même
-interface web ; elle reste active dans la zone de notification quand sa fenêtre est fermée. Sous
-Linux, l'icône a besoin de la bibliothèque AppIndicator (`libayatana-appindicator3-1` sous
-Debian/Ubuntu, installée avec le `.deb`).
+Lancez l'installeur correspondant à votre système : le `setup.exe` de Windows installe pour
+l'utilisateur courant, sans droits d'administrateur ; sous macOS, ouvrez le `.dmg` et copiez
+Mirage.app dans Applications ; sous Linux, installez le `.deb`
+(`sudo apt install ./mirage-desktop-<version>-linux-amd64.deb`) ou le `.rpm`, ou rendez
+l'AppImage exécutable et lancez-la. Les installeurs et paquets (pas l'AppImage) déclarent Mirage
+comme application pour les fichiers `.torrent`.
+
+L'application de bureau est un unique exécutable natif (wxWidgets, lié statiquement) qui contient
+le moteur : elle n'a besoin ni de navigateur web, ni d'environnement d'exécution web, ni d'aucun
+autre programme Mirage. Sous Linux, elle utilise GTK 3, et son icône de zone de notification a
+besoin de la bibliothèque AppIndicator (`libayatana-appindicator3-1` sous Debian/Ubuntu, une
+dépendance du `.deb`). Les paquets Linux sont compilés sous Ubuntu 24.04 et liés à sa glibc
+(2.39) : des distributions plus anciennes risquent de ne pas pouvoir les exécuter.
 
 ### Docker
 
@@ -226,10 +251,19 @@ mirage serve
 
 La bannière affiche l'URL à ouvrir, `http://127.0.0.1:8080/#token=…` : le fragment connecte le
 navigateur puis disparaît de la barre d'adresse. Sans `--token` (ni `MIRAGE_TOKEN`), un nouveau
-jeton aléatoire est généré à chaque démarrage. Ajoutez des torrents en les glissant sur la page,
-modifiez les réglages depuis le panneau latéral, et démarrez ou arrêtez le partage depuis
-l'en-tête. Le débit d'envoi de l'en-tête est la somme des débits des torrents : la plage de débit
-configurée est un budget global réparti entre les torrents actifs, pas un débit par torrent.
+jeton aléatoire est généré à chaque démarrage.
+
+La page est une simple liste, mise en forme par le navigateur et suivant le mode clair ou sombre
+du système : une barre d'outils (**Démarrer le partage** / **Arrêter le partage**, **Ajouter…**,
+**Supprimer**, **Paramètres…**), la liste des torrents (Nom, État, Vitesse, Envoyé, Pairs ; un clic
+sur un en-tête trie, Ctrl/Maj-clic ou le clavier sélectionnent, clic droit ou Suppr pour
+supprimer) et une barre d'état (débit d'envoi, envoi de la session, client imité, nombre de
+torrents). On peut aussi déposer des fichiers `.torrent` n'importe où sur la page.
+**Paramètres…** ouvre une fenêtre avec la configuration, la langue (langue du navigateur, anglais
+ou français) et **Se déconnecter**. Le jeton, la langue et l'ordre de tri sont conservés dans le
+stockage local du navigateur. Le débit d'envoi de la barre d'état est la somme des débits des
+torrents : la plage de débit configurée est un budget global réparti entre les torrents actifs,
+pas un débit par torrent.
 
 `mirage serve` équivaut à `mirage run --web` : le même démon, avec l'interface servie sur son point
 d'accès (127.0.0.1:8080 par défaut ; `--bind` pour le changer). Lisez
@@ -238,20 +272,62 @@ autre chose que la boucle locale.
 
 ### Application de bureau
 
-Lancez Mirage depuis le menu des applications. La fenêtre affiche le même tableau de bord que
-l'interface web, sans jeton ni port : l'interface parle directement au moteur intégré. Déposez
-des fichiers `.torrent` sur la fenêtre, ou ouvrez-les avec Mirage depuis votre gestionnaire de
-fichiers. Le menu de la zone de notification affiche l'état du partage et permet d'afficher la
-fenêtre, de démarrer ou d'arrêter le partage, d'ouvrir le dossier de données et de quitter (les
-annonces `stopped` sont d'abord envoyées). Le panneau des réglages propose des options propres au
-bureau : lancement à l'ouverture de session, démarrage réduit dans la zone de notification,
-partage dès le lancement.
+Lancez Mirage depuis le menu des applications. C'est une fenêtre native ordinaire, en français ou
+en anglais selon la langue du système, claire ou sombre comme le système, sans jeton ni port : le
+moteur tourne dans l'application.
+
+- **Barre de menus :** Fichier (Ajouter des torrents… Ctrl+O, Démarrer le partage, Arrêter le
+  partage, Ouvrir le dossier de données, Fermer la fenêtre Ctrl+W, Quitter Ctrl+Q), Édition
+  (Retirer Suppr, Tout sélectionner Ctrl+A, Paramètres… Ctrl+,), Aide (À propos de Mirage). Sous
+  macOS, Quitter, Paramètres… et À propos de Mirage se trouvent dans le menu de l'application, avec
+  les raccourcis Cmd.
+- **Barre d'outils :** Démarrer, Arrêter, Ajouter…, Retirer, Paramètres….
+- **Liste des torrents :** Nom, État, Vitesse, Envoyé, Pairs ; un clic sur un en-tête trie (l'ordre
+  est mémorisé), le clic droit propose Retirer et Ouvrir le dossier de données. Déposez des
+  fichiers `.torrent` sur la liste, ou ouvrez-les avec Mirage depuis votre gestionnaire de
+  fichiers.
+- **Barre d'état :** débit d'envoi (ou « Partage arrêté »), envoi de la session, client imité,
+  nombre de torrents.
+- **Paramètres… :** une fenêtre standard avec la configuration (plage de débit d'envoi, torrents
+  partagés simultanément, client imité, objectif de ratio, règle des essaims sans leecher, proxy)
+  et trois options propres au bureau : lancer Mirage à l'ouverture de session, démarrer réduit dans
+  la zone de notification (la barre des menus sous macOS), démarrer le partage au lancement.
+- **Icône de zone de notification :** son info-bulle indique l'état et le débit du partage ; son
+  menu affiche ou masque la fenêtre, démarre ou arrête le partage, ouvre le dossier de données et
+  quitte. Sous Windows et Linux, un clic sur l'icône affiche ou masque la fenêtre.
+
+Fermer la fenêtre laisse Mirage partager depuis la zone de notification (une notification le
+rappelle la première fois) ; **Quitter** envoie les annonces `stopped`, puis ferme l'application.
+Les avertissements et erreurs du moteur s'affichent en notifications du bureau. Une seule copie
+tourne par session utilisateur : relancer Mirage, ou ouvrir un fichier `.torrent` avec lui,
+transmet les fichiers à la copie en cours, qui affiche sa fenêtre.
+
+L'exécutable de bureau (`mirage-desktop`) accepte quelques arguments, pour les scripts et les
+raccourcis :
+
+```text
+mirage-desktop [--data-dir <DOSSIER>] [--quit] [FICHIER.torrent | file:///…/FICHIER.torrent]...
+```
+
+`--data-dir` prime sur `MIRAGE_DATA_DIR` et l'emplacement par défaut (seule la première copie en
+tient compte) ; `--quit` demande à la copie en cours de quitter proprement.
 
 L'application de bureau et la CLI partagent par défaut le même dossier de données (voir
-[Dossier de données](#dossier-de-données)) ; les journaux et l'état de la fenêtre de
-l'application de bureau restent dans ses propres dossiers d'application (identifiant
-`app.mirage.desktop`). Un seul moteur peut utiliser un dossier de données à la fois, ce qu'impose
-un verrou : tant que l'application de bureau tourne, `mirage run` se termine avec le code 4, et
+[Dossier de données](#dossier-de-données)) ; les préférences du bureau (position et taille de la
+fenêtre, ordre de tri, options de démarrage) y sont enregistrées dans `desktop.json`. Les fichiers
+propres à l'application de bureau sont ailleurs, sous son identifiant `app.mirage.desktop` :
+
+| | Windows | macOS | Linux |
+|---|---|---|---|
+| Journaux (un fichier par jour, 7 conservés) | `%LOCALAPPDATA%\app.mirage.desktop\logs` | `~/Library/Logs/app.mirage.desktop` | `~/.local/share/app.mirage.desktop/logs` |
+| Verrou d'instance unique et point d'accès | `%LOCALAPPDATA%\app.mirage.desktop` | `~/Library/Application Support/app.mirage.desktop` | `~/.local/share/app.mirage.desktop` |
+
+(Sous Linux, `~/.local/share` est `$XDG_DATA_HOME` quand cette variable est définie.)
+`MIRAGE_LOG` (ou `RUST_LOG`) règle le filtre des journaux, `info` par défaut. Le programme de
+désinstallation du `setup.exe` de Windows propose de supprimer ces fichiers (case décochée par
+défaut) ; aucun programme de désinstallation ne supprime le dossier de données.
+
+Un seul moteur peut utiliser un dossier de données à la fois, ce qu'impose un verrou : tant que l'application de bureau tourne, `mirage run` se termine avec le code 4, et
 l'application de bureau lancée sur un dossier qu'utilise `mirage run` affiche une fenêtre « déjà
 en cours d'exécution » et se ferme. Tant que l'application de bureau détient le dossier,
 `mirage status`, `start` et `stop` se terminent avec le code 3 en l'expliquant (l'application de
@@ -282,7 +358,7 @@ propres à Mirage :
 ├─ state.json         état du moteur conservé entre les démarrages (le port pair)
 ├─ instance.lock      verrouillé par le moteur en cours (un moteur par dossier de données)
 ├─ instance.json      écrit par `mirage run`/`serve` : URL de contrôle et jeton (supprimé à l'arrêt)
-└─ desktop.json       préférences de l'application de bureau
+└─ desktop.json       préférences de l'application de bureau (fenêtre, tri, options de démarrage)
 ```
 
 **Droits d'accès.** `instance.json` contient le jeton de l'API, et les fichiers torrent vos
@@ -304,8 +380,8 @@ icacls C:\joal-conf /inheritance:r /grant:r "%USERNAME%:(OI)(CI)F" "SYSTEM:(OI)(
 ## Configuration
 
 `config.json` reprend les clés et la sémantique de JOAL. Mirage l'écrit indenté et conserve les
-clés qu'il ne connaît pas. Modifiez-le depuis l'interface web, avec `mirage config set`, via l'API,
-ou à la main : un moteur en cours remarque le fichier modifié et l'applique comme tout autre
+clés qu'il ne connaît pas. Modifiez-le depuis l'interface web ou l'application de bureau, avec
+`mirage config set`, via l'API, ou à la main : un moteur en cours remarque le fichier modifié et l'applique comme tout autre
 changement (un fichier invalide est signalé et ignoré, la configuration en vigueur est conservée).
 
 ```json
@@ -547,44 +623,85 @@ encore de profil. BitComet ne peut pas être imité (comme avec JOAL). N'importe
 
 ## Compiler depuis les sources
 
+### CLI et interface web
+
 Prérequis :
 
-- [Rust](https://rustup.rs/) stable (sélectionné par `rust-toolchain.toml`). Minimum : 1.89 pour la
-  CLI et les bibliothèques, 1.94 pour l'application de bureau.
+- [Rust](https://rustup.rs/) stable (sélectionné par `rust-toolchain.toml`) ; le minimum déclaré
+  (`rust-version`) est 1.89.
 - [Node.js](https://nodejs.org/) 22.12 ou plus récent (24 LTS recommandé), pour l'interface web.
-- Pour l'application de bureau uniquement, les
-  [prérequis de Tauri](https://v2.tauri.app/start/prerequisites/) :
-  - Debian/Ubuntu : `sudo apt install libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev build-essential curl wget file patchelf`
-  - Windows : les Microsoft C++ Build Tools (« Développement Desktop en C++ ») ; WebView2 fait
-    partie de Windows 10/11.
-  - macOS : les Xcode Command Line Tools (`xcode-select --install`).
 
 La CLI n'a besoin ni d'OpenSSL ni d'aucune autre bibliothèque système : le TLS est assuré par
 rustls avec ring.
 
 ```sh
-# 1. L'interface web (intégrée aux binaires à la compilation)
+# 1. L'interface web (intégrée au binaire `mirage` à la compilation)
 npm ci --prefix web
 npm --prefix web run build
 
 # 2. La CLI : target/release/mirage
 cargo build --release
-
-# 3. L'application de bureau : installeurs dans target/release/bundle/
-npm --prefix web run tauri -- build
-#    Version universelle pour macOS :
-#    rustup target add aarch64-apple-darwin x86_64-apple-darwin
-#    npm --prefix web run tauri -- build --target universal-apple-darwin
 ```
 
-Si `web/dist` n'existe pas au moment de `cargo build`, le binaire intègre une page provisoire qui
-explique comment compiler l'interface (l'API fonctionne quand même). `MIRAGE_WEB_DIST=<dossier>`
-fait intégrer un autre dossier.
+Un simple `cargo build` / `cargo test` couvre le cœur, le serveur et la CLI : l'application de
+bureau ne fait pas partie des membres par défaut du workspace. Si `web/dist` n'existe pas au
+moment de `cargo build`, le binaire intègre une page provisoire qui explique comment compiler
+l'interface (l'API fonctionne quand même). `MIRAGE_WEB_DIST=<dossier>` fait intégrer un autre
+dossier.
 
-Développement : `cargo test` (cœur, serveur, CLI), `cargo test -p mirage-desktop`,
-`npm --prefix web run dev` (serveur de développement Vite, relayé vers un Mirage tournant sur
-127.0.0.1:8080 ; `npm --prefix web run dev:mock` lance l'interface sur des données fictives),
-`npm --prefix web run check`, `npm --prefix web run lint`, `npm --prefix web test`.
+### Application de bureau
+
+L'application de bureau n'utilise ni l'interface web ni Node.js. Sa compilation construit
+wxWidgets depuis les sources (via la crate `wxdragon`) : la première compilation télécharge les
+sources de wxWidgets 3.3.4 depuis GitHub et prend plusieurs minutes. Prérequis, en plus de Rust :
+
+- **Windows :** Visual Studio ou ses Build Tools avec « Développement Desktop en C++ » et le
+  composant « Outils CMake C++ pour Windows » (CMake et Ninja ; tous deux doivent être dans le
+  `PATH`), et LLVM pour libclang (`winget install LLVM.LLVM` ; définissez `LIBCLANG_PATH` sur le
+  dossier qui contient `libclang.dll` s'il n'est pas trouvé). Compilez depuis une invite
+  « Developer PowerShell » / « x64 Native Tools », pour que le compilateur MSVC soit dans le
+  `PATH`.
+- **macOS :** les Xcode Command Line Tools (`xcode-select --install`, qui fournissent aussi
+  libclang), CMake et Ninja (`brew install cmake ninja`).
+- **Debian/Ubuntu :**
+  `sudo apt install build-essential cmake ninja-build pkg-config clang libclang-dev libgtk-3-dev libayatana-appindicator3-dev libxtst-dev libsm-dev libxkbcommon-dev libwayland-dev libgl-dev libegl-dev libpng-dev libjpeg-dev libtiff-dev libexpat1-dev zlib1g-dev`
+
+```sh
+cargo run -p mirage-desktop                         # compilation de débogage, lancée aussitôt
+cargo build --release --locked -p mirage-desktop    # target/release/mirage-desktop
+```
+
+Les installeurs sont produits à partir de ce binaire de publication avec
+[cargo-packager](https://github.com/crabnebula-dev/cargo-packager) (0.11.8 dans le workflow de
+publication) et, pour le RPM, [cargo-generate-rpm](https://github.com/cat-in-136/cargo-generate-rpm)
+(0.21.1) ; ils arrivent dans `target/packages/` (RPM : `target/[<triple>/]generate-rpm/`) :
+
+```sh
+# Linux (après `cargo build --release --locked -p mirage-desktop`)
+cargo packager --release -p mirage-desktop -f deb,appimage
+cargo generate-rpm -p crates/mirage-desktop
+```
+
+```powershell
+# Windows : setup.exe et .msi, sans les DLL du runtime Visual C++ (comme le workflow de publication)
+$env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C target-feature=+crt-static"
+cargo build --release --locked -p mirage-desktop --target x86_64-pc-windows-msvc
+cargo packager --release -p mirage-desktop --target x86_64-pc-windows-msvc -f nsis,wix
+```
+
+Sous macOS, le workflow de publication compile les deux architectures, les réunit avec `lipo` dans
+`target/universal-apple-darwin/release/mirage-desktop`, puis lance
+`cargo packager --release -p mirage-desktop --target universal-apple-darwin -f app,dmg` ; voir les
+commentaires de [`crates/mirage-desktop/Cargo.toml`](crates/mirage-desktop/Cargo.toml) et
+[`release.yml`](.github/workflows/release.yml).
+
+### Développement
+
+`cargo test` (cœur, serveur, CLI), `cargo test -p mirage-desktop` (demande les prérequis de
+l'application de bureau), `npm --prefix web run dev` (serveur de développement Vite, relayé vers
+un Mirage tournant sur 127.0.0.1:8080, ou `VITE_API_TARGET` ; `npm --prefix web run dev:mock`
+lance l'interface sur des données fictives), `npm --prefix web run check`,
+`npm --prefix web run lint`, `npm --prefix web test`.
 
 ## Organisation du dépôt
 
@@ -593,8 +710,8 @@ crates/
 ├─ mirage-core/       bibliothèque moteur : torrents, profils, trackers (HTTP/UDP), proxy, acteur
 ├─ mirage-server/     API REST + WebSocket (axum) et interface web intégrée
 ├─ mirage-cli/        le binaire `mirage`
-└─ mirage-desktop/    l'application de bureau Tauri v2 (hors des membres par défaut du workspace)
-web/                  application monopage Svelte 5 + TypeScript, partagée par le serveur et le bureau
+└─ mirage-desktop/    l'application de bureau native, wxWidgets via wxdragon (hors des membres par défaut du workspace)
+web/                  application monopage Svelte 5 + TypeScript (l'interface web), intégrée par mirage-server
 resources/clients/    profils d'émulation fournis (intégrés à la compilation)
 scripts/client-update-detector/   générateurs de profils (repris de JOAL)
 assets/               logo, icônes, bannières

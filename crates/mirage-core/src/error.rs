@@ -1,8 +1,7 @@
 //! The crate-wide error type.
 //!
 //! Every fallible public function of `mirage-core` returns [`Result`]. Each [`Error`] maps to a
-//! stable machine-readable [`ErrorCode`] that front-ends (HTTP API, desktop IPC, CLI) expose
-//! verbatim.
+//! stable machine-readable [`ErrorCode`] that front-ends (HTTP API, CLI) expose verbatim.
 
 use std::fmt;
 

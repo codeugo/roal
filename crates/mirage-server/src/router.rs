@@ -152,9 +152,10 @@ struct SecurityHeaders(Vec<(HeaderName, HeaderValue)>);
 
 impl SecurityHeaders {
     fn new(allow_iframe: bool) -> Self {
-        // Svelte sets `style` attributes from JavaScript, hence `'unsafe-inline'` for styles only.
+        // No inline scripts or styles anywhere: the UI's CSS is in files, and the few positions it
+        // sets from JavaScript go through the CSSOM (`element.style`), which CSP does not block.
         let mut csp = String::from(
-            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+            "default-src 'self'; script-src 'self'; style-src 'self'; \
              img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; \
              form-action 'self'",
         );
