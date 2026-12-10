@@ -296,7 +296,9 @@ jobs:
         name: wxWidgets cache key
         run: |
           version=$(awk '$0 == "name = \"wxdragon-sys\"" { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
-          echo "key=wx-$RUNNER_OS-release-$version" >> "$GITHUB_OUTPUT"
+          # The cached CMake build directories embed the absolute workspace path, which
+          # contains the repository name: keep it in the key.
+          echo "key=wx-$RUNNER_OS-release-${GITHUB_REPOSITORY##*/}-$version" >> "$GITHUB_OUTPUT"
       - id: wx-cache
         uses: actions/cache/restore@v6
         with:
