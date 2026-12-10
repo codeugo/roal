@@ -311,6 +311,66 @@ pub(crate) enum DirChange {
     Config,
 }
 
+/// A watched location under both of the spellings an event may carry: the path as configured,
+/// and its canonical form. Some backends (`FSEvents` on macOS) report canonical paths, which
+/// differ from the configured one whenever the data directory is reached through a symlink
+/// (`/var/…` → `/private/var/…`).
+#[derive(Debug)]
+struct WatchedPath {
+    given: PathBuf,
+    canonical: Option<PathBuf>,
+}
+
+impl WatchedPath {
+    fn new(path: &Path) -> Self {
+        Self {
+            given: path.to_path_buf(),
+            canonical: std::fs::canonicalize(path).ok().filter(|c| c != path),
+        }
+    }
+
+    fn is(&self, path: &Path) -> bool {
+        path == self.given || self.canonical.as_deref() == Some(path)
+    }
+}
+
+/// Maps the path of a file-system event to what it means for the engine.
+#[derive(Debug)]
+struct WatchTargets {
+    torrents: WatchedPath,
+    clients: WatchedPath,
+    /// The directory holding `config.json` (the data-directory root).
+    config_dir: WatchedPath,
+    config_name: Option<std::ffi::OsString>,
+}
+
+impl WatchTargets {
+    fn new(torrents_dir: &Path, clients_dir: &Path, config_file: &Path) -> Self {
+        Self {
+            torrents: WatchedPath::new(torrents_dir),
+            clients: WatchedPath::new(clients_dir),
+            config_dir: WatchedPath::new(config_file.parent().unwrap_or(Path::new(""))),
+            config_name: config_file.file_name().map(ToOwned::to_owned),
+        }
+    }
+
+    fn classify(&self, path: &Path) -> Option<DirChange> {
+        let parent = path.parent();
+        let within = |dir: &WatchedPath| dir.is(path) || parent.is_some_and(|p| dir.is(p));
+        if within(&self.torrents) {
+            Some(DirChange::Torrents)
+        } else if within(&self.clients) {
+            Some(DirChange::Clients)
+        } else if parent.is_some_and(|p| self.config_dir.is(p))
+            && path.file_name() == self.config_name.as_deref()
+        {
+            Some(DirChange::Config)
+        } else {
+            None
+        }
+    }
+}
+
 /// Watches the torrents and clients directories and the configuration file (non-recursive).
 /// Dropping it stops watching.
 pub(crate) struct Watcher {
@@ -332,9 +392,7 @@ impl Watcher {
         tx: mpsc::UnboundedSender<DirChange>,
     ) -> notify::Result<Self> {
         use notify::Watcher as _;
-        let torrents = torrents_dir.to_path_buf();
-        let clients = clients_dir.to_path_buf();
-        let config = config_file.to_path_buf();
+        let targets = WatchTargets::new(torrents_dir, clients_dir, config_file);
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
                 let Ok(event) = event else {
@@ -351,15 +409,11 @@ impl Watcher {
                 let mut clients_changed = false;
                 let mut config_changed = false;
                 for path in &event.paths {
-                    let parent = path.parent();
-                    if parent == Some(torrents.as_path()) || path == &torrents {
-                        torrents_changed = true;
-                    } else if parent == Some(clients.as_path()) || path == &clients {
-                        clients_changed = true;
-                    } else if path == &config || path.file_name() == config.file_name() {
-                        // By name too: some backends report canonicalized paths. A spurious
-                        // reload is harmless (an unchanged file changes nothing).
-                        config_changed = true;
+                    match targets.classify(path) {
+                        Some(DirChange::Torrents) => torrents_changed = true,
+                        Some(DirChange::Clients) => clients_changed = true,
+                        Some(DirChange::Config) => config_changed = true,
+                        None => {}
                     }
                 }
                 if event.paths.is_empty() {
@@ -393,6 +447,46 @@ impl Watcher {
 mod tests {
     use super::*;
     use crate::metainfo::testing::torrent_bytes;
+
+    #[test]
+    fn watch_events_are_classified_under_given_and_canonical_paths() {
+        let watched = |given: &str, canonical: &str| WatchedPath {
+            given: PathBuf::from(given),
+            canonical: Some(PathBuf::from(canonical)),
+        };
+        // What FSEvents does on macOS: `/var` is a symlink to `/private/var`.
+        let targets = WatchTargets {
+            torrents: watched("/var/data/torrents", "/private/var/data/torrents"),
+            clients: watched("/var/data/clients", "/private/var/data/clients"),
+            config_dir: watched("/var/data", "/private/var/data"),
+            config_name: Some("config.json".into()),
+        };
+        let classify = |path: &str| targets.classify(Path::new(path));
+        assert_eq!(
+            classify("/var/data/torrents/a.torrent"),
+            Some(DirChange::Torrents)
+        );
+        assert_eq!(
+            classify("/private/var/data/torrents/a.torrent"),
+            Some(DirChange::Torrents)
+        );
+        assert_eq!(
+            classify("/private/var/data/torrents"),
+            Some(DirChange::Torrents)
+        );
+        assert_eq!(
+            classify("/private/var/data/clients/x.client"),
+            Some(DirChange::Clients)
+        );
+        assert_eq!(
+            classify("/private/var/data/config.json"),
+            Some(DirChange::Config)
+        );
+        assert_eq!(classify("/var/data/config.json"), Some(DirChange::Config));
+        assert_eq!(classify("/var/data/state.json"), None);
+        assert_eq!(classify("/elsewhere/config.json"), None);
+        assert_eq!(classify("/var/data/torrents/archived/a.torrent"), None);
+    }
 
     #[test]
     fn scans_valid_files_and_archives_settled_invalid_ones() {
