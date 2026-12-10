@@ -516,7 +516,7 @@ jobs:
 
           The CLI archives contain a single self-contained \`mirage\` binary: extract it somewhere on
           your \`PATH\` and run \`mirage serve\` (web UI on http://127.0.0.1:8080) or \`mirage run\`
-          (headless). See the README for the details.
+          (headless). Documentation: https://github.com/$REPOSITORY/wiki
 
           > [!WARNING]
           > The binaries and installers are **not code-signed**. Windows SmartScreen will warn
