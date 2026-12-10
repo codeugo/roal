@@ -1,11 +1,48 @@
 # Changelog
 
-All notable changes to Mirage are documented in this file.
+All notable changes to ROAL are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.0] - 2026-12-10
+
+### Changed
+
+- **The project is renamed from Mirage to ROAL** ("JOAL in Rust"), with a new repository URL,
+  https://github.com/codeugo/roal. Everything that carried the old name changes, with no
+  compatibility alias:
+  - binaries: `roal` (CLI) and `roal-desktop`; release files `roal-<version>-<target>.tar.gz` /
+    `.zip` and `roal-desktop-<version>-…`; packages `roal-desktop` (`.deb`, `.rpm`);
+  - environment variables: `ROAL_*` (`ROAL_DATA_DIR`, `ROAL_TOKEN`, `ROAL_PEER_PORT`, …);
+  - default data directory: `roal` (`~/.config/roal`, `%APPDATA%\roal`,
+    `~/Library/Application Support/roal`). An existing `mirage` data directory can simply be
+    renamed to `roal`; its contents are unchanged;
+  - container image: `ghcr.io/codeugo/roal`;
+  - desktop app identifier `app.roal.desktop` (logs, single-instance lock), launch-at-login entry
+    and `.torrent` association. The desktop app installs as a new application rather than
+    upgrading Mirage: turn off Mirage's launch at login, uninstall it, then turn "Launch ROAL
+    when I sign in" on in ROAL if wanted;
+  - web UI: the token and preferences are stored under new keys, so the browser asks for the
+    token once.
+- New icon: a black rounded square with a double chevron. The web UI, the desktop app and the
+  server's placeholder page keep the system's own colours.
+- Desktop app: Start and Stop are one toolbar button showing the action available; a status dot
+  before each torrent name (green while announcing, grey otherwise); flatter window chrome on
+  Windows (no divider under the menu bar, borderless list, cleaner status bar, notably in dark
+  mode); the torrent list is a plain (non-virtual) report list.
+
+### Fixed
+
+- Desktop app on Linux: crash at startup while creating the tray icon, and crash on exit after a
+  desktop notification had been shown.
+- Desktop app on Linux without a StatusNotifier host (GNOME without the AppIndicator extension,
+  WSLg, bare window managers): it now runs without a tray icon, closing the window quits it and
+  it never starts hidden, instead of leaving an invisible icon and no way back to the window.
+
 ## [0.1.0] - 2026-12-10
+
+Released under the project's former name, Mirage.
 
 First release: a ground-up Rust rewrite of [JOAL](https://github.com/anthonyraymond/joal),
 compatible with its data directory, configuration and client profiles.
@@ -65,4 +102,5 @@ compatible with its data directory, configuration and client profiles.
 - The desktop app has been tested by hand on Windows only; its macOS and Linux packages are built
   by CI but not yet tried on real machines.
 
-[0.1.0]: https://github.com/codeugo/mirage/releases/tag/v0.1.0
+[0.2.0]: https://github.com/codeugo/roal/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/codeugo/roal/releases/tag/v0.1.0

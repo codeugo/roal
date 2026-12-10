@@ -7,13 +7,13 @@
 # Environment variables read by `roal serve` (set them in .env; Compose refuses to start
 # without the required ones):
 #   ROAL_TOKEN          required: API / web UI token, 16+ random characters
-#                         (e.g. `openssl rand -hex 32`)
+#                       (e.g. `openssl rand -hex 32`)
 #   ROAL_PEER_PORT      required: port announced to trackers, published below
 #   ROAL_PATH_PREFIX    optional secret path segment: the UI is then at http://host:8080/<prefix>/
-#                         and every other path answers a bare 404 (uncomment it below)
+#                       and every other path answers a bare 404 (uncomment it below)
 #   ROAL_ALLOWED_HOSTS  optional, comma-separated host names of your reverse proxy (e.g.
-#                         roal.example.org): requests for any other name get a bare 404, which
-#                         protects against DNS rebinding (uncomment it below)
+#                       roal.example.org): requests for any other name get a bare 404, which
+#                       protects against DNS rebinding (uncomment it below)
 #   ROAL_DATA_DIR       data directory (preset to /data in the image)
 #   ROAL_LOG            log filter, e.g. `debug` or `roal_core=trace,info`
 #   ROAL_LOG_FORMAT     `text` (default) or `json`
