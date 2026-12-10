@@ -285,6 +285,12 @@ jobs:
       # wxdragon-sys builds wxWidgets with CMake + Ninja and MSVC: put cl.exe & co. on the PATH.
       - if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
+      # With the MSVC environment set, rustc resolves `link.exe` through PATH, where Git Bash
+      # puts its coreutils `link.exe` first: drop that one (the runner is ephemeral).
+      - if: runner.os == 'Windows'
+        name: Unshadow the MSVC linker
+        shell: bash
+        run: rm -f /usr/bin/link.exe
 
       - id: wx-key
         name: wxWidgets cache key
