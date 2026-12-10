@@ -556,6 +556,7 @@ impl Controller {
         let seeding = self.model.borrow().summary.seeding;
         let idle = !self.busy && !self.quitting;
         Commands {
+            seeding,
             start: idle && !seeding,
             stop: idle && seeding,
             remove: !self.quitting && self.window.has_selection(),

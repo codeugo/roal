@@ -1,8 +1,8 @@
 //! The UI-side model: the engine state reduced to what the window shows, kept up to date from a
 //! [`Snapshot`] and the engine [`Event`]s.
 //!
-//! [`TorrentList`] holds the rows of the list in display order (sorted), so the virtual list
-//! control only asks for the text of the cells it paints. Every update reports a [`Change`]
+//! [`TorrentList`] holds the rows of the list in display order (sorted), as the list control
+//! shows them. Every update reports a [`Change`]
 //! telling the window the least it has to redraw: a few rows (a statistics tick), every row in
 //! place (seeding started or stopped), or the layout (rows added, removed or reordered). Nothing
 //! here touches wxWidgets, so it is unit-tested.
@@ -133,6 +133,15 @@ impl Status<'_> {
     }
 }
 
+/// The status dot at the left of a torrent name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Dot {
+    /// Announcing fine: green.
+    Seeding,
+    /// Anything else (stopped, queued, last announce failed): grey.
+    Idle,
+}
+
 /// One row of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
@@ -189,6 +198,14 @@ impl Row {
             (true, true, Some(error)) => Status::Failed(error),
             (true, true, None) => Status::Seeding,
             (true, false, _) => Status::Queued,
+        }
+    }
+
+    /// The status dot shown for this row when the engine is (or is not) `seeding`.
+    pub(crate) fn dot(&self, seeding: bool) -> Dot {
+        match self.status(seeding) {
+            Status::Seeding => Dot::Seeding,
+            Status::Failed(_) | Status::Queued | Status::Stopped => Dot::Idle,
         }
     }
 
@@ -281,6 +298,13 @@ impl TorrentList {
             .get(index)
             .map(|row| row.cell(column, self.seeding, lang))
             .unwrap_or_default()
+    }
+
+    /// The status dot of a row (idle for an index out of range).
+    pub(crate) fn dot(&self, index: usize) -> Dot {
+        self.rows
+            .get(index)
+            .map_or(Dot::Idle, |row| row.dot(self.seeding))
     }
 
     /// Replaces every row.
@@ -705,6 +729,26 @@ mod tests {
         assert_eq!(list.cell(0, Column::Status, Lang::En), "Stopped");
         assert_eq!(list.cell(1, Column::Speed, Lang::En), "");
         assert_eq!(list.set_seeding(false), Change::None);
+    }
+
+    #[test]
+    fn only_rows_announcing_fine_get_the_green_dot() {
+        let mut failing = active(1, "a", 0);
+        failing.last_announce = Some(LastAnnounce {
+            at: Timestamp::from_unix_seconds(0),
+            event: AnnounceEvent::Started,
+            ok: false,
+            error: Some("tracker unreachable".into()),
+        });
+        let mut list = TorrentList::new(Sort::default());
+        list.reset(&[failing, active(2, "b", 0), torrent(3, "c")], true);
+        // Failed, seeding (even at 0 B/s), queued.
+        assert_eq!(list.dot(0), Dot::Idle);
+        assert_eq!(list.dot(1), Dot::Seeding);
+        assert_eq!(list.dot(2), Dot::Idle);
+        assert_eq!(list.dot(9), Dot::Idle);
+        list.set_seeding(false);
+        assert_eq!(list.dot(1), Dot::Idle);
     }
 
     #[test]

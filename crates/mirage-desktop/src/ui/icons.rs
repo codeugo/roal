@@ -1,8 +1,11 @@
 //! Images: the brand icons (window, tray, About box), decoded from the PNGs generated from
-//! `assets/`, and the monochrome toolbar glyphs, drawn from small SVGs in the system text
-//! colour so that they follow light and dark mode like the rest of the native chrome.
+//! `assets/`, the monochrome toolbar glyphs, drawn from small SVGs in the system text
+//! colour so that they follow light and dark mode like the rest of the native chrome, and the
+//! status dots of the torrent list.
 
 use wxdragon::prelude::*;
+
+use crate::model::Dot;
 
 /// The application icon, 64×64 (generated from `assets/app-icon.png`).
 const APP_ICON_PNG: &[u8] = include_bytes!("../../icons/64x64.png");
@@ -35,6 +38,42 @@ pub(crate) fn toolbar_glyph(svg: &str) -> BitmapBundle {
         Size::new(GLYPH_SIZE, GLYPH_SIZE),
     )
     .unwrap_or_default()
+}
+
+/// A status dot on a transparent `side`×`side` square (physical pixels): a disc half as wide
+/// as the square, so that it stays a circle at every scale.
+pub(crate) fn status_dot(dot: Dot, side: u32) -> Option<Bitmap> {
+    let rgb = match dot {
+        // Material green 500.
+        Dot::Seeding => [0x4c, 0xaf, 0x50],
+        // Material grey 500.
+        Dot::Idle => [0x9e, 0x9e, 0x9e],
+    };
+    Bitmap::from_rgba(&disc_rgba(side, f64::from(side) / 2.0, rgb), side, side)
+}
+
+/// RGBA pixels of a `side`×`side` square holding a centred disc of `diameter` pixels, its edge
+/// antialiased (each pixel's opacity is the part of it the disc covers, approximated from the
+/// distance of its centre to the circle).
+fn disc_rgba(side: u32, diameter: f64, [r, g, b]: [u8; 3]) -> Vec<u8> {
+    let centre = f64::from(side) / 2.0;
+    let radius = diameter / 2.0;
+    let mut pixels = Vec::with_capacity(4 * usize::try_from(side * side).unwrap_or(0));
+    for y in 0..side {
+        for x in 0..side {
+            let dx = f64::from(x) + 0.5 - centre;
+            let dy = f64::from(y) + 0.5 - centre;
+            let coverage = (radius + 0.5 - dx.hypot(dy)).clamp(0.0, 1.0);
+            #[allow(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "coverage is in 0..=1"
+            )]
+            let alpha = (coverage * 255.0).round() as u8;
+            pixels.extend([r, g, b, alpha]);
+        }
+    }
+    pixels
 }
 
 /// The application icon.
@@ -78,4 +117,40 @@ fn decode_png(bytes: &[u8]) -> Option<Bitmap> {
     decode()
         .inspect_err(|error| tracing::error!(%error, "cannot decode a built-in icon"))
         .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::disc_rgba;
+
+    fn alpha(pixels: &[u8], side: u32, x: u32, y: u32) -> u8 {
+        pixels[usize::try_from(4 * (y * side + x) + 3).unwrap_or(0)]
+    }
+
+    #[test]
+    fn the_dot_is_a_round_antialiased_disc() {
+        for side in [16_u32, 20, 24, 28, 32] {
+            let pixels = disc_rgba(side, f64::from(side) / 2.0, [1, 2, 3]);
+            assert_eq!(pixels.len(), usize::try_from(4 * side * side).unwrap_or(0));
+            assert!(pixels.chunks(4).all(|p| p[..3] == [1, 2, 3]));
+            let mid = side / 2;
+            // Opaque centre, transparent corners and edges of the square.
+            assert_eq!(alpha(&pixels, side, mid, mid), 255);
+            for (x, y) in [(0, 0), (side - 1, 0), (0, side - 1), (side - 1, side - 1)] {
+                assert_eq!(alpha(&pixels, side, x, y), 0);
+            }
+            assert_eq!(alpha(&pixels, side, 0, mid), 0);
+            // Symmetric in both axes and across the diagonal: a circle, not an oval.
+            for y in 0..side {
+                for x in 0..side {
+                    let a = alpha(&pixels, side, x, y);
+                    assert_eq!(a, alpha(&pixels, side, side - 1 - x, y));
+                    assert_eq!(a, alpha(&pixels, side, x, side - 1 - y));
+                    assert_eq!(a, alpha(&pixels, side, y, x));
+                }
+            }
+            // The edge is antialiased: some pixels are partly covered.
+            assert!(pixels.chunks(4).any(|p| p[3] > 0 && p[3] < 255));
+        }
+    }
 }

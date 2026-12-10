@@ -88,7 +88,7 @@ fn start(
         .map(crate::settings::StoredSort::to_sort)
         .unwrap_or_default();
     let model = Rc::new(RefCell::new(Model::new(sort)));
-    let window = window::MainWindow::build(&model, lang);
+    let window = window::MainWindow::build(lang);
     wx.set_top_window(&window.frame);
 
     app::install(app::Parts {
