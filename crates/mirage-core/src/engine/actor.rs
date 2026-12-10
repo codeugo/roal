@@ -347,7 +347,7 @@ impl Actor {
         let (lock, config, state, cache, outcome) =
             tokio::task::spawn_blocking(move || -> Result<_> {
                 // First, so that a second engine touches nothing.
-                let lock = InstanceLock::try_acquire(&dir)?;
+                let lock = InstanceLock::acquire(&dir)?;
                 // Whoever wrote an `instance.json` is gone (we hold the lock): a client must not
                 // send its token to whatever now listens on the port it names.
                 match std::fs::remove_file(dir.instance_file()) {

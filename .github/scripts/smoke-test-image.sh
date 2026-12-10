@@ -51,7 +51,8 @@ grep -q '"version"' <<<"$body" || fail "unexpected /api/v1/state response"
 logs=$(docker logs "$name" 2>&1)
 grep -q 'port=51413' <<<"$logs" || fail "MIRAGE_PEER_PORT was not applied"
 
-uid=$(docker top "$name" -eo uid | tail -n +2 | tr -d ' ' | sort -u)
+# `docker top` needs the PID column in whatever ps format it is given.
+uid=$(docker top "$name" -eo pid,uid | awk 'NR > 1 { print $2 }' | sort -u)
 [ "$uid" = 65532 ] || fail "the process runs as uid '$uid', expected 65532"
 
 # Goes through the running instance (found via /data/instance.json), which rewrites

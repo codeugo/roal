@@ -6,6 +6,7 @@
 //! process exclude each other as well.
 
 use std::fs::{File, OpenOptions, TryLockError};
+use std::time::{Duration, Instant};
 
 use crate::data_dir::DataDir;
 use crate::error::{Error, Result};
@@ -27,26 +28,64 @@ impl InstanceLock {
     ///
     /// Fails with [`Error::Conflict`] when another engine (of this or another process) holds it.
     pub fn try_acquire(data_dir: &DataDir) -> Result<Self> {
-        crate::files::create_private_dir_all(data_dir.root())
-            .map_err(|e| Error::io(format!("cannot create {}", data_dir.root().display()), e))?;
-        let path = data_dir.lock_file();
-        let file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(&path)
-            .map_err(|e| Error::io(format!("cannot open {}", path.display()), e))?;
+        let file = open(data_dir)?;
         match file.try_lock() {
             Ok(()) => Ok(Self { file }),
-            Err(TryLockError::WouldBlock) => Err(Error::Conflict(format!(
-                "another Mirage engine is already running on {}",
-                data_dir.root().display()
-            ))),
-            Err(TryLockError::Error(e)) => {
-                Err(Error::io(format!("cannot lock {}", path.display()), e))
+            Err(TryLockError::WouldBlock) => Err(conflict(data_dir)),
+            Err(TryLockError::Error(e)) => Err(lock_error(data_dir, e)),
+        }
+    }
+
+    /// Takes the lock like [`try_acquire`](Self::try_acquire), but keeps trying for a short
+    /// moment ([`ACQUIRE_PATIENCE`]) before reporting a conflict. Blocking: call it off the async
+    /// executor.
+    ///
+    /// This is what an engine uses to start: other processes hold the lock for an instant when
+    /// they probe it ([`DataDir::is_locked`]) or tidy a stale `instance.json`, and such a probe
+    /// must not make a starting engine believe that another engine owns the directory.
+    pub fn acquire(data_dir: &DataDir) -> Result<Self> {
+        let deadline = Instant::now() + ACQUIRE_PATIENCE;
+        loop {
+            match Self::try_acquire(data_dir) {
+                Err(Error::Conflict(_)) if Instant::now() < deadline => {
+                    std::thread::sleep(ACQUIRE_RETRY_INTERVAL);
+                }
+                outcome => return outcome,
             }
         }
     }
+}
+
+/// How long [`InstanceLock::acquire`] waits for a transient holder to let go.
+const ACQUIRE_PATIENCE: Duration = Duration::from_millis(400);
+/// Pause between two attempts of [`InstanceLock::acquire`].
+const ACQUIRE_RETRY_INTERVAL: Duration = Duration::from_millis(20);
+
+/// Opens (creating it, and the data directory, if needed) the lock file of `data_dir`.
+fn open(data_dir: &DataDir) -> Result<File> {
+    crate::files::create_private_dir_all(data_dir.root())
+        .map_err(|e| Error::io(format!("cannot create {}", data_dir.root().display()), e))?;
+    let path = data_dir.lock_file();
+    OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&path)
+        .map_err(|e| Error::io(format!("cannot open {}", path.display()), e))
+}
+
+fn conflict(data_dir: &DataDir) -> Error {
+    Error::Conflict(format!(
+        "another Mirage engine is already running on {}",
+        data_dir.root().display()
+    ))
+}
+
+fn lock_error(data_dir: &DataDir, source: std::io::Error) -> Error {
+    Error::io(
+        format!("cannot lock {}", data_dir.lock_file().display()),
+        source,
+    )
 }
 
 impl Drop for InstanceLock {
@@ -62,11 +101,17 @@ pub(crate) fn is_locked(data_dir: &DataDir) -> Result<bool> {
     if !data_dir.lock_file().exists() {
         return Ok(false);
     }
-    match InstanceLock::try_acquire(data_dir) {
-        // Free: released right away by the drop.
-        Ok(_lock) => Ok(false),
-        Err(Error::Conflict(_)) => Ok(true),
-        Err(e) => Err(e),
+    // A shared probe: it conflicts with an engine's exclusive lock, but two concurrent probes do
+    // not mistake each other for a running engine.
+    let file = open(data_dir)?;
+    match file.try_lock_shared() {
+        Ok(()) => {
+            // Free. Closing the file would release the probe too; unlocking makes it immediate.
+            let _ = file.unlock();
+            Ok(false)
+        }
+        Err(TryLockError::WouldBlock) => Ok(true),
+        Err(TryLockError::Error(e)) => Err(lock_error(data_dir, e)),
     }
 }
 
@@ -89,5 +134,43 @@ mod tests {
         assert!(!data.is_locked().unwrap());
         // Checking does not take the lock for good.
         drop(InstanceLock::try_acquire(&data).unwrap());
+    }
+
+    #[test]
+    fn concurrent_probes_do_not_see_each_other() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        drop(InstanceLock::try_acquire(&data).unwrap());
+        let probe = open(&data).unwrap();
+        probe.try_lock_shared().unwrap();
+        assert!(!data.is_locked().unwrap(), "a probe is not an engine");
+        probe.unlock().unwrap();
+    }
+
+    #[test]
+    fn acquire_outlasts_a_transient_holder() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        let probe = open(&data).unwrap();
+        probe.try_lock_shared().unwrap();
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(ACQUIRE_RETRY_INTERVAL * 3);
+            drop(probe);
+        });
+        let lock = InstanceLock::acquire(&data).unwrap();
+        release.join().unwrap();
+        assert!(data.is_locked().unwrap());
+        drop(lock);
+    }
+
+    #[test]
+    fn acquire_reports_a_lasting_conflict() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        let _engine = InstanceLock::try_acquire(&data).unwrap();
+        let started = Instant::now();
+        let busy = InstanceLock::acquire(&data).unwrap_err();
+        assert_eq!(busy.code(), crate::ErrorCode::Conflict);
+        assert!(started.elapsed() >= ACQUIRE_PATIENCE);
     }
 }
