@@ -142,7 +142,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       # No partial release is ever published: stop spending minutes as soon as a leg fails.
-      fail-fast: true
+      # Let every leg finish: a release needs all three anyway, and one run then shows every
+      # failure instead of the first.
+      fail-fast: false
       matrix:
         include:
           - name: Linux
@@ -270,14 +272,16 @@ jobs:
           ls -l dist
 
       # ------------------------------------------------------------ Desktop
-      - if: runner.os == 'Linux'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-packager@${{ env.CARGO_PACKAGER_VERSION }},cargo-generate-rpm@${{ env.CARGO_GENERATE_RPM_VERSION }}
-      - if: runner.os != 'Linux'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-packager@${{ env.CARGO_PACKAGER_VERSION }}
+      # cargo-binstall fetches a prebuilt binary when one exists and compiles otherwise (the
+      # result lands in ~/.cargo/bin, which rust-cache keeps).
+      - uses: cargo-bins/cargo-binstall@main
+      - name: Install the packaging tools
+        shell: bash
+        run: |
+          cargo binstall --no-confirm --locked "cargo-packager@${CARGO_PACKAGER_VERSION}"
+          if [ "$RUNNER_OS" = Linux ]; then
+            cargo binstall --no-confirm --locked "cargo-generate-rpm@${CARGO_GENERATE_RPM_VERSION}"
+          fi
       # wxdragon-sys builds wxWidgets with CMake + Ninja and MSVC: put cl.exe & co. on the PATH.
       - if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
