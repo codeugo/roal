@@ -29,8 +29,23 @@ There are three ways to use it:
 |---|---|
 | ![Desktop app: menu bar, toolbar, torrent list and status bar](docs/screenshots/desktop-windows.png) | ![Web UI in light mode: toolbar, sortable torrent list, status bar](docs/screenshots/web-light.png) |
 
-<!-- BENCHMARK:START -->
-<!-- BENCHMARK:END -->
+## Mirage and JOAL compared
+
+Both run as Docker containers with their web UI, on the same machine, with the same torrents and
+settings, against a local mock tracker.
+
+| | Mirage 0.1.0 | JOAL 2.1.37 |
+|---|---:|---:|
+| Image size | 9.7 MB | 449 MB |
+| Memory, 5 torrents | 4 MiB | 372 MiB |
+| Memory, 100 torrents | 6 MiB | 399 MiB |
+| Memory, 1000 torrents | 19 MiB | 531 MiB |
+| Start to first announce | 0.2 s | 2.9 to 3.8 s |
+| CPU time in the first 2 minutes, 1000 torrents | 1.2 s | 21.5 s |
+
+JOAL's memory depends on the host, because its Java runtime sizes itself from the available RAM
+(15.6 GiB here); with a hand-tuned 128 MB heap it used 220 to 331 MiB. Method, all figures and
+limits: [Benchmark](https://github.com/codeugo/mirage/wiki/Benchmark).
 
 ## Install and run
 
