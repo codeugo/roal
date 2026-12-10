@@ -7,7 +7,7 @@ name: Release
 #
 # - prepare: checks that the tag matches the workspace version; decides whether to publish.
 # - web: builds the SPA once; every build leg embeds that exact web/dist.
-# - build: per OS, the `mirage` CLI archives and the desktop installers (one runner per OS, so
+# - build: per OS, the `roal` CLI archives and the desktop installers (one runner per OS, so
 #   dependencies are compiled once per platform). The desktop app is native (wxWidgets, built
 #   from source by wxdragon-sys) and packaged by cargo-packager (+ cargo-generate-rpm): no Node.
 # - publish: SHA256SUMS, multi-arch container image (from the musl binaries, no QEMU), GitHub
@@ -109,7 +109,7 @@ jobs:
             echo "publish=$publish"
           } >> "$GITHUB_OUTPUT"
           {
-            echo "### Mirage $version"
+            echo "### ROAL $version"
             echo "- tag: \`$tag\`"
             echo "- prerelease: $prerelease"
             echo "- publish: $publish"
@@ -223,30 +223,30 @@ jobs:
           for target in $CLI_TARGETS; do
             args+=(--target "$target")
           done
-          cargo ${{ matrix.cargo }} --release --locked -p mirage-cli "${args[@]}"
+          cargo ${{ matrix.cargo }} --release --locked -p roal-cli "${args[@]}"
 
       - name: Check the CLI binaries
         run: |
           case "$RUNNER_OS" in
             Linux)
               for target in $CLI_TARGETS; do
-                info=$(file "target/$target/release/mirage")
+                info=$(file "target/$target/release/roal")
                 echo "$info"
                 grep -Eq 'statically linked|static-pie linked' <<< "$info"
               done
-              qemu-aarch64-static target/aarch64-unknown-linux-musl/release/mirage --version
-              bash .github/scripts/smoke-test.sh target/x86_64-unknown-linux-musl/release/mirage
+              qemu-aarch64-static target/aarch64-unknown-linux-musl/release/roal --version
+              bash .github/scripts/smoke-test.sh target/x86_64-unknown-linux-musl/release/roal
               ;;
             macOS)
-              [ "$(lipo -archs target/x86_64-apple-darwin/release/mirage)" = x86_64 ]
-              bash .github/scripts/smoke-test.sh target/aarch64-apple-darwin/release/mirage
+              [ "$(lipo -archs target/x86_64-apple-darwin/release/roal)" = x86_64 ]
+              bash .github/scripts/smoke-test.sh target/aarch64-apple-darwin/release/roal
               ;;
             Windows)
-              exe=target/x86_64-pc-windows-msvc/release/mirage.exe
+              exe=target/x86_64-pc-windows-msvc/release/roal.exe
               "$exe" --version
-              "$exe" --data-dir "$RUNNER_TEMP/mirage-check" init
-              "$exe" --data-dir "$RUNNER_TEMP/mirage-check" config show
-              "$exe" --data-dir "$RUNNER_TEMP/mirage-check" clients list >/dev/null
+              "$exe" --data-dir "$RUNNER_TEMP/roal-check" init
+              "$exe" --data-dir "$RUNNER_TEMP/roal-check" config show
+              "$exe" --data-dir "$RUNNER_TEMP/roal-check" clients list >/dev/null
               ;;
           esac
 
@@ -256,15 +256,15 @@ jobs:
         run: |
           mkdir -p dist staging
           for target in $CLI_TARGETS; do
-            name="mirage-$VERSION-$target"
+            name="roal-$VERSION-$target"
             mkdir -p "staging/$name"
             case "$target" in
               *windows*)
-                cp "target/$target/release/mirage.exe" README.md LICENSE NOTICE "staging/$name/"
+                cp "target/$target/release/roal.exe" README.md LICENSE NOTICE "staging/$name/"
                 (cd staging && 7z a -tzip -bso0 -bsp0 "../dist/$name.zip" "$name")
                 ;;
               *)
-                cp "target/$target/release/mirage" README.md LICENSE NOTICE "staging/$name/"
+                cp "target/$target/release/roal" README.md LICENSE NOTICE "staging/$name/"
                 tar -C staging -czf "dist/$name.tar.gz" "$name"
                 ;;
             esac
@@ -315,12 +315,12 @@ jobs:
         env:
           # Self-contained Windows executable, as the CLI (and sharing its dependency builds).
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
-          # Matches minimum-system-version in crates/mirage-desktop/Cargo.toml (wxWidgets too).
+          # Matches minimum-system-version in crates/roal-desktop/Cargo.toml (wxWidgets too).
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
           build() { # <target>: one C++ build directory per target
             WXWIDGETS_BUILD_DIR="$WX_ROOT/$1/build" WXDRAGON_SYS_BUILD_DIR="$WX_ROOT/$1/wrapper" \
-              cargo build --release --locked -p mirage-desktop --target "$1"
+              cargo build --release --locked -p roal-desktop --target "$1"
           }
           case "$RUNNER_OS" in
             Linux) build x86_64-unknown-linux-gnu ;;
@@ -328,10 +328,10 @@ jobs:
               build aarch64-apple-darwin
               build x86_64-apple-darwin
               mkdir -p target/universal-apple-darwin/release
-              lipo -create -output target/universal-apple-darwin/release/mirage-desktop \
-                target/aarch64-apple-darwin/release/mirage-desktop \
-                target/x86_64-apple-darwin/release/mirage-desktop
-              lipo -archs target/universal-apple-darwin/release/mirage-desktop
+              lipo -create -output target/universal-apple-darwin/release/roal-desktop \
+                target/aarch64-apple-darwin/release/roal-desktop \
+                target/x86_64-apple-darwin/release/roal-desktop
+              lipo -archs target/universal-apple-darwin/release/roal-desktop
               ;;
             Windows) build x86_64-pc-windows-msvc ;;
           esac
@@ -345,15 +345,15 @@ jobs:
         run: |
           rm -rf target/packages target/x86_64-unknown-linux-gnu/generate-rpm
           package() { # <target> <formats>
-            cargo packager --release -p mirage-desktop --target "$1" -f "$2"
+            cargo packager --release -p roal-desktop --target "$1" -f "$2"
           }
           case "$RUNNER_OS" in
             Linux)
               package x86_64-unknown-linux-gnu deb,appimage
-              cargo generate-rpm -p crates/mirage-desktop --target x86_64-unknown-linux-gnu
+              cargo generate-rpm -p crates/roal-desktop --target x86_64-unknown-linux-gnu
               # The .deb's dependencies must resolve on the distribution it is built on.
               sudo apt-get install -y --no-install-recommends ./target/packages/*.deb
-              dpkg -L mirage-desktop | grep -E '^/usr/(bin/mirage-desktop|share/applications/mirage-desktop\.desktop)$'
+              dpkg -L roal-desktop | grep -E '^/usr/(bin/roal-desktop|share/applications/roal-desktop\.desktop)$'
               ;;
             macOS) package universal-apple-darwin app,dmg ;;
             Windows)
@@ -388,7 +388,7 @@ jobs:
             fi
             cp "${matches[0]}" "dist/$2"
           }
-          base="mirage-desktop-$VERSION"
+          base="roal-desktop-$VERSION"
           case "$RUNNER_OS" in
             Linux)
               take 'target/packages/*.deb' "$base-linux-amd64.deb"
@@ -426,7 +426,7 @@ jobs:
       TAG: ${{ needs.prepare.outputs.tag }}
       PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
       PUBLISH: ${{ needs.prepare.outputs.publish }}
-      IMAGE: ghcr.io/${{ github.repository_owner }}/mirage
+      IMAGE: ghcr.io/${{ github.repository_owner }}/roal
     steps:
       - uses: actions/checkout@v7
 
@@ -449,8 +449,8 @@ jobs:
             arch=${pair%%:*}
             triple="${pair#*:}-unknown-linux-musl"
             mkdir -p "dist/docker/linux-$arch"
-            tar -xzf "release/mirage-$VERSION-$triple.tar.gz" -C "dist/docker/linux-$arch" \
-              --strip-components=1 "mirage-$VERSION-$triple/mirage"
+            tar -xzf "release/roal-$VERSION-$triple.tar.gz" -C "dist/docker/linux-$arch" \
+              --strip-components=1 "roal-$VERSION-$triple/roal"
           done
           ls -lR dist/docker
 
@@ -463,9 +463,9 @@ jobs:
           platforms: linux/amd64
           build-args: BINARY_SOURCE=prebuilt
           load: true
-          tags: mirage:smoke
+          tags: roal:smoke
       - name: Smoke test the image
-        run: bash .github/scripts/smoke-test-image.sh mirage:smoke
+        run: bash .github/scripts/smoke-test-image.sh roal:smoke
 
       - id: meta
         uses: docker/metadata-action@v6
@@ -506,23 +506,23 @@ jobs:
 
           | Platform | File |
           |---|---|
-          | Linux x86_64 / arm64 (static CLI) | \`mirage-$VERSION-x86_64-unknown-linux-musl.tar.gz\`, \`mirage-$VERSION-aarch64-unknown-linux-musl.tar.gz\` |
-          | macOS Apple Silicon / Intel (CLI) | \`mirage-$VERSION-aarch64-apple-darwin.tar.gz\`, \`mirage-$VERSION-x86_64-apple-darwin.tar.gz\` |
-          | Windows x64 (CLI) | \`mirage-$VERSION-x86_64-pc-windows-msvc.zip\` |
-          | Desktop app, Windows | \`mirage-desktop-$VERSION-windows-x64-setup.exe\` (per-user installer)$( [ "$PRERELEASE" = true ] || printf '%s' ", \`mirage-desktop-$VERSION-windows-x64.msi\`" ) |
-          | Desktop app, macOS 11+ (universal) | \`mirage-desktop-$VERSION-macos-universal.dmg\` |
+          | Linux x86_64 / arm64 (static CLI) | \`roal-$VERSION-x86_64-unknown-linux-musl.tar.gz\`, \`roal-$VERSION-aarch64-unknown-linux-musl.tar.gz\` |
+          | macOS Apple Silicon / Intel (CLI) | \`roal-$VERSION-aarch64-apple-darwin.tar.gz\`, \`roal-$VERSION-x86_64-apple-darwin.tar.gz\` |
+          | Windows x64 (CLI) | \`roal-$VERSION-x86_64-pc-windows-msvc.zip\` |
+          | Desktop app, Windows | \`roal-desktop-$VERSION-windows-x64-setup.exe\` (per-user installer)$( [ "$PRERELEASE" = true ] || printf '%s' ", \`roal-desktop-$VERSION-windows-x64.msi\`" ) |
+          | Desktop app, macOS 11+ (universal) | \`roal-desktop-$VERSION-macos-universal.dmg\` |
           | Desktop app, Linux | \`.deb\`, \`.rpm\`, \`.AppImage\` |
           | Container (amd64, arm64) | \`docker pull $IMAGE:$VERSION\` |
 
-          The CLI archives contain a single self-contained \`mirage\` binary: extract it somewhere on
-          your \`PATH\` and run \`mirage serve\` (web UI on http://127.0.0.1:8080) or \`mirage run\`
+          The CLI archives contain a single self-contained \`roal\` binary: extract it somewhere on
+          your \`PATH\` and run \`roal serve\` (web UI on http://127.0.0.1:8080) or \`roal run\`
           (headless). Documentation: https://github.com/$REPOSITORY/wiki
 
           > [!WARNING]
           > The binaries and installers are **not code-signed**. Windows SmartScreen will warn
           > about an unknown publisher ("More info" > "Run anyway"). On macOS, after moving
-          > Mirage.app to Applications, clear the quarantine flag once:
-          > \`xattr -dr com.apple.quarantine /Applications/Mirage.app\`.
+          > ROAL.app to Applications, clear the quarantine flag once:
+          > \`xattr -dr com.apple.quarantine /Applications/ROAL.app\`.
 
           Verify downloads with \`SHA256SUMS\`: \`sha256sum --check --ignore-missing SHA256SUMS\`.
           While the repository is private, \`docker login ghcr.io\` (a token with \`read:packages\`)
@@ -537,7 +537,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
-          flags=(--title "Mirage $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes)
+          flags=(--title "ROAL $VERSION" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes)
           if [ "$GITHUB_EVENT_NAME" = push ]; then
             flags+=(--verify-tag)
           else

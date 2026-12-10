@@ -105,4 +105,4 @@ export async function addEach(
   return results;
 }
 
-export const TOKEN_STORAGE_KEY = 'mirage.token';
+export const TOKEN_STORAGE_KEY = 'roal.token';

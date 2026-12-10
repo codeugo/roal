@@ -7,22 +7,22 @@ export const fr: Record<MessageKey, string> = {
 
   'conn.connecting': 'Connexion…',
   'conn.reconnecting': 'Reconnexion…',
-  'conn.reconnectingIn': 'Connexion à Mirage perdue. Nouvelle tentative dans {seconds} s.',
+  'conn.reconnectingIn': 'Connexion à ROAL perdue. Nouvelle tentative dans {seconds} s.',
   'conn.retryNow': 'Réessayer',
   'conn.mock': 'Données de démonstration',
 
-  'loading.title': 'Connexion à Mirage…',
-  'loading.slow': 'Toujours en attente. Le serveur Mirage est-il démarré ?',
+  'loading.title': 'Connexion à ROAL…',
+  'loading.slow': 'Toujours en attente. Le serveur ROAL est-il démarré ?',
 
   'auth.token': 'Jeton d’accès',
   'auth.submit': 'Se connecter',
   'auth.checking': 'Vérification…',
   'auth.help':
-    'Le jeton est affiché au démarrage de Mirage et enregistré dans instance.json, dans son dossier de données.',
+    'Le jeton est affiché au démarrage de ROAL et enregistré dans instance.json, dans son dossier de données.',
   'auth.rejected': 'Ce jeton a été refusé.',
   'auth.throttled': 'Trop de jetons erronés ont été essayés depuis cette adresse. Réessayez dans une minute.',
   'auth.expired': 'Le jeton n’est plus accepté. Veuillez vous reconnecter.',
-  'auth.unreachable': 'Impossible de joindre le serveur Mirage : {message}',
+  'auth.unreachable': 'Impossible de joindre le serveur ROAL : {message}',
   'auth.required': 'Veuillez saisir le jeton.',
 
   'toolbar.label': 'Actions',
@@ -54,9 +54,9 @@ export const fr: Record<MessageKey, string> = {
 
   'remove.one': 'Supprimer « {name} » ?',
   'remove.many': 'Supprimer {count} torrents ?',
-  'remove.body.one': 'Mirage cesse de l’annoncer et déplace son fichier .torrent dans le dossier archived.',
+  'remove.body.one': 'ROAL cesse de l’annoncer et déplace son fichier .torrent dans le dossier archived.',
   'remove.body.other':
-    'Mirage cesse de les annoncer et déplace leurs fichiers .torrent dans le dossier archived.',
+    'ROAL cesse de les annoncer et déplace leurs fichiers .torrent dans le dossier archived.',
   'remove.confirm': 'Supprimer',
   'remove.done.one': '{count} torrent supprimé',
   'remove.done.other': '{count} torrents supprimés',
@@ -100,7 +100,7 @@ export const fr: Record<MessageKey, string> = {
   'settings.saving': 'Enregistrement…',
   'settings.saved': 'Paramètres enregistrés',
   'settings.serverError': 'Le serveur a refusé les paramètres : {message}',
-  'settings.version': 'Mirage {version}',
+  'settings.version': 'ROAL {version}',
 
   'v.required': 'Obligatoire.',
   'v.integer': 'Saisissez un nombre entier.',

@@ -11,7 +11,7 @@ import {
 
 export { LOCALES, type MessageKey } from './dict';
 
-const STORAGE_KEY = 'mirage.locale';
+const STORAGE_KEY = 'roal.locale';
 
 /** `auto` follows the browser's languages. */
 export type LocaleChoice = Locale | 'auto';

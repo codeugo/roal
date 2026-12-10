@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Smoke test of a Mirage container image (for the platform of the Docker host).
+# Smoke test of a ROAL container image (for the platform of the Docker host).
 #
 # Runs the image with its default command and a fresh named volume on /data, then checks: the
 # health endpoint, the embedded web UI, token authentication, that the process runs as the
@@ -11,8 +11,8 @@ set -euo pipefail
 
 image=$1
 port=${2:-18081}
-name=mirage-smoke-$$
-volume=mirage-smoke-data-$$
+name=roal-smoke-$$
+volume=roal-smoke-data-$$
 token=smoke-test-token-0123456789abcdef
 base="http://127.0.0.1:${port}"
 
@@ -29,7 +29,7 @@ fail() {
   exit 1
 }
 
-docker run -d --name "$name" -p "127.0.0.1:${port}:8080" -v "$volume:/data" -e "MIRAGE_TOKEN=$token" -e "MIRAGE_PEER_PORT=51413" "$image" >/dev/null
+docker run -d --name "$name" -p "127.0.0.1:${port}:8080" -v "$volume:/data" -e "ROAL_TOKEN=$token" -e "ROAL_PEER_PORT=51413" "$image" >/dev/null
 
 for _ in $(seq 1 100); do
   if curl -fsS "$base/api/v1/health" >/dev/null 2>&1; then
@@ -49,7 +49,7 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/state")
 body=$(curl -fsS -H "Authorization: Bearer $token" "$base/api/v1/state") || fail "GET /api/v1/state with the token failed"
 grep -q '"version"' <<<"$body" || fail "unexpected /api/v1/state response"
 logs=$(docker logs "$name" 2>&1)
-grep -q 'port=51413' <<<"$logs" || fail "MIRAGE_PEER_PORT was not applied"
+grep -q 'port=51413' <<<"$logs" || fail "ROAL_PEER_PORT was not applied"
 
 # `docker top` needs the PID column in whatever ps format it is given.
 uid=$(docker top "$name" -eo pid,uid | awk 'NR > 1 { print $2 }' | sort -u)
@@ -57,8 +57,8 @@ uid=$(docker top "$name" -eo pid,uid | awk 'NR > 1 { print $2 }' | sort -u)
 
 # Goes through the running instance (found via /data/instance.json), which rewrites
 # /data/config.json as uid 65532.
-docker exec "$name" mirage config set simultaneous-seed=3 >/dev/null || fail "mirage config set failed"
-value=$(docker exec "$name" mirage config get simultaneous-seed) || fail "mirage config get failed"
+docker exec "$name" roal config set simultaneous-seed=3 >/dev/null || fail "roal config set failed"
+value=$(docker exec "$name" roal config get simultaneous-seed) || fail "roal config get failed"
 [ "$value" = 3 ] || fail "the configuration change was not persisted (got '$value')"
 
 for _ in $(seq 1 30); do

@@ -75,7 +75,7 @@ jobs:
           shared-key: update-clients
       - if: steps.diff.outputs.changed == 'true'
         name: Check that every bundled profile loads
-        run: cargo test -p mirage-core --lib --locked -- "profile::"
+        run: cargo test -p roal-core --lib --locked -- "profile::"
 
       - if: steps.diff.outputs.changed == 'true'
         name: Open or update the pull request

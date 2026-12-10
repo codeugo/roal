@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=ROAL
+GenericName=BitTorrent ratio emulator
+GenericName[fr]=Émulateur de ratio BitTorrent
+Comment=Emulates a BitTorrent client towards trackers
+Comment[fr]=Émule un client BitTorrent auprès des trackers
+Exec=roal-desktop %F
+Icon=roal-desktop
+StartupWMClass=roal-desktop
+Terminal=false
+Categories=Network;P2P;
+Keywords=bittorrent;torrent;tracker;ratio;
+MimeType=application/x-bittorrent;

@@ -1,0 +1,293 @@
+//! The data directory layout (JOAL-compatible) and offline helpers.
+
+use std::ffi::OsString;
+use std::path::{Path, PathBuf};
+
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::library::{self, LocalTorrent};
+use crate::metainfo::Metainfo;
+use crate::profile::{self, ClientProfile, HeaderEnvironment};
+
+/// Environment variable naming the data directory; it overrides the platform default (see
+/// [`DataDir::default_location`]). Front-ends let an explicit `--data-dir` override it in turn.
+pub const DATA_DIR_ENV: &str = "ROAL_DATA_DIR";
+
+/// Name of the ROAL folder inside the platform configuration directory.
+const APP_DIR_NAME: &str = "roal";
+
+/// A data directory:
+///
+/// ```text
+/// <root>/
+/// ├─ config.json
+/// ├─ clients/            optional user profiles (override bundled ones by file name)
+/// ├─ torrents/           watched
+/// │  └─ archived/        removed / finished torrents
+/// ├─ state.json          engine state kept across restarts (peer port)
+/// ├─ instance.lock       locked by the running engine (see `InstanceLock`)
+/// └─ instance.json       written by a running `roal run`
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DataDir {
+    root: PathBuf,
+}
+
+impl DataDir {
+    /// A data directory rooted at `root` (nothing is touched on disk).
+    pub fn new(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// The data directory used when none is given explicitly, the same for every front-end (the
+    /// `roal` CLI and the desktop app share one library):
+    ///
+    /// 1. `ROAL_DATA_DIR` ([`DATA_DIR_ENV`]) when set and not empty, made absolute against the
+    ///    current directory;
+    /// 2. otherwise [`DataDir::platform_default`].
+    ///
+    /// `None` only when neither is available (no home directory).
+    pub fn default_location() -> Option<PathBuf> {
+        resolve_default_location(
+            std::env::var_os(DATA_DIR_ENV),
+            std::env::current_dir().ok().as_deref(),
+            Self::platform_default,
+        )
+    }
+
+    /// `<platform configuration directory>/roal`: `%APPDATA%\roal` on Windows,
+    /// `$XDG_CONFIG_HOME/roal` (`~/.config/roal`) on Linux,
+    /// `~/Library/Application Support/roal` on macOS. `None` without a home directory.
+    pub fn platform_default() -> Option<PathBuf> {
+        directories::BaseDirs::new().map(|dirs| dirs.config_dir().join(APP_DIR_NAME))
+    }
+
+    /// The root directory.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// `<root>/config.json`.
+    pub fn config_file(&self) -> PathBuf {
+        self.root.join("config.json")
+    }
+
+    /// `<root>/clients`.
+    pub fn clients_dir(&self) -> PathBuf {
+        self.root.join("clients")
+    }
+
+    /// `<root>/torrents`.
+    pub fn torrents_dir(&self) -> PathBuf {
+        self.root.join("torrents")
+    }
+
+    /// `<root>/torrents/archived`.
+    pub fn archive_dir(&self) -> PathBuf {
+        self.torrents_dir().join(library::ARCHIVE_DIR)
+    }
+
+    /// `<root>/instance.json`.
+    pub fn instance_file(&self) -> PathBuf {
+        self.root.join("instance.json")
+    }
+
+    /// `<root>/instance.lock`, the file locked by the running engine.
+    pub fn lock_file(&self) -> PathBuf {
+        self.root.join("instance.lock")
+    }
+
+    /// `<root>/state.json`, engine state kept across restarts (not configuration).
+    pub fn state_file(&self) -> PathBuf {
+        self.root.join("state.json")
+    }
+
+    /// Whether an engine (of this or another process) currently holds the lock of this data
+    /// directory. `Ok(false)` when nobody does, including when the directory does not exist;
+    /// an error when it cannot be told (e.g. a read-only directory).
+    pub fn is_locked(&self) -> Result<bool> {
+        crate::lock::is_locked(self)
+    }
+
+    /// Creates the directories, and a default `config.json` if there is none.
+    pub fn ensure(&self) -> Result<()> {
+        for dir in [
+            self.root.clone(),
+            self.torrents_dir(),
+            self.archive_dir(),
+            self.clients_dir(),
+        ] {
+            crate::files::create_private_dir_all(&dir)
+                .map_err(|e| Error::io(format!("cannot create {}", dir.display()), e))?;
+        }
+        if !self.config_file().exists() {
+            Self::default_config().save(&self.config_file())?;
+        }
+        Ok(())
+    }
+
+    /// The configuration written by [`DataDir::ensure`]: JOAL's defaults with the newest bundled
+    /// qBittorrent profile.
+    pub fn default_config() -> Config {
+        Config::default_with_client(profile::default_client_name())
+    }
+
+    /// Loads and validates `config.json`.
+    pub fn load_config(&self) -> Result<Config> {
+        Config::load(&self.config_file())
+    }
+
+    /// Validates and writes `config.json` (unknown keys of the existing file are kept).
+    pub fn save_config(&self, config: &Config) -> Result<()> {
+        config.save(&self.config_file())
+    }
+
+    /// The `.torrent` files of the torrents directory, parsed, sorted by path.
+    pub fn list_torrents(&self) -> Result<Vec<LocalTorrent>> {
+        library::list_torrents(&self.torrents_dir())
+    }
+
+    /// Sorted union of bundled and user profile names.
+    pub fn available_clients(&self) -> Vec<String> {
+        profile::available_clients(&self.clients_dir())
+    }
+
+    /// Loads a profile (user directory first, then bundled).
+    pub fn load_client(&self, name: &str, env: &HeaderEnvironment) -> Result<ClientProfile> {
+        profile::load_profile(&self.clients_dir(), name, env)
+    }
+
+    /// Writes a validated `.torrent` into the torrents directory without an engine, the way
+    /// [`EngineHandle::add_torrent`](crate::EngineHandle::add_torrent) does: `file_name` is
+    /// sanitized, a unique name is chosen on collision, and the file only appears under its final
+    /// name once complete, so an engine watching the directory (in another process) never reads
+    /// it half-written. Returns the path written.
+    ///
+    /// Duplicates (same info hash) are not checked here: see [`DataDir::list_torrents`].
+    pub fn add_torrent_file(
+        &self,
+        file_name: &str,
+        metainfo: &Metainfo,
+        bytes: &[u8],
+    ) -> Result<PathBuf> {
+        let name = library::sanitize_file_name(file_name, metainfo.name());
+        library::write_new(&self.torrents_dir(), &name, bytes)
+    }
+}
+
+/// [`DataDir::default_location`] with its inputs made explicit (for tests).
+fn resolve_default_location(
+    from_env: Option<OsString>,
+    cwd: Option<&Path>,
+    platform: impl FnOnce() -> Option<PathBuf>,
+) -> Option<PathBuf> {
+    match from_env.filter(|value| !value.is_empty()) {
+        Some(dir) => {
+            let dir = PathBuf::from(dir);
+            Some(match cwd {
+                Some(cwd) if dir.is_relative() => cwd.join(dir),
+                _ => dir,
+            })
+        }
+        None => platform(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ensure_creates_layout_and_default_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path().join("joal-conf"));
+        data.ensure().unwrap();
+        assert!(data.torrents_dir().is_dir());
+        assert!(data.archive_dir().is_dir());
+        assert!(data.clients_dir().is_dir());
+        let config = data.load_config().unwrap();
+        assert_eq!(config, DataDir::default_config());
+        assert!(
+            data.load_client(&config.client, &crate::profile::test_env())
+                .is_ok()
+        );
+
+        // An existing configuration is left alone.
+        let custom = Config {
+            simultaneous_seed: 9,
+            ..config
+        };
+        data.save_config(&custom).unwrap();
+        data.ensure().unwrap();
+        assert_eq!(data.load_config().unwrap().simultaneous_seed, 9);
+        assert!(data.list_torrents().unwrap().is_empty());
+        assert!(data.available_clients().len() >= 96);
+    }
+
+    #[test]
+    fn default_location_prefers_the_environment() {
+        let cwd = std::env::temp_dir();
+        let platform = || Some(PathBuf::from("platform"));
+        assert_eq!(
+            resolve_default_location(None, Some(&cwd), platform),
+            Some(PathBuf::from("platform"))
+        );
+        assert_eq!(
+            resolve_default_location(Some(OsString::new()), Some(&cwd), platform),
+            Some(PathBuf::from("platform")),
+            "an empty variable is ignored"
+        );
+        assert_eq!(
+            resolve_default_location(Some("conf".into()), Some(&cwd), platform),
+            Some(cwd.join("conf"))
+        );
+        assert_eq!(
+            resolve_default_location(Some(cwd.clone().into_os_string()), None, || None),
+            Some(cwd.clone())
+        );
+        assert_eq!(resolve_default_location(None, Some(&cwd), || None), None);
+
+        let platform = DataDir::platform_default();
+        if let Some(platform) = platform {
+            assert!(platform.is_absolute());
+            assert!(platform.ends_with(APP_DIR_NAME));
+        }
+    }
+
+    #[test]
+    fn torrent_files_are_added_atomically_under_a_safe_unique_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        let bytes = crate::metainfo::testing::torrent_bytes("demo", 1000, &["http://127.0.0.1/a"]);
+        let metainfo = Metainfo::from_bytes(&bytes).unwrap();
+        let first = data
+            .add_torrent_file("../evil:name.torrent", &metainfo, &bytes)
+            .unwrap();
+        assert_eq!(first, data.torrents_dir().join("evilname.torrent"));
+        let second = data
+            .add_torrent_file("evilname.torrent", &metainfo, &bytes)
+            .unwrap();
+        assert_eq!(second, data.torrents_dir().join("evilname (2).torrent"));
+        assert_eq!(std::fs::read(&first).unwrap(), bytes);
+        let names: Vec<_> = std::fs::read_dir(data.torrents_dir())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names.len(), 2, "no temporary file left: {names:?}");
+    }
+
+    #[test]
+    fn joal_configuration_loads_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        data.ensure().unwrap();
+        std::fs::write(
+            data.config_file(),
+            r#"{"minUploadRate":30,"maxUploadRate":160,"simultaneousSeed":20,"client":"qbittorrent-4.1.5.client","keepTorrentWithZeroLeechers":true,"uploadRatioTarget":-1.0}"#,
+        )
+        .unwrap();
+        let config = data.load_config().unwrap();
+        assert_eq!(config.simultaneous_seed, 20);
+        assert_eq!(config.proxy, None);
+    }
+}

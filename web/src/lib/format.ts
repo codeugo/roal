@@ -1,7 +1,7 @@
 // Human-readable formatting helpers. Pure functions, locale-aware through `Intl`.
 //
 // Units: sizes and byte counters use binary (IEC) units like BitTorrent clients do; speeds use
-// decimal kB/s because that is how Mirage (and JOAL) interpret the configured upload rates
+// decimal kB/s because that is how ROAL (and JOAL) interpret the configured upload rates
 // (1 kB/s = 1000 bytes/s), so what the user types in Settings matches what the list shows.
 
 export type Locale = 'en' | 'fr';

@@ -39,7 +39,7 @@ function statusToCode(status: number): string {
   }
 }
 
-/** HTTP + WebSocket transport, used by the browser UI served by `mirage-server`. */
+/** HTTP + WebSocket transport, used by the browser UI served by `roal-server`. */
 export class HttpTransport implements Transport {
   readonly kind = 'http' as const;
   readonly #getToken: () => string | null;

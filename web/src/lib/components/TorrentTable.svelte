@@ -28,7 +28,7 @@
 
   let { selection = $bindable(), dropping, onRemove }: Props = $props();
 
-  const SORT_STORAGE = 'mirage.sort';
+  const SORT_STORAGE = 'roal.sort';
   const VIRTUALIZE_ABOVE = 200;
   const OVERSCAN = 10;
 

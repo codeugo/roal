@@ -1,4 +1,4 @@
-// TypeScript mirror of the public JSON model (`mirage_core::model`, serde camelCase).
+// TypeScript mirror of the public JSON model (`roal_core::model`, serde camelCase).
 // Timestamps are RFC 3339 UTC strings, sizes/counters are bytes, speeds are bytes per second.
 
 export interface Config {
@@ -67,7 +67,7 @@ export interface TorrentStats {
   uploaded: number;
 }
 
-export type MirageEvent =
+export type RoalEvent =
   | { type: 'seedingStarted'; client: ClientInfo }
   | { type: 'seedingStopped' }
   | { type: 'configChanged'; config: Config; restartRequired: boolean }
@@ -79,7 +79,7 @@ export type MirageEvent =
   | { type: 'notice'; level: NoticeLevel; message: string };
 
 /** Everything the event stream can deliver: engine events plus a full (re-)sync. */
-export type StreamMessage = MirageEvent | { type: 'snapshot'; snapshot: Snapshot };
+export type StreamMessage = RoalEvent | { type: 'snapshot'; snapshot: Snapshot };
 
 export type ErrorCode =
   | 'unauthorized'

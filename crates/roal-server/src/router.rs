@@ -1,0 +1,390 @@
+//! The axum application: REST routes, the event stream route, the UI and the common layers.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Router;
+use axum::body::Bytes;
+use axum::extract::multipart::{Multipart, MultipartRejection};
+use axum::extract::rejection::BytesRejection;
+use axum::extract::{DefaultBodyLimit, Path, Request, State};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, header};
+use axum::middleware::{self, Next};
+use axum::response::{IntoResponse, Json, Response};
+use axum::routing::{delete, get, post};
+use roal_core::model::{Config, Snapshot, Torrent};
+use roal_core::text::Escaped;
+use roal_core::{EngineHandle, InfoHash, ParsedTorrent};
+use serde::Serialize;
+use tokio::sync::{Semaphore, mpsc, watch};
+
+use crate::auth::{self, Authenticator};
+use crate::config::ServerConfig;
+use crate::error::ApiError;
+use crate::{ui, ws};
+
+/// State shared by every handler (cheap to clone).
+#[derive(Clone)]
+pub(crate) struct AppState(Arc<Shared>);
+
+struct Shared {
+    engine: EngineHandle,
+    auth: Arc<Authenticator>,
+    shutdown: watch::Receiver<bool>,
+    /// Held by every WebSocket session: the server waits for all clones to be dropped.
+    drain: mpsc::Sender<()>,
+    event_streams: Arc<Semaphore>,
+    upload_limit: usize,
+}
+
+impl AppState {
+    pub(crate) fn engine(&self) -> &EngineHandle {
+        &self.0.engine
+    }
+
+    pub(crate) fn auth(&self) -> &Authenticator {
+        &self.0.auth
+    }
+
+    pub(crate) fn shutdown_signal(&self) -> watch::Receiver<bool> {
+        self.0.shutdown.clone()
+    }
+
+    pub(crate) fn drain_guard(&self) -> mpsc::Sender<()> {
+        self.0.drain.clone()
+    }
+
+    pub(crate) fn event_streams(&self) -> &Arc<Semaphore> {
+        &self.0.event_streams
+    }
+}
+
+/// Builds the application, as seen after the path prefix has been stripped.
+pub(crate) fn build(
+    config: &ServerConfig,
+    engine: EngineHandle,
+    auth: Arc<Authenticator>,
+    shutdown: watch::Receiver<bool>,
+    drain: mpsc::Sender<()>,
+) -> Router {
+    let state = AppState(Arc::new(Shared {
+        engine,
+        auth,
+        shutdown,
+        drain,
+        event_streams: Arc::new(Semaphore::new(config.max_event_streams)),
+        upload_limit: config.max_upload_bytes,
+    }));
+    let upload_limit = config.max_upload_bytes;
+    let body_limit = config.max_body_bytes;
+
+    let api = Router::new()
+        .route("/state", get(get_state))
+        .route("/seeding/start", post(start_seeding))
+        .route("/seeding/stop", post(stop_seeding))
+        .route("/config", get(get_config).put(put_config))
+        .route("/clients", get(get_clients))
+        .route(
+            "/torrents",
+            get(get_torrents)
+                .post(add_torrents)
+                .layer(DefaultBodyLimit::max(upload_limit)),
+        )
+        .route("/torrents/{info_hash}", delete(remove_torrent))
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth::require_token,
+        ))
+        .route("/health", get(health))
+        .fallback(api_not_found)
+        .layer(middleware::from_fn_with_state(
+            config.request_timeout,
+            api_layer,
+        ))
+        // The event stream is authenticated in-band and long-lived: no timeout layer.
+        .route("/events", get(ws::events))
+        .layer(DefaultBodyLimit::max(body_limit));
+
+    let serve_ui = config.serve_ui;
+    let headers = Arc::new(SecurityHeaders::new(config.allow_iframe));
+    Router::new()
+        .nest("/api/v1", api)
+        .fallback(
+            move |method: Method, uri: Uri, headers: HeaderMap| async move {
+                if serve_ui {
+                    ui::serve(&method, &uri, &headers)
+                } else {
+                    StatusCode::NOT_FOUND.into_response()
+                }
+            },
+        )
+        .layer(middleware::map_response(move |response: Response| {
+            let headers = Arc::clone(&headers);
+            async move { headers.apply(response) }
+        }))
+        .with_state(state)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Layers
+// ---------------------------------------------------------------------------------------------
+
+/// API responses: request deadline, never cached.
+async fn api_layer(State(timeout): State<Duration>, request: Request, next: Next) -> Response {
+    let mut response = match tokio::time::timeout(timeout, next.run(request)).await {
+        Ok(response) => response,
+        Err(_) => ApiError::new(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "internal",
+            "the request timed out",
+        )
+        .into_response(),
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// Headers added to every response served under the prefix.
+struct SecurityHeaders(Vec<(HeaderName, HeaderValue)>);
+
+impl SecurityHeaders {
+    fn new(allow_iframe: bool) -> Self {
+        // No inline scripts or styles anywhere: the UI's CSS is in files, and the few positions it
+        // sets from JavaScript go through the CSSOM (`element.style`), which CSP does not block.
+        let mut csp = String::from(
+            "default-src 'self'; script-src 'self'; style-src 'self'; \
+             img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; \
+             form-action 'self'",
+        );
+        let mut headers = vec![
+            (
+                header::X_CONTENT_TYPE_OPTIONS,
+                HeaderValue::from_static("nosniff"),
+            ),
+            (
+                header::REFERRER_POLICY,
+                HeaderValue::from_static("no-referrer"),
+            ),
+            (
+                HeaderName::from_static("cross-origin-opener-policy"),
+                HeaderValue::from_static("same-origin"),
+            ),
+            (
+                HeaderName::from_static("cross-origin-resource-policy"),
+                HeaderValue::from_static("same-origin"),
+            ),
+        ];
+        if !allow_iframe {
+            csp.push_str("; frame-ancestors 'none'");
+            headers.push((header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")));
+        }
+        // The policy is ASCII by construction.
+        if let Ok(value) = HeaderValue::try_from(csp) {
+            headers.push((header::CONTENT_SECURITY_POLICY, value));
+        }
+        Self(headers)
+    }
+
+    fn apply(&self, mut response: Response) -> Response {
+        let headers = response.headers_mut();
+        for (name, value) in &self.0 {
+            headers.insert(name.clone(), value.clone());
+        }
+        response
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Handlers
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Serialize)]
+struct Health {
+    status: &'static str,
+}
+
+async fn health() -> Json<Health> {
+    Json(Health { status: "ok" })
+}
+
+async fn api_not_found() -> ApiError {
+    ApiError::not_found("no such API endpoint")
+}
+
+async fn get_state(State(state): State<AppState>) -> Result<Json<Snapshot>, ApiError> {
+    Ok(Json(state.engine().snapshot().await?))
+}
+
+async fn start_seeding(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
+    state.engine().start().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn stop_seeding(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
+    state.engine().stop().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn get_config(State(state): State<AppState>) -> Result<Json<Config>, ApiError> {
+    Ok(Json(state.engine().snapshot().await?.config))
+}
+
+async fn put_config(
+    State(state): State<AppState>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Json<Config>, ApiError> {
+    let body = body.map_err(|rejection| match rejection.status() {
+        StatusCode::PAYLOAD_TOO_LARGE => ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "payload_too_large",
+            rejection.body_text(),
+        ),
+        _ => ApiError::bad_request(rejection.body_text()),
+    })?;
+    let text = std::str::from_utf8(&body).map_err(|_| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_config",
+            "the body is not UTF-8 JSON",
+        )
+    })?;
+    let config = Config::from_json(text)?;
+    Ok(Json(state.engine().update_config(config).await?))
+}
+
+async fn get_clients(State(state): State<AppState>) -> Result<Json<Vec<String>>, ApiError> {
+    Ok(Json(state.engine().snapshot().await?.available_clients))
+}
+
+async fn get_torrents(State(state): State<AppState>) -> Result<Json<Vec<Torrent>>, ApiError> {
+    Ok(Json(state.engine().snapshot().await?.torrents))
+}
+
+/// `POST /torrents`: every `file` part is a `.torrent`. The whole batch is validated before any
+/// torrent is added: every part must parse, no two parts may be the same torrent, and none may be
+/// in the list already; otherwise nothing is added (400 or 409).
+///
+/// Remaining race: a torrent added by someone else (another request, a file dropped into the
+/// torrents directory) between this validation and the addition still makes the batch fail
+/// half-way with 409; the torrents added before it stay.
+async fn add_torrents(
+    State(state): State<AppState>,
+    multipart: Result<Multipart, MultipartRejection>,
+) -> Result<(StatusCode, Json<Vec<Torrent>>), ApiError> {
+    let limit = state.0.upload_limit;
+    let mut multipart = multipart.map_err(|rejection| {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_torrent",
+            format!(
+                "expected a multipart/form-data body: {}",
+                rejection.body_text()
+            ),
+        )
+    })?;
+    let multipart_error = |error: axum::extract::multipart::MultipartError| {
+        if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            ApiError::payload_too_large(limit)
+        } else {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_torrent",
+                format!("malformed multipart body: {}", error.body_text()),
+            )
+        }
+    };
+
+    let mut files = Vec::new();
+    while let Some(field) = multipart.next_field().await.map_err(multipart_error)? {
+        if field.name() != Some("file") {
+            continue;
+        }
+        let name = field
+            .file_name()
+            .filter(|name| !name.is_empty())
+            .unwrap_or("upload.torrent")
+            .to_owned();
+        let bytes = field.bytes().await.map_err(multipart_error)?;
+        files.push((name, bytes.to_vec()));
+    }
+    if files.is_empty() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "invalid_torrent",
+            "no `file` part in the request",
+        ));
+    }
+
+    // Parsing is CPU-bound: once per file, all of them on one blocking thread.
+    let parsed = tokio::task::spawn_blocking(move || parse_batch(files))
+        .await
+        .map_err(|error| {
+            tracing::error!(%error, "torrent parsing task failed");
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "internal error",
+            )
+        })??;
+    for (name, torrent) in &parsed {
+        let info_hash = torrent.metainfo().info_hash();
+        if state.engine().contains(info_hash).await? {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                format!("{name}: torrent {info_hash} is already present"),
+            ));
+        }
+    }
+
+    let mut added = Vec::with_capacity(parsed.len());
+    for (name, torrent) in parsed {
+        added.push(state.engine().add_parsed_torrent(&name, torrent).await?);
+    }
+    Ok((StatusCode::CREATED, Json(added)))
+}
+
+/// Parses every file of a batch; fails on the first invalid one, or on the second copy of a
+/// torrent (same info hash).
+fn parse_batch(files: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, ParsedTorrent)>, ApiError> {
+    let mut seen = HashMap::with_capacity(files.len());
+    let mut parsed = Vec::with_capacity(files.len());
+    for (name, bytes) in files {
+        let torrent = ParsedTorrent::parse(bytes).map_err(|error| {
+            ApiError::new(
+                StatusCode::BAD_REQUEST,
+                "invalid_torrent",
+                format!("{}: {error}", Escaped(&name)),
+            )
+        })?;
+        let info_hash = torrent.metainfo().info_hash();
+        if let Some(first) = seen.insert(info_hash, name.clone()) {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "conflict",
+                format!(
+                    "{} and {} are the same torrent ({info_hash})",
+                    Escaped(&first),
+                    Escaped(&name)
+                ),
+            ));
+        }
+        parsed.push((name, torrent));
+    }
+    Ok(parsed)
+}
+
+async fn remove_torrent(
+    State(state): State<AppState>,
+    Path(info_hash): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let info_hash: InfoHash = info_hash
+        .to_ascii_lowercase()
+        .parse()
+        .map_err(|_| ApiError::not_found(format!("unknown torrent {info_hash}")))?;
+    state.engine().remove_torrent(info_hash).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

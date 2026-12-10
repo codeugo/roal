@@ -5,18 +5,18 @@ members = ["crates/*"]
 # Crates built by a bare `cargo build` / `cargo test`. The desktop app is deliberately left out:
 # it builds wxWidgets from source (a C++ toolchain, CMake, libclang and, on Linux, the GTK 3
 # development packages).
-default-members = ["crates/mirage-core", "crates/mirage-server", "crates/mirage-cli"]
+default-members = ["crates/roal-core", "crates/roal-server", "crates/roal-cli"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 # 1.89: the single-engine-per-data-directory lock uses `File::try_lock`.
 rust-version = "1.89"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-mirage-core = { path = "crates/mirage-core", version = "0.1.0" }
-mirage-server = { path = "crates/mirage-server", version = "0.1.0" }
+roal-core = { path = "crates/roal-core", version = "0.2.0" }
+roal-server = { path = "crates/roal-server", version = "0.2.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -3,7 +3,7 @@
 
 import { addEach, ApiError } from './transport';
 import type { AddTorrentResult, ConnectionStatus, Transport } from './transport';
-import type { AnnounceEvent, Config, MirageEvent, Snapshot, StreamMessage, Torrent } from './types';
+import type { AnnounceEvent, Config, RoalEvent, Snapshot, StreamMessage, Torrent } from './types';
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
@@ -313,7 +313,7 @@ export class MockTransport implements Transport {
     }
 
     if (Math.random() < 0.025) {
-      const notices: [MirageEvent & { type: 'notice' }][] = [
+      const notices: [RoalEvent & { type: 'notice' }][] = [
         [{ type: 'notice', level: 'info', message: 'Client profiles reloaded: 96 available' }],
         [{ type: 'notice', level: 'warning', message: 'flaky-tracker.example.net is slow to respond' }],
       ];

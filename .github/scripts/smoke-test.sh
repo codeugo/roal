@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
-# Smoke test of a built `mirage` binary.
+# Smoke test of a built `roal` binary.
 #
 # Serves the web UI on a loopback port with a scratch data directory (seeding paused, so no
 # tracker is contacted), then checks: the health endpoint, that the real web UI is embedded (not
 # the build-time placeholder), token authentication (read from a token file; a flood of wrong
 # tokens does not lock the right one out), that requests for a foreign host name get a bare 404
-# (DNS rebinding protection), instance discovery by `mirage status`, and a clean exit on SIGTERM
+# (DNS rebinding protection), instance discovery by `roal status`, and a clean exit on SIGTERM
 # that removes instance.json.
 #
-# Usage: smoke-test.sh <path/to/mirage> [port]
+# Usage: smoke-test.sh <path/to/roal> [port]
 set -euo pipefail
 
 bin=$1
@@ -17,11 +17,11 @@ token=smoke-test-token-0123456789abcdef
 base="http://127.0.0.1:${port}"
 work=$(mktemp -d)
 data="$work/data"
-log="$work/mirage.log"
+log="$work/roal.log"
 
 fail() {
   echo "::error::smoke test: $*"
-  echo '--- mirage output ---'
+  echo '--- roal output ---'
   cat "$log" || true
   exit 1
 }
@@ -37,7 +37,7 @@ for _ in $(seq 1 100); do
   if curl -fsS "$base/api/v1/health" >/dev/null 2>&1; then
     break
   fi
-  kill -0 "$pid" 2>/dev/null || fail "mirage exited during startup"
+  kill -0 "$pid" 2>/dev/null || fail "roal exited during startup"
   sleep 0.2
 done
 
@@ -65,12 +65,12 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Authorization: Bearer wrong' "
 code=$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" "$base/api/v1/state")
 [ "$code" = 200 ] || fail "the right token after a flood of wrong ones returned $code, expected 200"
 
-"$bin" --data-dir "$data" --color never status >/dev/null || fail "mirage status could not reach the instance"
+"$bin" --data-dir "$data" --color never status >/dev/null || fail "roal status could not reach the instance"
 
 kill -TERM "$pid"
 status=0
 wait "$pid" || status=$?
-[ "$status" = 0 ] || fail "mirage exited with status $status after SIGTERM"
+[ "$status" = 0 ] || fail "roal exited with status $status after SIGTERM"
 [ ! -e "$data/instance.json" ] || fail "instance.json was not removed on exit"
 
 echo "smoke test passed"

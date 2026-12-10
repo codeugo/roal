@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# Launch test of a built `mirage-desktop` binary (Linux).
+# Launch test of a built `roal-desktop` binary (Linux).
 #
 # Starts the app on a private Xvfb display, with a scratch home (settings, state and logs) and an
 # empty scratch data directory (no torrent, so no tracker is contacted), checks that it is still
 # running after a few seconds, then asks it to quit with `--quit` and checks that it exits with
 # status 0.
 #
-# Usage: smoke-test-desktop.sh <path/to/mirage-desktop> [seconds]
+# Usage: smoke-test-desktop.sh <path/to/roal-desktop> [seconds]
 set -euo pipefail
 
 bin=$(realpath "$1")
 seconds=${2:-8}
 work=$(mktemp -d)
 data="$work/data"
-log="$work/mirage-desktop.log"
+log="$work/roal-desktop.log"
 xvfb=
 app=
 
@@ -26,7 +26,7 @@ trap cleanup EXIT
 
 fail() {
   echo "::error::desktop smoke test: $*"
-  echo '--- mirage-desktop output ---'
+  echo '--- roal-desktop output ---'
   cat "$log" 2>/dev/null || true
   exit 1
 }
@@ -55,16 +55,16 @@ app=$!
 sleep "$seconds"
 if ! kill -0 "$app" 2>/dev/null; then
   reap
-  fail "mirage-desktop exited during startup (status $status)"
+  fail "roal-desktop exited during startup (status $status)"
 fi
-echo "mirage-desktop is running after ${seconds}s"
+echo "roal-desktop is running after ${seconds}s"
 
-"$bin" --quit --data-dir "$data" >>"$log" 2>&1 || fail "mirage-desktop --quit failed"
+"$bin" --quit --data-dir "$data" >>"$log" 2>&1 || fail "roal-desktop --quit failed"
 for _ in $(seq 1 150); do
   kill -0 "$app" 2>/dev/null || break
   sleep 0.1
 done
-kill -0 "$app" 2>/dev/null && fail "mirage-desktop still running 15s after --quit"
+kill -0 "$app" 2>/dev/null && fail "roal-desktop still running 15s after --quit"
 reap
-[ "$status" -eq 0 ] || fail "mirage-desktop exited with status $status after --quit"
-echo "mirage-desktop quit cleanly"
+[ "$status" -eq 0 ] || fail "roal-desktop exited with status $status after --quit"
+echo "roal-desktop quit cleanly"

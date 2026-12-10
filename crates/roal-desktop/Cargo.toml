@@ -1,0 +1,117 @@
+[package]
+name = "roal-desktop"
+description = "ROAL desktop application: native wxWidgets UI (list, toolbar, status bar, tray) around the in-process engine."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+default-run = "roal-desktop"
+
+[lints]
+workspace = true
+
+[dependencies]
+auto-launch = "0.6.1"
+directories = "6.0.0"
+getrandom = "0.4.4"
+roal-core = { workspace = true }
+png = "0.18.1"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sys-locale = "0.3.2"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "sync", "time", "fs"] }
+tracing = "0.1.44"
+tracing-appender = "0.2.5"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter", "fmt"] }
+url = "2.5.9"
+wxdragon = { version = "0.9.25", default-features = false, features = ["appindicator"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"
+
+[build-dependencies]
+embed-resource = "3.0.12"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
+
+# Installers, built from an existing release binary (build it first):
+#   cargo build --release --locked -p roal-desktop
+#   cargo packager --release -p roal-desktop -f deb,appimage    # Linux
+#   cargo generate-rpm -p crates/roal-desktop                   # Linux (.rpm)
+# Windows, without the Visual C++ runtime DLLs (as the release workflow does):
+#   $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C target-feature=+crt-static"
+#   cargo build --release --locked -p roal-desktop --target x86_64-pc-windows-msvc
+#   cargo packager --release -p roal-desktop --target x86_64-pc-windows-msvc -f nsis,wix
+# macOS: build both architectures, `lipo` them into target/universal-apple-darwin/release, then
+#   cargo packager --release -p roal-desktop --target universal-apple-darwin -f app,dmg
+# Output: target/packages (cargo-packager), target/[<triple>/]generate-rpm (RPM).
+[package.metadata.packager]
+product-name = "ROAL"
+identifier = "app.roal.desktop"
+publisher = "ROAL"
+authors = ["ROAL contributors"]
+copyright = "Licensed under the Apache License 2.0"
+license-file = "../../LICENSE"
+category = "Utility"
+long-description = "ROAL emulates a BitTorrent client towards the trackers of the torrents you give it, reporting upload without transferring any data."
+out-dir = "../../target/packages"
+binaries = [{ path = "roal-desktop", main = true }]
+icons = ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+file-associations = [
+  { extensions = ["torrent"], mime-type = "application/x-bittorrent", name = "BitTorrent file", description = "BitTorrent file", role = "viewer" },
+]
+
+[package.metadata.packager.nsis]
+installer-mode = "currentUser"
+installer-icon = "icons/icon.ico"
+languages = ["English", "French"]
+# Offered (unticked) by the uninstaller: logs and instance state, not the data directory (shared
+# with the `roal` CLI).
+appdata-paths = ["$LOCALAPPDATA/$IDENTIFIER"]
+
+[package.metadata.packager.wix]
+# One MSI (one per language otherwise); the NSIS installer is bilingual.
+languages = ["en-US"]
+fragment-paths = ["windows/torrent-association.wxs"]
+component-refs = ["TorrentAssociation"]
+
+[package.metadata.packager.macos]
+minimum-system-version = "11.0"
+
+[package.metadata.packager.deb]
+package-name = "roal-desktop"
+section = "net"
+desktop-template = "linux/roal-desktop.desktop"
+# Runtime libraries of the binary built on Ubuntu 24.04 (GTK 3 wxWidgets, statically linked);
+# the alternatives keep the package installable on Debian 12 / Ubuntu 22.04.
+depends = [
+  "libgtk-3-0t64 | libgtk-3-0",
+  "libayatana-appindicator3-1",
+  "libx11-6",
+  "libxtst6",
+  "libsm6",
+  "libxkbcommon0",
+  "libwayland-client0",
+  "libpng16-16t64 | libpng16-16",
+  "libjpeg8 | libjpeg62-turbo",
+  "libtiff6 | libtiff5",
+  "libexpat1",
+  "zlib1g",
+]
+
+[package.metadata.packager.appimage]
+# Bundles GTK's runtime data (pixbuf loaders, settings, immodules) with the libraries.
+linuxdeploy-plugins = { gtk = "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh" }
+
+[package.metadata.generate-rpm]
+name = "roal-desktop"
+summary = "ROAL desktop application (BitTorrent ratio emulator)"
+assets = [
+  { source = "target/release/roal-desktop", dest = "/usr/bin/roal-desktop", mode = "755" },
+  { source = "linux/roal-desktop.desktop", dest = "/usr/share/applications/roal-desktop.desktop", mode = "644" },
+  { source = "icons/32x32.png", dest = "/usr/share/icons/hicolor/32x32/apps/roal-desktop.png", mode = "644" },
+  { source = "icons/128x128.png", dest = "/usr/share/icons/hicolor/128x128/apps/roal-desktop.png", mode = "644" },
+  { source = "icons/128x128@2x.png", dest = "/usr/share/icons/hicolor/256x256/apps/roal-desktop.png", mode = "644" },
+]

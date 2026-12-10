@@ -18,7 +18,7 @@ export default defineConfig(({ mode }) => {
       assetsInlineLimit: 0,
     },
     server: {
-      // `npm run dev` talks to a locally running Mirage server through this proxy.
+      // `npm run dev` talks to a locally running ROAL server through this proxy.
       proxy: {
         '/api': { target: apiTarget, changeOrigin: true, ws: true },
       },

@@ -1287,106 +1287,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "mirage-cli"
-version = "0.1.0"
-dependencies = [
- "anstyle",
- "anyhow",
- "assert_cmd",
- "clap",
- "clap_complete",
- "futures-util",
- "getrandom 0.4.4",
- "http-body-util",
- "hyper",
- "hyper-util",
- "mirage-core",
- "mirage-server",
- "serde",
- "serde_json",
- "tempfile",
- "terminal_size",
- "thiserror",
- "tokio",
- "tokio-rustls",
- "tokio-tungstenite",
- "tracing",
- "tracing-subscriber",
- "unicode-width",
- "webpki-roots",
-]
-
-[[package]]
-name = "mirage-core"
-version = "0.1.0"
-dependencies = [
- "directories",
- "flate2",
- "httparse",
- "notify",
- "rand 0.10.5",
- "rcgen",
- "regex-syntax",
- "serde",
- "serde_json",
- "sha1 0.11.0",
- "socket2",
- "sys-locale",
- "tempfile",
- "thiserror",
- "tokio",
- "tokio-rustls",
- "tracing",
- "webpki-roots",
-]
-
-[[package]]
-name = "mirage-desktop"
-version = "0.1.0"
-dependencies = [
- "auto-launch",
- "directories",
- "embed-resource",
- "getrandom 0.4.4",
- "mirage-core",
- "png",
- "serde",
- "serde_json",
- "sys-locale",
- "tempfile",
- "tokio",
- "tracing",
- "tracing-appender",
- "tracing-subscriber",
- "url",
- "wxdragon",
- "zbus",
-]
-
-[[package]]
-name = "mirage-server"
-version = "0.1.0"
-dependencies = [
- "axum",
- "flate2",
- "futures-util",
- "getrandom 0.4.4",
- "http-body-util",
- "hyper",
- "hyper-util",
- "mirage-core",
- "serde",
- "serde_json",
- "subtle",
- "tempfile",
- "thiserror",
- "tokio",
- "tokio-tungstenite",
- "tower",
- "tracing",
-]
-
-[[package]]
 name = "multer"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2096,6 +1996,106 @@ dependencies = [
  "libc",
  "untrusted",
  "windows-sys 0.52.0",
+]
+
+[[package]]
+name = "roal-cli"
+version = "0.2.0"
+dependencies = [
+ "anstyle",
+ "anyhow",
+ "assert_cmd",
+ "clap",
+ "clap_complete",
+ "futures-util",
+ "getrandom 0.4.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "roal-core",
+ "roal-server",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "terminal_size",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tokio-tungstenite",
+ "tracing",
+ "tracing-subscriber",
+ "unicode-width",
+ "webpki-roots",
+]
+
+[[package]]
+name = "roal-core"
+version = "0.2.0"
+dependencies = [
+ "directories",
+ "flate2",
+ "httparse",
+ "notify",
+ "rand 0.10.5",
+ "rcgen",
+ "regex-syntax",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "socket2",
+ "sys-locale",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "webpki-roots",
+]
+
+[[package]]
+name = "roal-desktop"
+version = "0.2.0"
+dependencies = [
+ "auto-launch",
+ "directories",
+ "embed-resource",
+ "getrandom 0.4.4",
+ "png",
+ "roal-core",
+ "serde",
+ "serde_json",
+ "sys-locale",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-appender",
+ "tracing-subscriber",
+ "url",
+ "wxdragon",
+ "zbus",
+]
+
+[[package]]
+name = "roal-server"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "flate2",
+ "futures-util",
+ "getrandom 0.4.4",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "roal-core",
+ "serde",
+ "serde_json",
+ "subtle",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tokio-tungstenite",
+ "tower",
+ "tracing",
 ]
 
 [[package]]

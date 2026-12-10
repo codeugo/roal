@@ -1,68 +1,68 @@
-# Example Docker Compose setup for Mirage. Copy it next to a `.env` file made from `.env.example`
+# Example Docker Compose setup for ROAL. Copy it next to a `.env` file made from `.env.example`
 # (cp .env.example .env, then fill it in), then: docker compose up -d
 #
 # The image is published to the GitHub Container Registry; while the repository is private,
 # log in first: echo <PAT with read:packages> | docker login ghcr.io -u <user> --password-stdin
 #
-# Environment variables read by `mirage serve` (set them in .env; Compose refuses to start
+# Environment variables read by `roal serve` (set them in .env; Compose refuses to start
 # without the required ones):
-#   MIRAGE_TOKEN          required: API / web UI token, 16+ random characters
+#   ROAL_TOKEN          required: API / web UI token, 16+ random characters
 #                         (e.g. `openssl rand -hex 32`)
-#   MIRAGE_PEER_PORT      required: port announced to trackers, published below
-#   MIRAGE_PATH_PREFIX    optional secret path segment: the UI is then at http://host:8080/<prefix>/
+#   ROAL_PEER_PORT      required: port announced to trackers, published below
+#   ROAL_PATH_PREFIX    optional secret path segment: the UI is then at http://host:8080/<prefix>/
 #                         and every other path answers a bare 404 (uncomment it below)
-#   MIRAGE_ALLOWED_HOSTS  optional, comma-separated host names of your reverse proxy (e.g.
-#                         mirage.example.org): requests for any other name get a bare 404, which
+#   ROAL_ALLOWED_HOSTS  optional, comma-separated host names of your reverse proxy (e.g.
+#                         roal.example.org): requests for any other name get a bare 404, which
 #                         protects against DNS rebinding (uncomment it below)
-#   MIRAGE_DATA_DIR       data directory (preset to /data in the image)
-#   MIRAGE_LOG            log filter, e.g. `debug` or `mirage_core=trace,info`
-#   MIRAGE_LOG_FORMAT     `text` (default) or `json`
+#   ROAL_DATA_DIR       data directory (preset to /data in the image)
+#   ROAL_LOG            log filter, e.g. `debug` or `roal_core=trace,info`
+#   ROAL_LOG_FORMAT     `text` (default) or `json`
 # An empty value is an error, not "unset": leave optional variables commented out instead.
 #
 # Open the UI at http://localhost:8080/<prefix>/#token=<token> (the fragment signs the browser in).
 
 services:
-  mirage:
-    image: ghcr.io/codeugo/mirage:latest
-    container_name: mirage
+  roal:
+    image: ghcr.io/codeugo/roal:latest
+    container_name: roal
     restart: unless-stopped
     environment:
-      MIRAGE_TOKEN: ${MIRAGE_TOKEN:?set MIRAGE_TOKEN in .env (see .env.example)}
-      MIRAGE_PEER_PORT: ${MIRAGE_PEER_PORT:?set MIRAGE_PEER_PORT in .env (see .env.example)}
-      # MIRAGE_PATH_PREFIX: ${MIRAGE_PATH_PREFIX:?set MIRAGE_PATH_PREFIX in .env}
-      # MIRAGE_ALLOWED_HOSTS: ${MIRAGE_ALLOWED_HOSTS:?set MIRAGE_ALLOWED_HOSTS in .env}
-    # Alternative to MIRAGE_TOKEN that keeps the token out of `docker inspect`: a Compose secret
-    # read through MIRAGE_TOKEN_FILE (remove MIRAGE_TOKEN above).
+      ROAL_TOKEN: ${ROAL_TOKEN:?set ROAL_TOKEN in .env (see .env.example)}
+      ROAL_PEER_PORT: ${ROAL_PEER_PORT:?set ROAL_PEER_PORT in .env (see .env.example)}
+      # ROAL_PATH_PREFIX: ${ROAL_PATH_PREFIX:?set ROAL_PATH_PREFIX in .env}
+      # ROAL_ALLOWED_HOSTS: ${ROAL_ALLOWED_HOSTS:?set ROAL_ALLOWED_HOSTS in .env}
+    # Alternative to ROAL_TOKEN that keeps the token out of `docker inspect`: a Compose secret
+    # read through ROAL_TOKEN_FILE (remove ROAL_TOKEN above).
     #   environment:
-    #     MIRAGE_TOKEN_FILE: /run/secrets/mirage_token
-    #   secrets: [mirage_token]
+    #     ROAL_TOKEN_FILE: /run/secrets/roal_token
+    #   secrets: [roal_token]
     # and at the top level:
     #   secrets:
-    #     mirage_token:
-    #       file: ./mirage_token.txt
+    #     roal_token:
+    #       file: ./roal_token.txt
     volumes:
       # Your data directory (an existing JOAL `joal-conf` works as is). The container runs as
-      # uid/gid 65532: `sudo chown -R 65532:65532 ./mirage-data` once, or set `user:` below to the
+      # uid/gid 65532: `sudo chown -R 65532:65532 ./roal-data` once, or set `user:` below to the
       # owner of the directory.
-      - ./mirage-data:/data
+      - ./roal-data:/data
     # user: "1000:1000"
     ports:
       # Loopback only: put a TLS-terminating reverse proxy in front to reach it from elsewhere.
       - "127.0.0.1:8080:8080"
       # The peer port announced to trackers, reachable like a real client's.
-      - "${MIRAGE_PEER_PORT}:${MIRAGE_PEER_PORT}/tcp"
-      - "${MIRAGE_PEER_PORT}:${MIRAGE_PEER_PORT}/udp"
+      - "${ROAL_PEER_PORT}:${ROAL_PEER_PORT}/tcp"
+      - "${ROAL_PEER_PORT}:${ROAL_PEER_PORT}/udp"
     # Leaves time for the `stopped` announces sent on shutdown.
     stop_grace_period: 30s
 
 # --- Variant: tracker traffic through a VPN container ------------------------------------------
 #
-# Mirage shares the network namespace of the VPN container (Gluetun here), so every announce
+# ROAL shares the network namespace of the VPN container (Gluetun here), so every announce
 # leaves through the tunnel; the UI port is published by the VPN container. Alternatively, keep
-# Mirage on its own network and set the `proxy` key of config.json to a proxy that the VPN
+# ROAL on its own network and set the `proxy` key of config.json to a proxy that the VPN
 # container exposes (e.g. Gluetun's HTTP proxy, enabled with HTTPPROXY=on:
 # "proxy": "http://gluetun:8888"); note that UDP trackers cannot be used through a proxy.
-# MIRAGE_PEER_PORT should then be the port forwarded by your VPN provider, if any.
+# ROAL_PEER_PORT should then be the port forwarded by your VPN provider, if any.
 #
 # services:
 #   gluetun:
@@ -73,17 +73,17 @@ services:
 #       VPN_SERVICE_PROVIDER: "your-provider"
 #       # ... provider credentials, see the Gluetun documentation
 #     ports:
-#       - "127.0.0.1:8080:8080"   # Mirage web UI
+#       - "127.0.0.1:8080:8080"   # ROAL web UI
 #     restart: unless-stopped
 #
-#   mirage:
-#     image: ghcr.io/codeugo/mirage:latest
+#   roal:
+#     image: ghcr.io/codeugo/roal:latest
 #     network_mode: "service:gluetun"
 #     depends_on: [gluetun]
 #     environment:
-#       MIRAGE_TOKEN: ${MIRAGE_TOKEN:?set MIRAGE_TOKEN in .env (see .env.example)}
-#       MIRAGE_PEER_PORT: ${MIRAGE_PEER_PORT:?set MIRAGE_PEER_PORT in .env (see .env.example)}
+#       ROAL_TOKEN: ${ROAL_TOKEN:?set ROAL_TOKEN in .env (see .env.example)}
+#       ROAL_PEER_PORT: ${ROAL_PEER_PORT:?set ROAL_PEER_PORT in .env (see .env.example)}
 #     volumes:
-#       - ./mirage-data:/data
+#       - ./roal-data:/data
 #     stop_grace_period: 30s
 #     restart: unless-stopped

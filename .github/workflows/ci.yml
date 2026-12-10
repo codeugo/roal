@@ -44,7 +44,7 @@ jobs:
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
       - run: npm run build
-      # Consumed by the Rust job that embeds the UI (mirage-server).
+      # Consumed by the Rust job that embeds the UI (roal-server).
       - uses: actions/upload-artifact@v7
         with:
           name: web-dist
@@ -90,7 +90,7 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - name: Smoke test (debug binary, embedded UI)
-        run: bash .github/scripts/smoke-test.sh target/debug/mirage
+        run: bash .github/scripts/smoke-test.sh target/debug/roal
 
   # Windows and macOS build without web/dist on purpose: they exercise the placeholder-UI code
   # path (the Linux job covers the embedded UI) and start without waiting for the web job.
@@ -168,15 +168,15 @@ jobs:
           if [ -d target ]; then
             find target -maxdepth 4 -type d \( -path '*/build/wxdragon-sys-*' -o -path '*/.fingerprint/wxdragon-sys-*' \) -prune -exec rm -rf {} +
           fi
-      - run: cargo clippy -p mirage-desktop --all-targets --locked -- -D warnings
-      - run: cargo test -p mirage-desktop --locked
+      - run: cargo clippy -p roal-desktop --all-targets --locked -- -D warnings
+      - run: cargo test -p roal-desktop --locked
       # The app must start and keep running on a display with no tray (0.1.0 crashed at startup
       # on Linux), then quit cleanly. Empty data directory: no tracker is contacted.
       - name: Launch test (Xvfb)
         run: |
           sudo apt-get install -y --no-install-recommends xvfb
-          cargo build -p mirage-desktop --locked
-          bash .github/scripts/smoke-test-desktop.sh target/debug/mirage-desktop
+          cargo build -p roal-desktop --locked
+          bash .github/scripts/smoke-test-desktop.sh target/debug/roal-desktop
       # Libraries only: the object files are rebuilt on demand if the build script ever reruns.
       - name: Trim the wxWidgets build for its cache
         if: github.ref == 'refs/heads/main' && steps.wx-cache.outputs.cache-hit != 'true'
@@ -218,9 +218,9 @@ jobs:
         with:
           context: .
           load: true
-          tags: mirage:ci
+          tags: roal:ci
           cache-from: type=gha,scope=ci-docker
           cache-to: type=gha,mode=max,scope=ci-docker
       - if: steps.changes.outputs.changed == 'true'
         name: Smoke test
-        run: bash .github/scripts/smoke-test-image.sh mirage:ci
+        run: bash .github/scripts/smoke-test-image.sh roal:ci

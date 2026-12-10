@@ -8,21 +8,21 @@ export const en = {
 
   'conn.connecting': 'Connecting…',
   'conn.reconnecting': 'Reconnecting…',
-  'conn.reconnectingIn': 'Connection to Mirage lost. Reconnecting in {seconds} s.',
+  'conn.reconnectingIn': 'Connection to ROAL lost. Reconnecting in {seconds} s.',
   'conn.retryNow': 'Retry now',
   'conn.mock': 'Demo data',
 
-  'loading.title': 'Connecting to Mirage…',
-  'loading.slow': 'Still trying. Is the Mirage server running?',
+  'loading.title': 'Connecting to ROAL…',
+  'loading.slow': 'Still trying. Is the ROAL server running?',
 
   'auth.token': 'Access token',
   'auth.submit': 'Connect',
   'auth.checking': 'Checking…',
-  'auth.help': 'The token is printed when Mirage starts and stored in instance.json in its data directory.',
+  'auth.help': 'The token is printed when ROAL starts and stored in instance.json in its data directory.',
   'auth.rejected': 'This token was rejected.',
   'auth.throttled': 'Too many wrong tokens were tried from this address. Try again in a minute.',
   'auth.expired': 'The token is no longer accepted. Please sign in again.',
-  'auth.unreachable': 'Could not reach the Mirage server: {message}',
+  'auth.unreachable': 'Could not reach the ROAL server: {message}',
   'auth.required': 'Please enter the token.',
 
   'toolbar.label': 'Actions',
@@ -54,8 +54,8 @@ export const en = {
 
   'remove.one': 'Remove “{name}”?',
   'remove.many': 'Remove {count} torrents?',
-  'remove.body.one': 'Mirage stops announcing it and moves its .torrent file to the archived folder.',
-  'remove.body.other': 'Mirage stops announcing them and moves their .torrent files to the archived folder.',
+  'remove.body.one': 'ROAL stops announcing it and moves its .torrent file to the archived folder.',
+  'remove.body.other': 'ROAL stops announcing them and moves their .torrent files to the archived folder.',
   'remove.confirm': 'Remove',
   'remove.done.one': '{count} torrent removed',
   'remove.done.other': '{count} torrents removed',
@@ -99,7 +99,7 @@ export const en = {
   'settings.saving': 'Saving…',
   'settings.saved': 'Settings saved',
   'settings.serverError': 'The server rejected the settings: {message}',
-  'settings.version': 'Mirage {version}',
+  'settings.version': 'ROAL {version}',
 
   'v.required': 'Required.',
   'v.integer': 'Enter a whole number.',

@@ -1,7 +1,7 @@
-Mirage
-Copyright 2026 The Mirage authors
+ROAL
+Copyright 2026 The ROAL authors
 
-Mirage is an independent Rust reimplementation inspired by JOAL
+ROAL is an independent Rust reimplementation inspired by JOAL
 (https://github.com/anthonyraymond/joal), Copyright Anthony Raymond and
 contributors, licensed under the Apache License, Version 2.0.
 
