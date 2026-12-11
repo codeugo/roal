@@ -63,8 +63,9 @@ pub(crate) struct Commands {
 /// The toolbar's first tool is Start or Stop. wxdragon can neither change a tool's image and
 /// label nor delete a tool, so switching the face rebuilds the toolbar; and since it destroys
 /// windows lazily (at idle time) while a frame accepts a new toolbar only once the old one is
-/// gone, the new toolbar is created by the idle handler right after wxWidgets has deleted the
-/// old one, in the same idle pass (nothing is painted in between).
+/// gone, the new toolbar is created by the idle handler once wxWidgets has deleted the old
+/// one. The frame is frozen meanwhile: the deletion happens before idle time, and the window
+/// would otherwise be painted once without a toolbar, the list filling its place.
 ///
 /// The dot images are bitmaps of a fixed size in physical pixels: they are made again when the
 /// window moves to a screen with another scale.
@@ -76,6 +77,8 @@ struct Chrome {
     retiring: Cell<Option<ToolBar>>,
     /// A toolbar rebuild is due.
     rebuild: Cell<bool>,
+    /// The frame is frozen until the toolbar is rebuilt.
+    frozen: Cell<bool>,
     /// The Start/Stop tool shows Stop.
     stop_face: Cell<bool>,
     /// The command states, applied to a rebuilt toolbar.
@@ -161,6 +164,8 @@ impl MainWindow {
         } else {
             chrome.stop_face.set(commands.seeding);
             if let Some(toolbar) = chrome.toolbar.take() {
+                self.frame.freeze();
+                chrome.frozen.set(true);
                 toolbar.destroy();
                 chrome.retiring.set(Some(toolbar));
                 chrome.rebuild.set(true);
@@ -454,6 +459,9 @@ fn rebuild_toolbar(frame: &Frame, chrome: &Chrome, event: &IdleEventData) {
         enable_tools(toolbar, chrome.commands.get());
     }
     chrome.toolbar.set(toolbar);
+    if chrome.frozen.replace(false) {
+        frame.thaw();
+    }
 }
 
 fn menu_bar() -> MenuBar {

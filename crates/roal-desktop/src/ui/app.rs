@@ -62,6 +62,11 @@ pub(crate) enum Deferred {
     Settings,
     /// The About box.
     About,
+    /// The list's context menu.
+    ContextMenu {
+        /// Whether Remove is enabled.
+        can_remove: bool,
+    },
     /// The engine is down: leave.
     Exit,
 }
@@ -187,11 +192,8 @@ fn bind_window_events(window: &MainWindow) {
             dispatch(|c| c.sort_by(column));
         }
     });
-    list.on_item_right_click(move |_| {
-        dispatch(|c| {
-            c.context_menu();
-            Vec::new()
-        });
+    list.on_item_right_click(|_| {
+        dispatch(|c| c.context_menu());
     });
     list.on_key_down(|event| {
         // Backspace removes too on macOS, where the Delete key is labelled "delete" but sends
@@ -328,6 +330,18 @@ fn run(work: Deferred) {
                     .unwrap_or_default()
             });
             modal(|| dialogs::about(&frame, &dir));
+        }
+        Deferred::ContextMenu { can_remove } => {
+            let s = tr();
+            let mut menu = Menu::builder()
+                .append_item(ids::REMOVE, s.menu_remove, s.tip_remove)
+                .append_separator()
+                .append_item(ids::OPEN_DATA_DIR, s.menu_open_data_dir, "")
+                .build();
+            menu.enable_item(ids::REMOVE, can_remove);
+            // Its commands reach the frame's menu handler, on Windows before `popup_menu`
+            // returns: the controller must not be borrowed here, or they would be dropped.
+            modal(|| frame.popup_menu(&mut menu, None));
         }
         Deferred::Exit => {
             if MODAL.get() > 0 {
@@ -627,16 +641,14 @@ impl Controller {
         Vec::new()
     }
 
-    fn context_menu(&self) {
-        let s = tr();
-        let mut menu = Menu::builder()
-            .append_item(ids::REMOVE, s.menu_remove, s.tip_remove)
-            .append_separator()
-            .append_item(ids::OPEN_DATA_DIR, s.menu_open_data_dir, "")
-            .build();
-        menu.enable_item(ids::REMOVE, self.window.has_selection());
-        // Its commands reach the frame's menu handler.
-        self.window.frame.popup_menu(&mut menu, None);
+    /// The menu of a right click in the list, shown once the controller is released.
+    fn context_menu(&self) -> Vec<Deferred> {
+        if self.quitting {
+            return Vec::new();
+        }
+        vec![Deferred::ContextMenu {
+            can_remove: self.window.has_selection(),
+        }]
     }
 
     fn open_data_dir(&self) -> Vec<Deferred> {
