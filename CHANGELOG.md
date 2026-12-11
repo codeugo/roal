@@ -7,12 +7,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Desktop app: Start and Stop are two toolbar buttons again, the one that does not apply being
+  greyed out. As a single button, the toolbar had to be rebuilt at each change and disappeared
+  for an instant.
+
 ### Fixed
 
 - Desktop app: the commands of the torrent list's context menu (Remove, Open Data Folder) did
   nothing.
-- Desktop app: on Start and Stop the toolbar disappeared for an instant, the list taking its
-  place, while its first button was being replaced.
 
 ## [0.2.0] - 2026-12-10
 

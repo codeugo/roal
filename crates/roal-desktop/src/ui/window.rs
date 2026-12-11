@@ -46,8 +46,6 @@ const fn column_width(column: Column) -> i32 {
     reason = "one flag per independent command"
 )]
 pub(crate) struct Commands {
-    /// Seeding is on: the Start/Stop tool shows Stop.
-    pub(crate) seeding: bool,
     /// Start seeding.
     pub(crate) start: bool,
     /// Stop seeding.
@@ -56,35 +54,6 @@ pub(crate) struct Commands {
     pub(crate) remove: bool,
     /// Add, Settings (everything but Quit is disabled while quitting).
     pub(crate) general: bool,
-}
-
-/// What the frame's idle handler rebuilds: the toolbar and the list's dot images.
-///
-/// The toolbar's first tool is Start or Stop. wxdragon can neither change a tool's image and
-/// label nor delete a tool, so switching the face rebuilds the toolbar; and since it destroys
-/// windows lazily (at idle time) while a frame accepts a new toolbar only once the old one is
-/// gone, the new toolbar is created by the idle handler once wxWidgets has deleted the old
-/// one. The frame is frozen meanwhile: the deletion happens before idle time, and the window
-/// would otherwise be painted once without a toolbar, the list filling its place.
-///
-/// The dot images are bitmaps of a fixed size in physical pixels: they are made again when the
-/// window moves to a screen with another scale.
-#[derive(Default)]
-struct Chrome {
-    /// The toolbar on screen (none while being rebuilt, or if the platform has none).
-    toolbar: Cell<Option<ToolBar>>,
-    /// The toolbar being destroyed, until wxWidgets has deleted it.
-    retiring: Cell<Option<ToolBar>>,
-    /// A toolbar rebuild is due.
-    rebuild: Cell<bool>,
-    /// The frame is frozen until the toolbar is rebuilt.
-    frozen: Cell<bool>,
-    /// The Start/Stop tool shows Stop.
-    stop_face: Cell<bool>,
-    /// The command states, applied to a rebuilt toolbar.
-    commands: Cell<Commands>,
-    /// Side of the dot images in the list (physical pixels).
-    dot_side: Cell<i32>,
 }
 
 /// What a list row shows, as last written to the control.
@@ -100,7 +69,7 @@ pub(crate) struct MainWindow {
     pub(crate) frame: Frame,
     /// The torrent list.
     pub(crate) list: ListCtrl,
-    chrome: Rc<Chrome>,
+    toolbar: Option<ToolBar>,
     status: StatusBar,
     commands: Option<Commands>,
     /// The rows in the list control, to only rewrite the cells that changed.
@@ -124,23 +93,19 @@ impl MainWindow {
             frame.set_icon(&icon);
         }
         frame.set_menu_bar(menu_bar());
-        let chrome = Rc::new(Chrome::default());
-        chrome.toolbar.set(build_toolbar(&frame, false));
+        let toolbar = build_toolbar(&frame);
         let list = build_list(&frame);
-        update_dot_images(&frame, list, &chrome.dot_side);
         let status = build_status_bar(&frame);
-        let shared = Rc::clone(&chrome);
-        frame.on_idle(move |data| {
-            if let WindowEventData::Idle(event) = &data {
-                rebuild_toolbar(&frame, &shared, event);
-                update_dot_images(&frame, list, &shared.dot_side);
-            }
-        });
+        // The dot images are bitmaps of a fixed size in physical pixels: the idle handler
+        // makes them again when the window has moved to a screen with another scale.
+        let dot_side = Rc::new(Cell::new(0));
+        update_dot_images(&frame, list, &dot_side);
+        frame.on_idle(move |_| update_dot_images(&frame, list, &dot_side));
 
         Self {
             frame,
             list,
-            chrome,
+            toolbar,
             status,
             commands: None,
             shown: Vec::new(),
@@ -148,31 +113,26 @@ impl MainWindow {
         }
     }
 
-    /// Enables and disables the commands of the toolbar and the menu bar, and shows Start or
-    /// Stop in the toolbar.
+    /// Enables and disables the commands of the toolbar and the menu bar.
     pub(crate) fn set_commands(&mut self, commands: Commands) {
         if self.commands == Some(commands) {
             return;
         }
         self.commands = Some(commands);
-        let chrome = &self.chrome;
-        chrome.commands.set(commands);
-        if chrome.stop_face.get() == commands.seeding {
-            if let Some(toolbar) = chrome.toolbar.get() {
-                enable_tools(toolbar, commands);
-            }
-        } else {
-            chrome.stop_face.set(commands.seeding);
-            if let Some(toolbar) = chrome.toolbar.take() {
-                self.frame.freeze();
-                chrome.frozen.set(true);
-                toolbar.destroy();
-                chrome.retiring.set(Some(toolbar));
-                chrome.rebuild.set(true);
+        let states = [
+            (ids::START, commands.start),
+            (ids::STOP, commands.stop),
+            (ids::REMOVE, commands.remove),
+            (ids::ADD, commands.general),
+            (ids::SETTINGS, commands.general),
+        ];
+        if let Some(toolbar) = &self.toolbar {
+            for (id, enabled) in states {
+                toolbar.enable_tool(id, enabled);
             }
         }
         if let Some(menu_bar) = self.frame.get_menu_bar() {
-            for (id, enabled) in command_states(commands) {
+            for (id, enabled) in states {
                 menu_bar.enable_item(id, enabled);
             }
             menu_bar.enable_item(ids::SELECT_ALL, commands.general);
@@ -424,46 +384,6 @@ fn update_dot_images(frame: &Frame, list: ListCtrl, current_side: &Cell<i32>) {
     list.set_image_list(images, image_list_type::SMALL);
 }
 
-/// Whether each command shared by the toolbar and the menu bar is enabled.
-fn command_states(commands: Commands) -> [(Id, bool); 5] {
-    [
-        (ids::START, commands.start),
-        (ids::STOP, commands.stop),
-        (ids::REMOVE, commands.remove),
-        (ids::ADD, commands.general),
-        (ids::SETTINGS, commands.general),
-    ]
-}
-
-/// Enables and disables the tools (enabling the absent one of Start/Stop does nothing).
-fn enable_tools(toolbar: ToolBar, commands: Commands) {
-    for (id, enabled) in command_states(commands) {
-        toolbar.enable_tool(id, enabled);
-    }
-}
-
-/// Builds the toolbar again once the one it replaces is deleted (idle handler).
-fn rebuild_toolbar(frame: &Frame, chrome: &Chrome, event: &IdleEventData) {
-    if !chrome.rebuild.get() {
-        return;
-    }
-    if chrome.retiring.get().is_some_and(|old| old.is_valid()) {
-        // Destroyed during this idle pass: deleted at the start of the next one.
-        event.request_more(true);
-        return;
-    }
-    chrome.retiring.set(None);
-    chrome.rebuild.set(false);
-    let toolbar = build_toolbar(frame, chrome.stop_face.get());
-    if let Some(toolbar) = toolbar {
-        enable_tools(toolbar, chrome.commands.get());
-    }
-    chrome.toolbar.set(toolbar);
-    if chrome.frozen.replace(false) {
-        frame.thaw();
-    }
-}
-
 fn menu_bar() -> MenuBar {
     let s = tr();
     let file = Menu::builder()
@@ -493,14 +413,15 @@ fn menu_bar() -> MenuBar {
         .build()
 }
 
-/// The toolbar, its first tool showing Start, or Stop when `stop_face`.
+/// The toolbar. Start and Stop are two tools, the one that does not apply being disabled:
+/// wxdragon can neither change a tool's image and label nor remove a tool.
 ///
 /// `NoDivider`: without it the Windows toolbar draws a 2 px etched line along its top edge,
 /// which wxWidgets paints in the window colour in dark mode: a black bar under the menu bar.
 /// In dark mode the toolbar also takes the menu bar's colour (wxWidgets gives it the slightly
 /// lighter button face colour), so that the two share one flat surface as in the system's own
 /// windows; in light mode both already use the system colours.
-fn build_toolbar(frame: &Frame, stop_face: bool) -> Option<ToolBar> {
+fn build_toolbar(frame: &Frame) -> Option<ToolBar> {
     let s = tr();
     let style =
         ToolBarStyle::Default | ToolBarStyle::Text | ToolBarStyle::Flat | ToolBarStyle::NoDivider;
@@ -508,21 +429,18 @@ fn build_toolbar(frame: &Frame, stop_face: bool) -> Option<ToolBar> {
     if cfg!(windows) && is_dark() {
         toolbar.set_background_color(SystemSettings::get_colour(SystemColour::Menu));
     }
-    if stop_face {
-        toolbar.add_tool_bundle(
-            ids::STOP,
-            s.tool_stop,
-            &icons::toolbar_glyph(icons::glyph::STOP),
-            s.tip_stop,
-        );
-    } else {
-        toolbar.add_tool_bundle(
-            ids::START,
-            s.tool_start,
-            &icons::toolbar_glyph(icons::glyph::START),
-            s.tip_start,
-        );
-    }
+    toolbar.add_tool_bundle(
+        ids::START,
+        s.tool_start,
+        &icons::toolbar_glyph(icons::glyph::START),
+        s.tip_start,
+    );
+    toolbar.add_tool_bundle(
+        ids::STOP,
+        s.tool_stop,
+        &icons::toolbar_glyph(icons::glyph::STOP),
+        s.tip_stop,
+    );
     toolbar.add_separator();
     toolbar.add_tool_bundle(
         ids::ADD,
