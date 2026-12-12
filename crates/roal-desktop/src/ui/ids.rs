@@ -1,4 +1,5 @@
-//! Command identifiers shared by the menu bar, the toolbar, the context menu and the tray menu.
+//! Command identifiers shared by the menu bar, the toolbar, the context menu and the tray menu
+//! (Pause and Resume are in the context menu only).
 //!
 //! Quit, About and Settings use the wxWidgets stock identifiers, which macOS moves into the
 //! application menu (with the standard Cmd+Q / Cmd+, shortcuts).
@@ -29,3 +30,7 @@ pub(crate) const CLOSE_WINDOW: Id = ID_HIGHEST + 7;
 pub(crate) const TOGGLE_WINDOW: Id = ID_HIGHEST + 8;
 /// Tray: start or stop seeding.
 pub(crate) const TOGGLE_SEEDING: Id = ID_HIGHEST + 9;
+/// Pause the selected torrents.
+pub(crate) const PAUSE: Id = ID_HIGHEST + 10;
+/// Resume the selected torrents.
+pub(crate) const RESUME: Id = ID_HIGHEST + 11;

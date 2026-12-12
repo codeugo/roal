@@ -107,6 +107,8 @@ pub(crate) enum Status<'a> {
     Failed(&'a str),
     /// Waiting for a free seeding slot.
     Queued,
+    /// Paused by the user (whether seeding runs or not).
+    Paused,
     /// Seeding is stopped.
     Stopped,
 }
@@ -117,7 +119,8 @@ impl Status<'_> {
             Self::Seeding => 0,
             Self::Failed(_) => 1,
             Self::Queued => 2,
-            Self::Stopped => 3,
+            Self::Paused => 3,
+            Self::Stopped => 4,
         }
     }
 
@@ -128,6 +131,7 @@ impl Status<'_> {
             Self::Seeding => s.status_seeding.to_owned(),
             Self::Failed(error) => error.to_owned(),
             Self::Queued => s.status_queued.to_owned(),
+            Self::Paused => s.status_paused.to_owned(),
             Self::Stopped => s.status_stopped.to_owned(),
         }
     }
@@ -138,7 +142,7 @@ impl Status<'_> {
 pub(crate) enum Dot {
     /// Announcing fine: green.
     Seeding,
-    /// Anything else (stopped, queued, last announce failed): grey.
+    /// Anything else (stopped, queued, paused, last announce failed): grey.
     Idle,
 }
 
@@ -153,6 +157,8 @@ pub(crate) struct Row {
     sort_name: String,
     /// Announcing in the current session.
     pub(crate) active: bool,
+    /// Paused by the user.
+    pub(crate) paused: bool,
     /// Bytes per second.
     pub(crate) speed: u64,
     /// Bytes this session.
@@ -183,6 +189,7 @@ impl Row {
             sort_name: torrent.name.to_lowercase(),
             name: torrent.name.clone(),
             active: torrent.active,
+            paused: torrent.paused,
             speed: torrent.speed.get(),
             uploaded: torrent.uploaded,
             seeders: torrent.seeders,
@@ -193,11 +200,12 @@ impl Row {
 
     /// The status shown for this row when the engine is (or is not) `seeding`.
     pub(crate) fn status(&self, seeding: bool) -> Status<'_> {
-        match (seeding, self.active, &self.error) {
-            (false, _, _) => Status::Stopped,
-            (true, true, Some(error)) => Status::Failed(error),
-            (true, true, None) => Status::Seeding,
-            (true, false, _) => Status::Queued,
+        match (self.paused, seeding, self.active, &self.error) {
+            (true, ..) => Status::Paused,
+            (false, false, ..) => Status::Stopped,
+            (false, true, true, Some(error)) => Status::Failed(error),
+            (false, true, true, None) => Status::Seeding,
+            (false, true, false, _) => Status::Queued,
         }
     }
 
@@ -205,7 +213,7 @@ impl Row {
     pub(crate) fn dot(&self, seeding: bool) -> Dot {
         match self.status(seeding) {
             Status::Seeding => Dot::Seeding,
-            Status::Failed(_) | Status::Queued | Status::Stopped => Dot::Idle,
+            Status::Failed(_) | Status::Queued | Status::Paused | Status::Stopped => Dot::Idle,
         }
     }
 
@@ -596,6 +604,7 @@ mod tests {
             name: name.to_owned(),
             size: 1000,
             active: false,
+            paused: false,
             speed: BytesPerSecond::ZERO,
             uploaded: 0,
             seeders: None,
@@ -725,9 +734,14 @@ mod tests {
         assert_eq!(list.cell(1, Column::Status, Lang::En), "Seeding");
         assert_eq!(list.cell(2, Column::Status, Lang::Fr), "En attente");
         assert_eq!(list.cell(2, Column::Speed, Lang::En), "");
+        let mut paused = torrent(3, "c");
+        paused.paused = true;
+        assert_eq!(list.upsert(&paused), Change::Rows(vec![2]));
+        assert_eq!(list.cell(2, Column::Status, Lang::En), "Paused");
         assert_eq!(list.set_seeding(false), Change::All);
         assert_eq!(list.cell(0, Column::Status, Lang::En), "Stopped");
         assert_eq!(list.cell(1, Column::Speed, Lang::En), "");
+        assert_eq!(list.cell(2, Column::Status, Lang::Fr), "En pause");
         assert_eq!(list.set_seeding(false), Change::None);
     }
 
@@ -740,12 +754,15 @@ mod tests {
             ok: false,
             error: Some("tracker unreachable".into()),
         });
+        let mut paused = torrent(4, "d");
+        paused.paused = true;
         let mut list = TorrentList::new(Sort::default());
-        list.reset(&[failing, active(2, "b", 0), torrent(3, "c")], true);
-        // Failed, seeding (even at 0 B/s), queued.
+        list.reset(&[failing, active(2, "b", 0), torrent(3, "c"), paused], true);
+        // Failed, seeding (even at 0 B/s), queued, paused.
         assert_eq!(list.dot(0), Dot::Idle);
         assert_eq!(list.dot(1), Dot::Seeding);
         assert_eq!(list.dot(2), Dot::Idle);
+        assert_eq!(list.dot(3), Dot::Idle);
         assert_eq!(list.dot(9), Dot::Idle);
         list.set_seeding(false);
         assert_eq!(list.dot(1), Dot::Idle);

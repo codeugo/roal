@@ -24,7 +24,7 @@ use crate::cli::LaunchArgs;
 use crate::format;
 use crate::i18n::{Lang, tr};
 use crate::instance;
-use crate::model::{Change, Model};
+use crate::model::{Change, Model, Row};
 use crate::settings::SettingsStore;
 use crate::settings_form::Form;
 
@@ -64,6 +64,10 @@ pub(crate) enum Deferred {
     About,
     /// The list's context menu.
     ContextMenu {
+        /// Whether Pause is enabled (a selected torrent is not paused).
+        can_pause: bool,
+        /// Whether Resume is enabled (a selected torrent is paused).
+        can_resume: bool,
         /// Whether Remove is enabled.
         can_remove: bool,
     },
@@ -337,13 +341,22 @@ fn run(work: Deferred) {
             });
             modal(|| dialogs::about(&frame, &dir));
         }
-        Deferred::ContextMenu { can_remove } => {
+        Deferred::ContextMenu {
+            can_pause,
+            can_resume,
+            can_remove,
+        } => {
             let s = tr();
             let mut menu = Menu::builder()
+                .append_item(ids::PAUSE, s.menu_pause, "")
+                .append_item(ids::RESUME, s.menu_resume, "")
+                .append_separator()
                 .append_item(ids::REMOVE, s.menu_remove, s.tip_remove)
                 .append_separator()
                 .append_item(ids::OPEN_DATA_DIR, s.menu_open_data_dir, "")
                 .build();
+            menu.enable_item(ids::PAUSE, can_pause);
+            menu.enable_item(ids::RESUME, can_resume);
             menu.enable_item(ids::REMOVE, can_remove);
             // Its commands reach the frame's menu handler, on Windows before `popup_menu`
             // returns: the controller must not be borrowed here, or they would be dropped.
@@ -474,6 +487,8 @@ impl Controller {
                 Command::Start
             }),
             ids::REMOVE => return self.confirm_remove(),
+            ids::PAUSE => self.set_paused(true),
+            ids::RESUME => self.set_paused(false),
             ids::SELECT_ALL => self.window.select_all(),
             ids::SETTINGS => return vec![Deferred::Settings],
             ids::ABOUT => return vec![Deferred::About],
@@ -591,32 +606,52 @@ impl Controller {
         }
     }
 
-    fn selected_torrents(&self) -> Vec<InfoHash> {
-        let model = self.model.borrow();
+    /// The rows of the selected torrents.
+    fn selection<'m>(&self, model: &'m Model) -> Vec<&'m Row> {
         self.window
             .selected_rows()
             .into_iter()
-            .filter_map(|row| model.torrents.get(row).map(|r| r.info_hash))
+            .filter_map(|row| model.torrents.get(row))
+            .collect()
+    }
+
+    fn selected_torrents(&self) -> Vec<InfoHash> {
+        let model = self.model.borrow();
+        self.selection(&model)
+            .into_iter()
+            .map(|r| r.info_hash)
             .collect()
     }
 
     fn confirm_remove(&self) -> Vec<Deferred> {
         let model = self.model.borrow();
         let torrents: Vec<(InfoHash, String)> = self
-            .window
-            .selected_rows()
+            .selection(&model)
             .into_iter()
-            .filter_map(|row| {
-                model
-                    .torrents
-                    .get(row)
-                    .map(|r| (r.info_hash, r.name.clone()))
-            })
+            .map(|r| (r.info_hash, r.name.clone()))
             .collect();
         if torrents.is_empty() {
             Vec::new()
         } else {
             vec![Deferred::ConfirmRemove(torrents)]
+        }
+    }
+
+    /// Pauses or resumes the selected torrents that are not in that state already.
+    fn set_paused(&self, paused: bool) {
+        let model = self.model.borrow();
+        let torrents: Vec<InfoHash> = self
+            .selection(&model)
+            .into_iter()
+            .filter(|r| r.paused != paused)
+            .map(|r| r.info_hash)
+            .collect();
+        if !torrents.is_empty() {
+            self.bridge.send(if paused {
+                Command::Pause(torrents)
+            } else {
+                Command::Resume(torrents)
+            });
         }
     }
 
@@ -652,8 +687,12 @@ impl Controller {
         if self.quitting {
             return Vec::new();
         }
+        let model = self.model.borrow();
+        let selection = self.selection(&model);
         vec![Deferred::ContextMenu {
-            can_remove: self.window.has_selection(),
+            can_pause: selection.iter().any(|r| !r.paused),
+            can_resume: selection.iter().any(|r| r.paused),
+            can_remove: !selection.is_empty(),
         }]
     }
 

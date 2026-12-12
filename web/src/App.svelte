@@ -43,6 +43,14 @@
     if (selected.length > 0) pendingRemoval = selected.map(({ infoHash, name }) => ({ infoHash, name }));
   }
 
+  function setPaused(paused: boolean) {
+    const targets = selected.filter((tr) => tr.paused !== paused);
+    void app.setPaused(
+      targets.map(({ infoHash, name }) => ({ infoHash, name })),
+      paused,
+    );
+  }
+
   async function confirmRemove() {
     const targets = pendingRemoval;
     pendingRemoval = [];
@@ -127,7 +135,7 @@
       </div>
     {/if}
 
-    <TorrentTable bind:selection {dropping} onRemove={askRemove} />
+    <TorrentTable bind:selection {dropping} onRemove={askRemove} onSetPaused={setPaused} />
     <StatusBar {dropping} />
   </div>
 

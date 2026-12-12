@@ -229,6 +229,24 @@ fn torrents_offline() {
         "{table}"
     );
 
+    // Pauses are kept in state.json for the next engine; a typo changes nothing.
+    let (code, _) = failure(&mut roal(&data, &["torrents", "pause", "deb", "nothing"]));
+    assert_eq!(code, 2);
+    assert!(!data.join("state.json").exists());
+    let paused = stdout(&mut roal(
+        &data,
+        &["torrents", "pause", "deb", "ubu", "DEB"],
+    ));
+    assert_eq!(paused, "Paused debian\nPaused Ubuntu 24.04\n");
+    stdout(&mut roal(&data, &["torrents", "resume", "ubu"]));
+    let list = json(&mut roal(&data, &["torrents", "list", "--json"]));
+    assert_eq!(list[0]["paused"], false);
+    assert_eq!(list[1]["paused"], true);
+    let state: Value =
+        serde_json::from_slice(&std::fs::read(data.join("state.json")).unwrap()).unwrap();
+    assert_eq!(state["paused"], serde_json::json!([list[1]["infoHash"]]));
+    assert!(stdout(&mut roal(&data, &["torrents", "ls"])).contains(" paused "));
+
     // Removal by unique name prefix; ambiguity and unknown names are usage errors.
     let (code, _) = failure(&mut roal(&data, &["torrents", "rm", "nothing-like-this"]));
     assert_eq!(code, 2);
@@ -341,6 +359,15 @@ fn desktop_owned_data_directory() {
         .unwrap();
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("applies the change live"));
+
+    // That engine owns state.json: pauses go through its window.
+    for command in ["pause", "resume"] {
+        let (code, stderr) = failure(&mut roal(data, &["torrents", command, "desk"]));
+        assert_eq!(code, 3, "{command}");
+        assert!(stderr.contains("without a control endpoint"), "{stderr}");
+        assert!(stderr.contains("desktop app's window"), "{stderr}");
+    }
+    assert!(!data.join("state.json").exists());
     drop(lock);
 }
 
@@ -573,6 +600,18 @@ fn live_instance_is_managed_through_its_control_endpoint() {
         &["torrents", "add", file.to_str().unwrap()],
     ));
     assert_eq!(code, 2, "duplicate");
+    let paused = stdout(&mut roal(&data, &["torrents", "pause", "live"]));
+    assert_eq!(paused, "Paused live\n");
+    // Idempotent.
+    stdout(&mut roal(&data, &["torrents", "pause", "live"]));
+    let status = json(&mut roal(&data, &["status", "--json"]));
+    assert_eq!(status["torrents"][0]["paused"], true);
+    assert!(stdout(&mut roal(&data, &["status"])).contains(" paused "));
+    stdout(&mut roal(&data, &["torrents", "resume", "live"]));
+    assert_eq!(
+        json(&mut roal(&data, &["torrents", "list", "--json"]))[0]["paused"],
+        false
+    );
     stdout(&mut roal(&data, &["torrents", "rm", "live"]));
     assert_eq!(
         json(&mut roal(&data, &["torrents", "list", "--json"])),

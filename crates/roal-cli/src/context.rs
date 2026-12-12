@@ -120,7 +120,7 @@ impl Ctx {
                 self.data_dir.root().display()
             ))
             .hint(
-                "control it from its own window or tray icon; `roal torrents` and `roal config` still work on this data directory and are applied live",
+                "control it from its own window or tray icon; `roal torrents add|remove` and `roal config` still work on this data directory and are applied live",
             )
             .into());
         }

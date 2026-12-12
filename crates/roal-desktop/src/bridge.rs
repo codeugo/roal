@@ -35,6 +35,10 @@ pub(crate) enum Command {
     Add(Vec<PathBuf>),
     /// Remove torrents (their files are deleted).
     Remove(Vec<InfoHash>),
+    /// Pause torrents (an active one sends its `stopped` announce).
+    Pause(Vec<InfoHash>),
+    /// Resume paused torrents.
+    Resume(Vec<InfoHash>),
     /// Graceful shutdown, then [`Message::ShutdownComplete`].
     Shutdown,
 }
@@ -294,6 +298,8 @@ async fn run_commands(
                     }
                 }
             }
+            Command::Pause(hashes) => set_paused(&engine, hashes, true, &sink).await,
+            Command::Resume(hashes) => set_paused(&engine, hashes, false, &sink).await,
             Command::Shutdown => {
                 if lifecycle.begin_shutdown() {
                     tracing::info!("shutting down");
@@ -309,6 +315,28 @@ async fn run_commands(
                 sink(Message::ShutdownComplete);
                 break;
             }
+        }
+    }
+}
+
+/// Pauses or resumes torrents, reporting each failure.
+async fn set_paused(engine: &EngineHandle, hashes: Vec<InfoHash>, paused: bool, sink: &Sink) {
+    for info_hash in hashes {
+        let outcome = if paused {
+            engine.pause_torrent(info_hash).await
+        } else {
+            engine.resume_torrent(info_hash).await
+        };
+        if let Err(error) = outcome {
+            tracing::warn!(%error, %info_hash, paused, "cannot pause or resume torrent");
+            sink(Message::Failed {
+                title: if paused {
+                    tr().cannot_pause
+                } else {
+                    tr().cannot_resume
+                },
+                message: error.to_string(),
+            });
         }
     }
 }
@@ -381,6 +409,11 @@ mod tests {
         collector.wait("add failure", |m| {
             matches!(m, Message::AddFailed(failures) if failures.len() == 1 && failures[0].0 == "notes.txt")
         });
+        bridge.send(Command::Resume(vec![InfoHash::new([7; 20])]));
+        collector.wait(
+            "resume failure",
+            |m| matches!(m, Message::Failed { title, .. } if *title == tr().cannot_resume),
+        );
 
         assert_eq!(bridge.phase(), Phase::Running);
         bridge.send(Command::Shutdown);

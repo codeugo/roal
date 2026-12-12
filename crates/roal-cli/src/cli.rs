@@ -23,8 +23,9 @@ Management commands (status, start, stop, torrents, config) talk to the instance
 data directory when there is one (found through <data-dir>/instance.json), and otherwise work on
 the data directory directly. `--url` and `--token` (or `--token-file`) control a remote instance
 instead; ROAL_URL, ROAL_TOKEN and ROAL_TOKEN_FILE set them from the environment.
-While the desktop app runs on the data directory, `status`, `start` and `stop` are not available
-(it has no control endpoint); `torrents` and `config` changes are picked up by it live.
+While the desktop app runs on the data directory, `status`, `start`, `stop` and
+`torrents pause|resume` are not available (it has no control endpoint); `torrents add|remove` and
+`config` changes are picked up by it live.
 
 Exit status:
   0  success
@@ -110,7 +111,7 @@ pub(crate) enum Command {
     /// Stop (pause) seeding on the running instance; `stopped` announces are sent
     Stop(ConnectArgs),
 
-    /// List, add or remove torrents
+    /// List, add, remove, pause or resume torrents
     #[command(subcommand)]
     Torrents(TorrentsCommand),
 
@@ -294,6 +295,30 @@ pub(crate) enum TorrentsCommand {
     /// Remove torrents (their .torrent files are deleted)
     #[command(visible_alias = "rm")]
     Remove {
+        /// Info hash, or a unique prefix of a name or info hash
+        #[arg(required = true, value_name = "TORRENT")]
+        torrents: Vec<String>,
+        #[command(flatten)]
+        connect: ConnectArgs,
+    },
+    /// Pause torrents: they leave their swarms and are not seeded until resumed
+    ///
+    /// A seeding torrent sends its `stopped` announce and gives its slot to another one. Pauses
+    /// last across restarts (kept in <data-dir>/state.json). Without a running instance, the
+    /// pause applies when the next one starts; while the desktop app runs on the data directory,
+    /// pause torrents from its window.
+    Pause {
+        /// Info hash, or a unique prefix of a name or info hash
+        #[arg(required = true, value_name = "TORRENT")]
+        torrents: Vec<String>,
+        #[command(flatten)]
+        connect: ConnectArgs,
+    },
+    /// Resume paused torrents
+    ///
+    /// A resumed torrent seeds again as soon as a slot is free. Same rules as `pause` without a
+    /// running instance.
+    Resume {
         /// Info hash, or a unique prefix of a name or info hash
         #[arg(required = true, value_name = "TORRENT")]
         torrents: Vec<String>,

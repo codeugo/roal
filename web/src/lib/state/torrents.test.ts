@@ -8,6 +8,7 @@ function entry(name: string, o: Partial<TorrentEntry> = {}): TorrentEntry {
     name,
     size: 1000,
     active: false,
+    paused: false,
     speed: 0,
     uploaded: 0,
     seeders: null,
@@ -43,11 +44,19 @@ describe('torrentStatus', () => {
     expect(torrentStatus(list[2]!, false)).toBe('stopped');
     expect(torrentStatus(list[0]!, false)).toBe('stopped');
   });
+
+  it('shows a pause whether seeding is on or off', () => {
+    const held = entry('e-paused', { paused: true });
+    expect(torrentStatus(held, true)).toBe('paused');
+    expect(torrentStatus(held, false)).toBe('paused');
+    // After the queued ones.
+    expect(names(sortTorrents([held, ...list], { key: 'status', dir: 'asc' }, true)).at(-1)).toBe('e-paused');
+  });
 });
 
-describe('sortTorrents', () => {
-  const names = (l: TorrentEntry[]) => l.map((t) => t.name);
+const names = (l: TorrentEntry[]) => l.map((t) => t.name);
 
+describe('sortTorrents', () => {
   it('sorts by status: failing, seeding (fastest first), queued', () => {
     expect(names(sortTorrents(list, { key: 'status', dir: 'asc' }, true))).toEqual([
       'c-failing',

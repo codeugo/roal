@@ -55,6 +55,9 @@ pub struct Torrent {
     pub size: u64,
     /// Currently held by the session (announcing).
     pub active: bool,
+    /// Paused by the user: never seeded until resumed (absent from older servers: `false`).
+    #[serde(default)]
+    pub paused: bool,
     /// Current upload speed (0 when inactive).
     pub speed: BytesPerSecond,
     /// Bytes uploaded in the current (or last) tracker session of this torrent. Announces report
@@ -239,6 +242,7 @@ impl Torrent {
             name: meta.name().to_owned(),
             size: meta.size(),
             active: false,
+            paused: false,
             speed: BytesPerSecond::ZERO,
             uploaded: 0,
             seeders: None,
@@ -285,6 +289,7 @@ mod tests {
             name: "ubuntu-24.04.iso".into(),
             size: 6_114_656_256,
             active: true,
+            paused: false,
             speed: BytesPerSecond(51_200),
             uploaded: 1_048_576,
             seeders: Some(120),
@@ -308,6 +313,7 @@ mod tests {
             "name": "ubuntu-24.04.iso",
             "size": 6_114_656_256_u64,
             "active": true,
+            "paused": false,
             "speed": 51200,
             "uploaded": 1_048_576,
             "seeders": 120,
@@ -345,6 +351,7 @@ mod tests {
     fn inactive_torrent_snapshot() {
         let t = Torrent {
             active: false,
+            paused: true,
             speed: BytesPerSecond::ZERO,
             uploaded: 0,
             seeders: None,
@@ -365,7 +372,7 @@ mod tests {
             &t,
             json!({
                 "infoHash": "c12fe1c06bba254a9dc9f519b335aa7c1367a88a", "name": "ubuntu-24.04.iso",
-                "size": 6_114_656_256_u64, "active": false, "speed": 0, "uploaded": 0, "seeders": null,
+                "size": 6_114_656_256_u64, "active": false, "paused": true, "speed": 0, "uploaded": 0, "seeders": null,
                 "leechers": null, "tracker": null, "interval": null,
                 "lastAnnounce": { "at": "2026-12-09T10:00:00Z", "event": "none", "ok": false, "error": "boom" },
                 "nextAnnounceAt": null, "consecutiveFailures": 3

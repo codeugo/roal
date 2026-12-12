@@ -115,6 +115,11 @@ export class HttpTransport implements Transport {
     return this.#request<void>('DELETE', `/torrents/${encodeURIComponent(infoHash)}`);
   }
 
+  setTorrentPaused(infoHash: string, paused: boolean): Promise<void> {
+    const action = paused ? 'pause' : 'resume';
+    return this.#request<void>('POST', `/torrents/${encodeURIComponent(infoHash)}/${action}`);
+  }
+
   subscribe(
     onMessage: (msg: StreamMessage) => void,
     onStatus: (status: ConnectionStatus) => void,

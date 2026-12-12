@@ -1,13 +1,17 @@
 //! The data directory layout (JOAL-compatible) and offline helpers.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use crate::config::Config;
 use crate::error::{Error, Result};
 use crate::library::{self, LocalTorrent};
+use crate::lock::InstanceLock;
 use crate::metainfo::Metainfo;
 use crate::profile::{self, ClientProfile, HeaderEnvironment};
+use crate::state::State;
+use crate::types::InfoHash;
 
 /// Environment variable naming the data directory; it overrides the platform default (see
 /// [`DataDir::default_location`]). Front-ends let an explicit `--data-dir` override it in turn.
@@ -31,7 +35,7 @@ const APP_DIR_NAME: &str = "roal";
 /// ├─ clients/            optional user profiles (override bundled ones by file name)
 /// ├─ torrents/           watched
 /// │  └─ archived/        torrents the engine removed (ratio reached, failures, invalid)
-/// ├─ state.json          engine state kept across restarts (peer port)
+/// ├─ state.json          engine state kept across restarts (peer port, paused torrents)
 /// ├─ instance.lock       locked by the running engine (see `InstanceLock`)
 /// └─ instance.json       written by a running `roal run`
 /// ```
@@ -200,6 +204,38 @@ impl DataDir {
         let name = library::sanitize_file_name(file_name, metainfo.name());
         library::write_new(&self.torrents_dir(), &name, bytes)
     }
+
+    /// The torrents paused by the user, as kept in `state.json` (see
+    /// [`EngineHandle::pause_torrent`](crate::EngineHandle::pause_torrent)).
+    pub fn paused_torrents(&self) -> BTreeSet<InfoHash> {
+        State::load(&self.state_file()).paused
+    }
+
+    /// Pauses (or resumes) torrents without an engine, as
+    /// [`EngineHandle::pause_torrent`](crate::EngineHandle::pause_torrent) and
+    /// [`EngineHandle::resume_torrent`](crate::EngineHandle::resume_torrent) do, for the next
+    /// engine to start on this data directory.
+    ///
+    /// An engine reads `state.json` when it starts and rewrites it afterwards: the file is
+    /// therefore only changed while holding the data directory's lock, and this fails with
+    /// [`Error::Conflict`] when an engine runs (change its state through it instead).
+    pub fn set_paused(&self, torrents: &[InfoHash], paused: bool) -> Result<()> {
+        let _lock = InstanceLock::try_acquire(self)?;
+        let path = self.state_file();
+        let mut state = State::load(&path);
+        let before = state.paused.clone();
+        for hash in torrents {
+            if paused {
+                state.paused.insert(*hash);
+            } else {
+                state.paused.remove(hash);
+            }
+        }
+        if state.paused == before {
+            return Ok(());
+        }
+        state.save(&path)
+    }
 }
 
 /// [`DataDir::portable_root`] for the executable at `exe`.
@@ -330,6 +366,25 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(names.len(), 2, "no temporary file left: {names:?}");
+    }
+
+    #[test]
+    fn torrents_are_paused_offline_only_without_an_engine() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        let (a, b) = (InfoHash::new([0xaa; 20]), InfoHash::new([0xbb; 20]));
+        assert_eq!(data.paused_torrents(), BTreeSet::new());
+        data.set_paused(&[a, b], true).unwrap();
+        assert_eq!(data.paused_torrents(), BTreeSet::from([a, b]));
+        data.set_paused(&[a], false).unwrap();
+        assert_eq!(data.paused_torrents(), BTreeSet::from([b]));
+        assert!(!data.is_locked().unwrap(), "the lock is released");
+
+        let engine = InstanceLock::try_acquire(&data).unwrap();
+        let busy = data.set_paused(&[a], true).unwrap_err();
+        assert_eq!(busy.code(), crate::ErrorCode::Conflict);
+        drop(engine);
+        assert_eq!(data.paused_torrents(), BTreeSet::from([b]), "unchanged");
     }
 
     #[test]

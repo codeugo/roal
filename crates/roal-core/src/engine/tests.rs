@@ -124,6 +124,8 @@ struct Setup {
 struct Harness {
     _dir: tempfile::TempDir,
     data: DataDir,
+    options: EngineOptions,
+    backend: Backend,
     handle: EngineHandle,
     tracker: Arc<FakeTracker>,
     events: broadcast::Receiver<Event>,
@@ -185,18 +187,33 @@ impl Harness {
             }),
             local_ipv6: setup.local_ipv6,
         };
-        let handle = Engine::spawn_with(data.clone(), setup.options, backend)
+        let handle = Engine::spawn_with(data.clone(), setup.options.clone(), backend.clone())
             .await
             .unwrap();
         let events = handle.subscribe();
         Self {
             _dir: dir,
             data,
+            options: setup.options,
+            backend,
             handle,
             tracker,
             events,
             hashes,
         }
+    }
+
+    /// Shuts the engine down, then starts a new one on the same data directory and tracker.
+    async fn restart(&mut self) {
+        self.handle.clone().shutdown().await.unwrap();
+        self.handle = Engine::spawn_with(
+            self.data.clone(),
+            self.options.clone(),
+            self.backend.clone(),
+        )
+        .await
+        .unwrap();
+        self.events = self.handle.subscribe();
     }
 
     fn drain(&mut self) -> Vec<Event> {
@@ -654,6 +671,132 @@ async fn add_and_remove_torrents() {
         .await
         .unwrap_err();
     assert_eq!(missing.code(), crate::ErrorCode::NotFound);
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pausing a torrent
+// ---------------------------------------------------------------------------------------------
+
+fn paused_in_state(data: &DataDir) -> Vec<InfoHash> {
+    State::load(&data.state_file()).paused.into_iter().collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn pausing_frees_the_slot_and_survives_restarts() {
+    let mut h = Harness::new(
+        &[
+            ("one", 1000, TRACKER),
+            ("two", 1000, TRACKER),
+            ("three", 1000, TRACKER),
+        ],
+        |c| c.simultaneous_seed = 2,
+        Box::new(|_| ok(3, 3, 1800)),
+    )
+    .await;
+    h.handle.start().await.unwrap();
+    settle().await;
+    let active = |s: &Snapshot| -> Vec<InfoHash> {
+        s.torrents
+            .iter()
+            .filter(|t| t.active)
+            .map(|t| t.info_hash)
+            .collect()
+    };
+    let before = active(&h.handle.snapshot().await.unwrap());
+    let (paused, kept) = (before[0], before[1]);
+    let queued = *h.hashes.iter().find(|x| !before.contains(x)).unwrap();
+    assert_eq!(h.tracker.sent(queued), Vec::new());
+
+    // The paused torrent leaves the swarm; the queued one takes its slot.
+    h.handle.pause_torrent(paused).await.unwrap();
+    settle().await;
+    assert_eq!(h.tracker.sent(paused), [Started, Stopped]);
+    assert_eq!(h.tracker.sent(queued), [Started]);
+    let torrent = h.torrent(paused).await.unwrap();
+    assert!(torrent.paused && !torrent.active);
+    assert_eq!(torrent.last_announce.unwrap().event, Stopped);
+    let mut now_active = active(&h.handle.snapshot().await.unwrap());
+    now_active.sort();
+    let mut expected = vec![kept, queued];
+    expected.sort();
+    assert_eq!(now_active, expected);
+    assert_eq!(paused_in_state(&h.data), [paused]);
+
+    // Idempotent; unknown torrents are reported.
+    let count = h.tracker.requests().len();
+    h.handle.pause_torrent(paused).await.unwrap();
+    settle().await;
+    assert_eq!(h.tracker.requests().len(), count);
+    let unknown = InfoHash::new([0x42; 20]);
+    for result in [
+        h.handle.pause_torrent(unknown).await,
+        h.handle.resume_torrent(unknown).await,
+    ] {
+        assert_eq!(result.unwrap_err().code(), crate::ErrorCode::NotFound);
+    }
+
+    // Stopping and starting seeding keep the pause; so does a restart of the engine.
+    h.handle.stop().await.unwrap();
+    h.handle.start().await.unwrap();
+    settle().await;
+    assert!(h.torrent(paused).await.unwrap().paused);
+    assert_eq!(h.tracker.sent(paused), [Started, Stopped]);
+    h.restart().await;
+    let snapshot = h.handle.snapshot().await.unwrap();
+    let torrent = snapshot
+        .torrents
+        .iter()
+        .find(|t| t.info_hash == paused)
+        .unwrap();
+    assert!(torrent.paused);
+    h.handle.start().await.unwrap();
+    settle().await;
+    assert_eq!(active(&h.handle.snapshot().await.unwrap()).len(), 2);
+    assert_eq!(h.tracker.sent(paused), [Started, Stopped]);
+
+    // Resumed while every slot is taken: queued, then picked when a slot frees up.
+    h.handle.resume_torrent(paused).await.unwrap();
+    settle().await;
+    let torrent = h.torrent(paused).await.unwrap();
+    assert!(!torrent.paused && !torrent.active);
+    assert_eq!(paused_in_state(&h.data), Vec::new());
+    h.handle.pause_torrent(kept).await.unwrap();
+    settle().await;
+    assert!(h.torrent(paused).await.unwrap().active);
+    assert_eq!(h.tracker.sent(paused), [Started, Stopped, Started]);
+
+    // A paused torrent that leaves the list leaves state.json too.
+    assert_eq!(paused_in_state(&h.data), [kept]);
+    h.handle.remove_torrent(kept).await.unwrap();
+    assert_eq!(paused_in_state(&h.data), Vec::new());
+}
+
+#[tokio::test(start_paused = true)]
+async fn paused_torrents_are_never_removed_by_the_engine() {
+    let mut h = Harness::with(
+        &[("lonely", 1000, TRACKER)],
+        |c| c.keep_torrent_with_zero_leechers = false,
+        Box::new(|_| ok(10, 0, 1800)),
+        |s| s.delay = delay_for(Started, 5),
+    )
+    .await;
+    let hash = h.hashes[0];
+    h.handle.start().await.unwrap();
+    settle().await;
+    // Paused while its `started` is in flight: the answer (no leechers) lands afterwards.
+    h.handle.pause_torrent(hash).await.unwrap();
+    tokio::time::sleep(Duration::from_secs(6)).await;
+    settle().await;
+    assert_eq!(h.tracker.landed(hash), [Started, Stopped]);
+    // Rules applied to the whole list when the configuration changes skip it too.
+    let mut config = h.handle.snapshot().await.unwrap().config;
+    config.upload_ratio_target = 0.0;
+    h.handle.update_config(config).await.unwrap();
+    settle().await;
+    assert_eq!(removed(&h.drain()), Vec::new());
+    let torrent = h.torrent(hash).await.unwrap();
+    assert!(torrent.paused && !torrent.active);
+    assert!(h.data.torrents_dir().join("lonely.torrent").exists());
 }
 
 #[tokio::test(start_paused = true)]

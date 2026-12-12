@@ -121,6 +121,8 @@ export class MockTransport implements Transport {
       name,
       size: Math.round(size),
       active: false,
+      // One paused torrent, to show the status.
+      paused: i === 10,
       speed: 0,
       uploaded: i < 6 ? Math.round(size * rand(0.05, 1.4)) : 0,
       seeders: i < 9 ? randInt(8, 2400) : null,
@@ -224,12 +226,20 @@ export class MockTransport implements Transport {
     }
   }
 
+  /** Sends the one-shot `stopped` announce and frees the slot. */
+  #deactivate(t: Torrent): void {
+    this.#announce(t, 'stopped');
+    t.active = false;
+    t.speed = 0;
+    t.nextAnnounceAt = null;
+  }
+
   #fillSlots(emit: boolean): void {
     const active = this.#torrents.filter((t) => t.active).length;
     let free = this.#config.simultaneousSeed - active;
     for (const t of this.#torrents) {
       if (free <= 0) break;
-      if (t.active) continue;
+      if (t.active || t.paused) continue;
       this.#activate(t);
       free--;
       if (emit) this.#emit({ type: 'torrentUpdated', torrent: structuredClone(t) });
@@ -239,10 +249,7 @@ export class MockTransport implements Transport {
       for (const t of [...this.#torrents].reverse()) {
         if (free >= 0) break;
         if (!t.active) continue;
-        this.#announce(t, 'stopped');
-        t.active = false;
-        t.speed = 0;
-        t.nextAnnounceAt = null;
+        this.#deactivate(t);
         free++;
         if (emit) this.#emit({ type: 'torrentUpdated', torrent: structuredClone(t) });
       }
@@ -272,10 +279,7 @@ export class MockTransport implements Transport {
     this.#timers = [];
     for (const t of this.#torrents) {
       if (!t.active) continue;
-      this.#announce(t, 'stopped');
-      t.active = false;
-      t.speed = 0;
-      t.nextAnnounceAt = null;
+      this.#deactivate(t);
       this.#emit({ type: 'torrentUpdated', torrent: structuredClone(t) });
     }
     this.#seeding = false;
@@ -388,6 +392,7 @@ export class MockTransport implements Transport {
         name,
         size: randInt(200, 8000) * MB,
         active: false,
+        paused: false,
         speed: 0,
         uploaded: 0,
         seeders: null,
@@ -411,6 +416,17 @@ export class MockTransport implements Transport {
     if (!t) throw new ApiError('not_found', 'unknown torrent', 404);
     this.#torrents = this.#torrents.filter((x) => x !== t);
     this.#emit({ type: 'torrentRemoved', infoHash, name: t.name, reason: 'deleted' });
+    if (this.#seeding) this.#fillSlots(true);
+  }
+
+  async setTorrentPaused(infoHash: string, paused: boolean): Promise<void> {
+    await delay();
+    const t = this.#torrents.find((x) => x.infoHash === infoHash);
+    if (!t) throw new ApiError('not_found', 'unknown torrent', 404);
+    if (t.paused === paused) return;
+    t.paused = paused;
+    if (t.active) this.#deactivate(t);
+    this.#emit({ type: 'torrentUpdated', torrent: structuredClone(t) });
     if (this.#seeding) this.#fillSlots(true);
   }
 

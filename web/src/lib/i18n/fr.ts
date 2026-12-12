@@ -44,11 +44,14 @@ export const fr: Record<MessageKey, string> = {
   'list.peers': '{seeders} seeders, {leechers} leechers',
   'list.empty': 'Aucun torrent. Ajoutez des fichiers .torrent ou déposez-les ici.',
   'list.menu': 'Torrent',
+  'list.menu.pause': 'Mettre en pause',
+  'list.menu.resume': 'Reprendre',
   'list.menu.remove': 'Supprimer…',
   'list.drop': 'Déposez des fichiers .torrent pour les ajouter',
 
   'status.seeding': 'En partage',
   'status.queued': 'En attente',
+  'status.paused': 'En pause',
   'status.stopped': 'Arrêté',
   'status.failed': 'Échec de l’annonce',
 
@@ -60,6 +63,8 @@ export const fr: Record<MessageKey, string> = {
   'remove.done.one': '{count} torrent supprimé',
   'remove.done.other': '{count} torrents supprimés',
   'remove.failed': 'Impossible de supprimer {name} : {message}',
+  'pause.failed': 'Impossible de mettre {name} en pause : {message}',
+  'resume.failed': 'Impossible de reprendre {name} : {message}',
 
   'add.done.one': '{count} torrent ajouté',
   'add.done.other': '{count} torrents ajoutés',

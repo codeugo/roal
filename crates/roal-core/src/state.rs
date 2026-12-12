@@ -2,18 +2,21 @@
 //! configuration (so it stays out of the JOAL-compatible `config.json`).
 //!
 //! ```json
-//! { "version": 1, "peerPort": 51234 }
+//! { "version": 1, "peerPort": 51234, "paused": ["c12fe1c06bba254a9dc9f519b335aa7c1367a88a"] }
 //! ```
 //!
 //! The file is optional and advisory: a missing or unreadable file is an empty state, and keys
-//! unknown to this version are preserved when it is rewritten.
+//! unknown to this version are preserved when it is rewritten. It belongs to the engine holding
+//! the data directory's lock; without an engine, it is only changed under that lock.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
 use crate::config::write_atomically;
 use crate::error::{Error, Result};
+use crate::types::InfoHash;
 
 /// Current format version.
 const VERSION: u32 = 1;
@@ -29,6 +32,10 @@ pub(crate) struct State {
     /// listening port).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) peer_port: Option<u16>,
+    /// The torrents paused by the user, never picked for seeding until resumed. Only torrents of
+    /// the list are kept: an entry goes when its torrent leaves the list.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub(crate) paused: BTreeSet<InfoHash>,
     /// Keys written by other versions, kept as they are.
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
@@ -43,6 +50,7 @@ impl Default for State {
         Self {
             version: VERSION,
             peer_port: None,
+            paused: BTreeSet::new(),
             extra: serde_json::Map::new(),
         }
     }
@@ -113,7 +121,20 @@ mod tests {
             serde_json::json!({"version": 1, "peerPort": 50001, "future": {"x": 1}})
         );
 
-        for garbage in ["not json", r#"{"peerPort":0.5}"#, "[]"] {
+        let hash: InfoHash = "c12fe1c06bba254a9dc9f519b335aa7c1367a88a".parse().unwrap();
+        state.paused.insert(hash);
+        state.save(&path).unwrap();
+        let json: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["paused"], serde_json::json!([hash.to_string()]));
+        assert_eq!(State::load(&path).paused, BTreeSet::from([hash]));
+
+        for garbage in [
+            "not json",
+            r#"{"peerPort":0.5}"#,
+            "[]",
+            r#"{"paused":["x"]}"#,
+        ] {
             std::fs::write(&path, garbage).unwrap();
             assert_eq!(State::load(&path), State::default(), "{garbage}");
         }

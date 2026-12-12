@@ -191,11 +191,13 @@ struct Entry {
     trackers: Vec<TrackerUrl>,
     /// Insertion sequence number (see scans).
     seq: u64,
+    /// Paused by the user: never picked for seeding (kept in `state.json`).
+    paused: bool,
     s: SeedState,
 }
 
 impl Entry {
-    fn new(path: PathBuf, meta: Metainfo, seq: u64) -> Self {
+    fn new(path: PathBuf, meta: Metainfo, seq: u64, paused: bool) -> Self {
         let mut all_trackers: Vec<TrackerUrl> = Vec::new();
         let mut seen = HashSet::new();
         for url in meta.tracker_urls() {
@@ -211,6 +213,7 @@ impl Entry {
             all_trackers,
             trackers: Vec::new(),
             seq,
+            paused,
             s: SeedState::default(),
         }
     }
@@ -241,6 +244,7 @@ impl Entry {
             name: self.meta.name().to_owned(),
             size: self.meta.size(),
             active: self.s.active,
+            paused: self.paused,
             speed: if self.s.active {
                 self.s.speed
             } else {
@@ -315,6 +319,9 @@ pub(crate) struct Actor {
     events: broadcast::Sender<Event>,
     internal: mpsc::UnboundedSender<Internal>,
     config: Config,
+    /// `state.json` as loaded at startup; its paused set follows the torrents (see
+    /// [`Actor::save_state`]).
+    state: State,
     available_clients: Vec<String>,
     torrents: BTreeMap<InfoHash, Entry>,
     session: Option<Session>,
@@ -378,8 +385,8 @@ impl Actor {
         let peer = net::bind_peer_port(options.listen_port, saved_port, &mut rng).await?;
         let port = peer.port;
         tracing::info!(port, udp = peer.udp_v4.is_some(), "peer port bound");
+        let mut state = state;
         if options.listen_port.is_none() && state.peer_port != Some(port) {
-            let mut state = state;
             state.peer_port = Some(port);
             if let Err(error) = state.save(&data_dir.state_file()) {
                 tracing::warn!(%error, "cannot save the peer port; another one may be chosen next time");
@@ -410,6 +417,7 @@ impl Actor {
             events,
             internal,
             config,
+            state,
             torrents: BTreeMap::new(),
             session: None,
             stopping: None,
@@ -434,14 +442,28 @@ impl Actor {
             _watcher: watcher,
             options,
         };
+        actor.load(outcome);
+        tokio::spawn(actor.run(commands, internal_rx, watch_rx));
+        Ok(())
+    }
+
+    /// Fills the list from the startup scan. Pauses of torrents that left the directory while no
+    /// engine ran are forgotten.
+    fn load(&mut self, outcome: ScanOutcome) {
         for (name, reason) in &outcome.archived_invalid {
             tracing::warn!(file = %Escaped(name), reason = %Escaped(reason), "invalid torrent archived");
         }
         for found in outcome.torrents {
-            actor.insert(found.path, found.metainfo);
+            self.insert(found.path, found.metainfo);
         }
-        tokio::spawn(actor.run(commands, internal_rx, watch_rx));
-        Ok(())
+        if self
+            .state
+            .paused
+            .iter()
+            .any(|hash| !self.torrents.contains_key(hash))
+        {
+            self.save_state();
+        }
     }
 
     async fn run(
@@ -545,6 +567,13 @@ impl Actor {
                     Err(Error::NotFound(format!("torrent {info_hash}")))
                 };
                 let _ = reply.send(result);
+            }
+            Command::SetPaused {
+                info_hash,
+                paused,
+                reply,
+            } => {
+                let _ = reply.send(self.set_paused(info_hash, paused));
             }
             Command::Shutdown(reply) => {
                 self.shutdown_waiters.push(reply);
@@ -915,7 +944,8 @@ impl Actor {
     fn insert(&mut self, path: PathBuf, metainfo: Metainfo) {
         self.seq += 1;
         let hash = metainfo.info_hash();
-        let mut entry = Entry::new(path, metainfo, self.seq);
+        let paused = self.state.paused.contains(&hash);
+        let mut entry = Entry::new(path, metainfo, self.seq, paused);
         if let Some(session) = &self.session {
             entry.set_session_trackers(session.proxy.is_some());
         } else {
@@ -961,6 +991,9 @@ impl Actor {
             }
         };
         tracing::info!(torrent = %Escaped(entry.meta.name()), ?reason, "torrent removed");
+        if entry.paused {
+            self.save_state();
+        }
         self.emit(Event::TorrentRemoved {
             info_hash: hash,
             name: entry.meta.name().to_owned(),
@@ -979,11 +1012,58 @@ impl Actor {
         }
     }
 
+    /// Pauses or resumes a torrent (idempotent). Pausing an active torrent sends its `stopped`
+    /// and gives its slot to another torrent; a paused torrent stays in the list but is never
+    /// picked for seeding, so nothing removes it but the user (or its file disappearing).
+    /// Resuming makes it a candidate again: it takes a free slot at once, or waits for one.
+    fn set_paused(&mut self, hash: InfoHash, paused: bool) -> Result<()> {
+        let now = Instant::now();
+        self.accrue(now);
+        let Some(entry) = self.torrents.get_mut(&hash) else {
+            return Err(Error::NotFound(format!("torrent {hash}")));
+        };
+        if entry.paused == paused {
+            return Ok(());
+        }
+        entry.paused = paused;
+        let action = if paused { "paused" } else { "resumed" };
+        tracing::info!(torrent = %Escaped(entry.meta.name()), "torrent {action}");
+        if entry.s.active {
+            self.deactivate(hash, now);
+        } else {
+            let torrent = entry.dto(now, Timestamp::now());
+            self.emit(Event::TorrentUpdated { torrent });
+        }
+        self.save_state();
+        if self.session.is_some() {
+            self.fill_slots(now);
+            self.recompute_speeds(now);
+        }
+        Ok(())
+    }
+
+    /// Writes `state.json` with the paused torrents of the list. A failure is reported; the
+    /// pauses still hold until the engine stops.
+    fn save_state(&mut self) {
+        self.state.paused = self
+            .torrents
+            .iter()
+            .filter(|(_, e)| e.paused)
+            .map(|(h, _)| *h)
+            .collect();
+        if let Err(error) = self.state.save(&self.data_dir.state_file()) {
+            self.notice(
+                NoticeLevel::Warning,
+                format!("cannot save the paused torrents: {error}"),
+            );
+        }
+    }
+
     // -----------------------------------------------------------------------------------------
     // Seeding
     // -----------------------------------------------------------------------------------------
 
-    /// Activates random inactive torrents until `simultaneousSeed` are active.
+    /// Activates random inactive torrents (not paused) until `simultaneousSeed` are active.
     fn fill_slots(&mut self, now: Instant) {
         if self.session.is_none() {
             return;
@@ -996,7 +1076,7 @@ impl Actor {
         let mut candidates: Vec<InfoHash> = self
             .torrents
             .iter()
-            .filter(|(_, e)| !e.s.active && !e.trackers.is_empty())
+            .filter(|(_, e)| !e.s.active && !e.paused && !e.trackers.is_empty())
             .map(|(h, _)| *h)
             .collect();
         candidates.shuffle(&mut self.rng);
@@ -1031,31 +1111,35 @@ impl Actor {
         self.accrue(now);
         active.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
         let excess = active.len() - limit;
-        let wall = Timestamp::now();
         for (_, _, hash) in active.into_iter().take(excess) {
-            let (Some(session), Some(entry)) =
-                (self.session.as_mut(), self.torrents.get_mut(&hash))
-            else {
-                continue;
-            };
-            let previous = self.lanes.remove(&hash);
-            let job = prepare_stop(
-                session,
-                entry,
-                hash,
-                now,
-                &mut self.rng,
-                self.port,
-                previous,
-            );
-            entry.s.active = false;
-            entry.s.speed = BytesPerSecond::ZERO;
-            entry.s.next_announce = None;
-            entry.s.in_flight = false;
-            let torrent = entry.dto(now, wall);
-            self.emit(Event::TorrentUpdated { torrent });
-            self.spawn_stop_job(hash, job);
+            self.deactivate(hash, now);
         }
+    }
+
+    /// Takes an active torrent out of the session (its slot is free once this returns): it
+    /// sends its `stopped` and stays in the list, inactive. Accrue the upload first.
+    fn deactivate(&mut self, hash: InfoHash, now: Instant) {
+        let (Some(session), Some(entry)) = (self.session.as_mut(), self.torrents.get_mut(&hash))
+        else {
+            return;
+        };
+        let previous = self.lanes.remove(&hash);
+        let job = prepare_stop(
+            session,
+            entry,
+            hash,
+            now,
+            &mut self.rng,
+            self.port,
+            previous,
+        );
+        entry.s.active = false;
+        entry.s.speed = BytesPerSecond::ZERO;
+        entry.s.next_announce = None;
+        entry.s.in_flight = false;
+        let torrent = entry.dto(now, Timestamp::now());
+        self.emit(Event::TorrentUpdated { torrent });
+        self.spawn_stop_job(hash, job);
     }
 
     /// Runs the `stopped` announce(s) of a torrent deactivated during a session, as the new last

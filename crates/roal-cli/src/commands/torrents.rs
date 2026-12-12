@@ -1,4 +1,5 @@
-//! `roal torrents list|add|remove`: through the running instance, or on the data directory.
+//! `roal torrents list|add|remove|pause|resume`: through the running instance, or on the data
+//! directory.
 
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
@@ -7,7 +8,7 @@ use anyhow::Context as _;
 use roal_core::metainfo::MAX_TORRENT_FILE_SIZE;
 use roal_core::model::Torrent;
 use roal_core::text::escape;
-use roal_core::{DataDir, Metainfo, Timestamp};
+use roal_core::{DataDir, InfoHash, Metainfo, Timestamp};
 
 use crate::cli::TorrentsCommand;
 use crate::client::ApiClient;
@@ -57,6 +58,14 @@ pub(crate) async fn run(ctx: &Ctx, command: TorrentsCommand) -> anyhow::Result<(
             note_live_engine(ctx, instance.as_ref());
             Ok(())
         }
+        TorrentsCommand::Pause { torrents, connect } => {
+            let instance = ctx.instance(&connect).await?;
+            set_paused(ctx, instance.as_ref(), &torrents, true).await
+        }
+        TorrentsCommand::Resume { torrents, connect } => {
+            let instance = ctx.instance(&connect).await?;
+            set_paused(ctx, instance.as_ref(), &torrents, false).await
+        }
     }
 }
 
@@ -71,12 +80,13 @@ fn note_live_engine(ctx: &Ctx, instance: Option<&ApiClient>) {
     }
 }
 
-/// The torrents: from the instance, or parsed from the torrents directory (invalid files are
-/// reported on stderr).
+/// The torrents: from the instance, or parsed from the torrents directory, with the pauses of
+/// `state.json` (invalid files are reported on stderr).
 async fn list(ctx: &Ctx, instance: Option<&ApiClient>) -> anyhow::Result<Vec<Torrent>> {
     if let Some(client) = instance {
         return Ok(client.get("/torrents").await?);
     }
+    let paused = ctx.data_dir.paused_torrents();
     let mut torrents = Vec::new();
     for local in ctx.data_dir.list_torrents()? {
         match local.metainfo {
@@ -85,7 +95,9 @@ async fn list(ctx: &Ctx, instance: Option<&ApiClient>) -> anyhow::Result<Vec<Tor
                     .iter()
                     .any(|t: &Torrent| t.info_hash == metainfo.info_hash())
                 {
-                    torrents.push(Torrent::from_metainfo(&metainfo));
+                    let mut torrent = Torrent::from_metainfo(&metainfo);
+                    torrent.paused = paused.contains(&torrent.info_hash);
+                    torrents.push(torrent);
                 }
             }
             Err(error) => tracing::warn!(
@@ -166,18 +178,7 @@ async fn add_one(ctx: &Ctx, instance: Option<&ApiClient>, path: &Path) -> anyhow
 
 async fn remove(ctx: &Ctx, instance: Option<&ApiClient>, targets: &[String]) -> anyhow::Result<()> {
     let torrents = list(ctx, instance).await?;
-    // Resolve everything first: a typo must not leave a half-done removal.
-    let mut chosen = Vec::new();
-    for target in targets {
-        let torrent = resolve(&torrents, target)?;
-        if !chosen
-            .iter()
-            .any(|t: &&Torrent| t.info_hash == torrent.info_hash)
-        {
-            chosen.push(torrent);
-        }
-    }
-    for torrent in chosen {
+    for torrent in resolve_all(&torrents, targets)? {
         if let Some(client) = instance {
             let path = format!("/torrents/{}", torrent.info_hash);
             client.delete(&path).await?;
@@ -190,6 +191,64 @@ async fn remove(ctx: &Ctx, instance: Option<&ApiClient>, targets: &[String]) -> 
         ))?;
     }
     Ok(())
+}
+
+/// Pauses or resumes torrents: through the instance, or in `state.json` for the next engine to
+/// start. An engine without control endpoint (the desktop app) reads that file only when it
+/// starts and rewrites it: its torrents are paused from its window, never behind its back.
+async fn set_paused(
+    ctx: &Ctx,
+    instance: Option<&ApiClient>,
+    targets: &[String],
+    paused: bool,
+) -> anyhow::Result<()> {
+    let action = if paused { "pause" } else { "resume" };
+    if instance.is_none() && ctx.engine_without_control() {
+        return Err(Failure::not_running(format!(
+            "ROAL is running on {} without a control endpoint (the desktop app, or `roal run --no-control`)",
+            ctx.data_dir.root().display()
+        ))
+        .hint(format!(
+            "{action} them from the desktop app's window (right-click a torrent), or once that engine has stopped"
+        ))
+        .into());
+    }
+    let torrents = list(ctx, instance).await?;
+    let chosen = resolve_all(&torrents, targets)?;
+    if let Some(client) = instance {
+        for torrent in &chosen {
+            client
+                .post(&format!("/torrents/{}/{action}", torrent.info_hash))
+                .await?;
+        }
+    } else {
+        let hashes: Vec<InfoHash> = chosen.iter().map(|t| t.info_hash).collect();
+        ctx.data_dir.set_paused(&hashes, paused)?;
+    }
+    let done = if paused { "Paused" } else { "Resumed" };
+    for torrent in chosen {
+        output::println(&format!(
+            "{done} {}",
+            ctx.out.paint(&escape(&torrent.name), style::BOLD)
+        ))?;
+    }
+    Ok(())
+}
+
+/// Resolves every target (see [`resolve`]) before anything is done, so that a typo never leaves
+/// a command half-done; a torrent named twice is listed once.
+fn resolve_all<'a>(
+    torrents: &'a [Torrent],
+    targets: &[String],
+) -> anyhow::Result<Vec<&'a Torrent>> {
+    let mut chosen: Vec<&Torrent> = Vec::new();
+    for target in targets {
+        let torrent = resolve(torrents, target)?;
+        if !chosen.iter().any(|t| t.info_hash == torrent.info_hash) {
+            chosen.push(torrent);
+        }
+    }
+    Ok(chosen)
 }
 
 /// Finds the torrent designated by a full info hash, or a unique prefix of an info hash or name
@@ -263,7 +322,6 @@ fn delete_offline(data: &DataDir, torrent: &Torrent) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use roal_core::InfoHash;
 
     fn torrent(name: &str, byte: u8) -> Torrent {
         let mut meta = Torrent::from_metainfo(

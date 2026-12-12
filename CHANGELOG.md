@@ -7,6 +7,15 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Pause and resume a single torrent: from the list's right-click menu (desktop app, web UI),
+  `roal torrents pause|resume <TORRENT>...` and `POST /api/v1/torrents/{infoHash}/pause|resume`.
+  A paused torrent sends its `stopped` announce and gives its seeding slot to a queued one; it
+  stays in the list with the status "Paused", is never seeded and never removed by ROAL until it
+  is resumed. Pauses survive restarts (kept in `state.json`); Start / Stop seeding keeps them.
+  The torrent model of the API and the event stream gains `paused`.
+
 ### Changed
 
 - Announces report the upload in whole 16 KiB blocks (rounded down), as real clients do, over

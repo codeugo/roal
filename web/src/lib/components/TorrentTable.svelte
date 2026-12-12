@@ -24,9 +24,11 @@
     selection: Selection;
     dropping: boolean;
     onRemove: () => void;
+    /** Pauses (`true`) or resumes (`false`) the selection. */
+    onSetPaused: (paused: boolean) => void;
   }
 
-  let { selection = $bindable(), dropping, onRemove }: Props = $props();
+  let { selection = $bindable(), dropping, onRemove, onSetPaused }: Props = $props();
 
   const SORT_STORAGE = 'roal.sort';
   const VIRTUALIZE_ABOVE = 200;
@@ -224,6 +226,10 @@
   let menu = $state<HTMLDivElement>();
   let menuX = $state(0);
   let menuY = $state(0);
+  // Like the toolbar's Start / Stop: the entry that does not apply is disabled.
+  const selectedRows = $derived(ui.torrents.filter((r) => selection.selected.has(r.infoHash)));
+  const canPause = $derived(selectedRows.some((r) => !r.paused));
+  const canResume = $derived(selectedRows.some((r) => r.paused));
 
   function showMenu(x: number, y: number) {
     if (!menu) return;
@@ -234,7 +240,7 @@
     const r = menu.getBoundingClientRect();
     if (r.right > window.innerWidth) menuX = Math.max(0, window.innerWidth - r.width - 2);
     if (r.bottom > window.innerHeight) menuY = Math.max(0, y - r.height);
-    menu.querySelector('button')?.focus();
+    menu.querySelector<HTMLButtonElement>('button:enabled')?.focus();
   }
 
   function onContextMenu(e: MouseEvent) {
@@ -261,10 +267,11 @@
     }
   }
 
-  function menuRemove() {
+  /** Closes the menu, gives the focus back to the list, then runs `action`. */
+  function menuAction(action: () => void) {
     menu?.hidePopover();
     table?.focus({ preventScroll: true });
-    onRemove();
+    action();
   }
 
   // ---- Cells ----
@@ -276,6 +283,8 @@
         return t('status.seeding');
       case 'queued':
         return t('status.queued');
+      case 'paused':
+        return t('status.paused');
       default:
         return t('status.stopped');
     }
@@ -348,7 +357,7 @@
             <td
               class="c-status"
               class:error={status === 'failing'}
-              class:hint={status === 'queued' || status === 'stopped'}
+              class:hint={status === 'queued' || status === 'paused' || status === 'stopped'}
               title={label}
             >
               {label}
@@ -385,7 +394,24 @@
   style:top="{menuY}px"
   ontoggle={onMenuToggle}
 >
-  <button type="button" role="menuitem" onclick={menuRemove}>{t('list.menu.remove')}</button>
+  <button
+    type="button"
+    role="menuitem"
+    disabled={!canPause}
+    onclick={() => menuAction(() => onSetPaused(true))}
+  >
+    {t('list.menu.pause')}
+  </button>
+  <button
+    type="button"
+    role="menuitem"
+    disabled={!canResume}
+    onclick={() => menuAction(() => onSetPaused(false))}
+  >
+    {t('list.menu.resume')}
+  </button>
+  <hr />
+  <button type="button" role="menuitem" onclick={() => menuAction(onRemove)}>{t('list.menu.remove')}</button>
 </div>
 
 <style>
@@ -550,11 +576,21 @@
     text-align: start;
   }
 
-  .menu button:hover,
+  .menu button:enabled:hover,
   .menu button:focus-visible {
     background: var(--sel-bg);
     color: var(--sel-fg);
     outline: none;
+  }
+
+  .menu button:disabled {
+    color: GrayText;
+  }
+
+  .menu hr {
+    margin: 0.25rem 0;
+    border: 0;
+    border-top: 1px solid var(--line);
   }
 
   @media (max-width: 40rem) {

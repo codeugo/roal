@@ -312,6 +312,7 @@ pub(crate) fn torrent_table(
     .flexible(0);
     for torrent in torrents {
         let (state, state_style) = match &torrent.last_announce {
+            _ if torrent.paused => ("paused".to_owned(), style::DIM),
             _ if torrent.consecutive_failures > 0 => (
                 format!("failing ({})", torrent.consecutive_failures),
                 style::BAD,
@@ -358,6 +359,7 @@ mod tests {
             name: name.into(),
             size: 1024,
             active: false,
+            paused: false,
             speed: BytesPerSecond::ZERO,
             uploaded: 0,
             seeders: None,
@@ -474,6 +476,15 @@ mod tests {
         assert!(text.contains("stopped"), "{text}");
         assert!(text.contains("qbittorrent-5.0.0.client"), "{text}");
         assert!(text.contains("NAME"), "{text}");
+        let mut held = torrent("held", 3);
+        held.paused = true;
+        let table = torrent_table(
+            &[held],
+            Painter::stdout(crate::cli::ColorMode::Never),
+            Timestamp::now(),
+            Some(120),
+        );
+        assert!(table.contains(" paused "), "{table}");
         assert_eq!(time_of_day(Timestamp::from_unix_seconds(3661)), "01:01:01Z");
     }
 }

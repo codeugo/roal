@@ -44,11 +44,14 @@ export const en = {
   'list.peers': '{seeders} seeders, {leechers} leechers',
   'list.empty': 'No torrents. Add .torrent files or drop them here.',
   'list.menu': 'Torrent',
+  'list.menu.pause': 'Pause',
+  'list.menu.resume': 'Resume',
   'list.menu.remove': 'Remove…',
   'list.drop': 'Drop .torrent files to add them',
 
   'status.seeding': 'Seeding',
   'status.queued': 'Queued',
+  'status.paused': 'Paused',
   'status.stopped': 'Stopped',
   'status.failed': 'Announce failed',
 
@@ -60,6 +63,8 @@ export const en = {
   'remove.done.one': '{count} torrent removed',
   'remove.done.other': '{count} torrents removed',
   'remove.failed': 'Could not remove {name}: {message}',
+  'pause.failed': 'Could not pause {name}: {message}',
+  'resume.failed': 'Could not resume {name}: {message}',
 
   'add.done.one': '{count} torrent added',
   'add.done.other': '{count} torrents added',

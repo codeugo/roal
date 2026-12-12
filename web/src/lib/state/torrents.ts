@@ -4,11 +4,13 @@ import { isFailing, type TorrentEntry } from './reducer';
  * - `failing`: the last announce failed (the Status column shows the tracker's error);
  * - `seeding`: announced right now;
  * - `queued`: seeding is on but this torrent waits for a free slot;
+ * - `paused`: paused by the user, whether seeding is on or off;
  * - `stopped`: seeding is off.
  */
-export type TorrentStatus = 'failing' | 'seeding' | 'queued' | 'stopped';
+export type TorrentStatus = 'failing' | 'seeding' | 'queued' | 'paused' | 'stopped';
 
 export function torrentStatus(t: TorrentEntry, seeding: boolean): TorrentStatus {
+  if (t.paused) return 'paused';
   if (!seeding) return 'stopped';
   if (isFailing(t)) return 'failing';
   return t.active ? 'seeding' : 'queued';
@@ -23,7 +25,13 @@ export interface SortSpec {
   dir: SortDir;
 }
 
-const STATUS_RANK: Record<TorrentStatus, number> = { failing: 0, seeding: 1, queued: 2, stopped: 3 };
+const STATUS_RANK: Record<TorrentStatus, number> = {
+  failing: 0,
+  seeding: 1,
+  queued: 2,
+  paused: 3,
+  stopped: 4,
+};
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 

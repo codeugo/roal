@@ -21,6 +21,7 @@ function torrent(overrides: Partial<Torrent> = {}): Torrent {
     name: 'ubuntu.iso',
     size: 1000,
     active: true,
+    paused: false,
     speed: 100,
     uploaded: 0,
     seeders: 10,

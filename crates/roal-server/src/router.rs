@@ -92,6 +92,8 @@ pub(crate) fn build(
                 .layer(DefaultBodyLimit::max(upload_limit)),
         )
         .route("/torrents/{info_hash}", delete(remove_torrent))
+        .route("/torrents/{info_hash}/pause", post(pause_torrent))
+        .route("/torrents/{info_hash}/resume", post(resume_torrent))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_token,
@@ -377,14 +379,42 @@ fn parse_batch(files: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, ParsedTorre
     Ok(parsed)
 }
 
+/// The torrent named by a path segment (any case); a malformed info hash is an unknown torrent.
+fn torrent_hash(text: &str) -> Result<InfoHash, ApiError> {
+    text.to_ascii_lowercase()
+        .parse()
+        .map_err(|_| ApiError::not_found(format!("unknown torrent {text}")))
+}
+
 async fn remove_torrent(
     State(state): State<AppState>,
     Path(info_hash): Path<String>,
 ) -> Result<StatusCode, ApiError> {
-    let info_hash: InfoHash = info_hash
-        .to_ascii_lowercase()
-        .parse()
-        .map_err(|_| ApiError::not_found(format!("unknown torrent {info_hash}")))?;
-    state.engine().remove_torrent(info_hash).await?;
+    state
+        .engine()
+        .remove_torrent(torrent_hash(&info_hash)?)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn pause_torrent(
+    State(state): State<AppState>,
+    Path(info_hash): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .engine()
+        .pause_torrent(torrent_hash(&info_hash)?)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn resume_torrent(
+    State(state): State<AppState>,
+    Path(info_hash): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    state
+        .engine()
+        .resume_torrent(torrent_hash(&info_hash)?)
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }

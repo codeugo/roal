@@ -153,6 +153,11 @@ pub(crate) enum Command {
         reply: oneshot::Sender<Result<Torrent>>,
     },
     Remove(InfoHash, oneshot::Sender<Result<()>>),
+    SetPaused {
+        info_hash: InfoHash,
+        paused: bool,
+        reply: oneshot::Sender<Result<()>>,
+    },
     Shutdown(oneshot::Sender<Result<()>>),
 }
 
@@ -294,6 +299,30 @@ impl EngineHandle {
     /// Removes a torrent: sends `stopped` if it was active and deletes its file.
     pub async fn remove_torrent(&self, info_hash: InfoHash) -> Result<()> {
         self.request(|tx| Command::Remove(info_hash, tx)).await?
+    }
+
+    /// Pauses a torrent: an active one sends `stopped` and frees its slot for another torrent.
+    /// A paused torrent stays in the list ([`Torrent::paused`]) but is never seeded, and the
+    /// engine never removes it by itself (ratio target, no leechers, failures). The pause is kept
+    /// in `state.json` across restarts, and dropped when the torrent leaves the list. Starting and
+    /// stopping seeding leave it alone. Idempotent; fails with `NotFound` for an unknown torrent.
+    pub async fn pause_torrent(&self, info_hash: InfoHash) -> Result<()> {
+        self.set_paused(info_hash, true).await
+    }
+
+    /// Resumes a paused torrent: it seeds again, at once if a slot is free, otherwise when one
+    /// frees up. Idempotent; fails with `NotFound` for an unknown torrent.
+    pub async fn resume_torrent(&self, info_hash: InfoHash) -> Result<()> {
+        self.set_paused(info_hash, false).await
+    }
+
+    async fn set_paused(&self, info_hash: InfoHash, paused: bool) -> Result<()> {
+        self.request(|reply| Command::SetPaused {
+            info_hash,
+            paused,
+            reply,
+        })
+        .await?
     }
 
     /// Graceful shutdown: stops seeding (with `stopped` announces) and terminates the engine.

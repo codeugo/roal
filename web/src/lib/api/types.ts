@@ -34,6 +34,8 @@ export interface Torrent {
   name: string;
   size: number;
   active: boolean;
+  /** Paused by the user: never seeded until resumed. */
+  paused: boolean;
   speed: number;
   uploaded: number;
   seeders: number | null;

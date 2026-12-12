@@ -196,8 +196,10 @@ async fn rest_api_contract() {
     assert_eq!(health.json(), json!({ "status": "ok" }));
     assert_eq!(health.headers[header::CACHE_CONTROL], "no-store");
 
-    // Every other route does.
-    for (method, path) in [
+    // Every other route does. A wrong token goes through the same check, but it counts towards
+    // the lockout of guessing clients (10 per address, see `failed_authentication_is_damped`):
+    // it is tried on the first routes only.
+    for (index, (method, path)) in [
         (Method::GET, "/api/v1/state"),
         (Method::POST, "/api/v1/seeding/start"),
         (Method::POST, "/api/v1/seeding/stop"),
@@ -210,8 +212,24 @@ async fn rest_api_contract() {
             Method::DELETE,
             "/api/v1/torrents/c12fe1c06bba254a9dc9f519b335aa7c1367a88a",
         ),
-    ] {
-        for token in [None, Some("wrong")] {
+        (
+            Method::POST,
+            "/api/v1/torrents/c12fe1c06bba254a9dc9f519b335aa7c1367a88a/pause",
+        ),
+        (
+            Method::POST,
+            "/api/v1/torrents/c12fe1c06bba254a9dc9f519b335aa7c1367a88a/resume",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let tokens: &[Option<&str>] = if index < 10 {
+            &[None, Some("wrong")]
+        } else {
+            &[None]
+        };
+        for &token in tokens {
             let reply = send(
                 addr,
                 request(method.clone(), path, token)
@@ -368,6 +386,79 @@ async fn seeding_start_and_stop() {
         get(addr, "/api/v1/state", Some(TOKEN)).await.json()["seeding"],
         false
     );
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pausing_and_resuming_torrents() {
+    // Seeding stays stopped: no tracker is contacted.
+    let h = Harness::start(|_| {}).await;
+    let addr = h.addr();
+    let bytes = torrent("held", 1000);
+    assert_eq!(
+        upload(addr, "", &[("held.torrent", &bytes)]).await.status,
+        StatusCode::CREATED
+    );
+    let hash = Metainfo::from_bytes(&bytes)
+        .unwrap()
+        .info_hash()
+        .to_string();
+    let listed = get(addr, "/api/v1/torrents", Some(TOKEN)).await.json();
+    assert_eq!(listed[0]["paused"], false);
+    let mut socket = open_socket(addr, "/api/v1/events", None).await.unwrap();
+    auth(&mut socket, TOKEN).await;
+    assert_eq!(next_json(&mut socket).await["type"], "snapshot");
+
+    // Idempotent, any case; the change is broadcast and kept in state.json.
+    for path in [
+        format!("/api/v1/torrents/{hash}/pause"),
+        format!("/api/v1/torrents/{}/pause", hash.to_uppercase()),
+    ] {
+        let paused = call(addr, Method::POST, &path).await;
+        assert_eq!(paused.status, StatusCode::NO_CONTENT, "{path}");
+        assert!(paused.body.is_empty());
+    }
+    let event = next_json(&mut socket).await;
+    assert_eq!(event["type"], "torrentUpdated");
+    assert_eq!(event["torrent"]["paused"], true);
+    let state = get(addr, "/api/v1/state", Some(TOKEN)).await.json();
+    assert_eq!(state["torrents"][0]["paused"], true);
+    let saved: Value =
+        serde_json::from_slice(&std::fs::read(h.data.state_file()).unwrap()).unwrap();
+    assert_eq!(saved["paused"], json!([hash]));
+
+    let resumed = call(
+        addr,
+        Method::POST,
+        &format!("/api/v1/torrents/{hash}/resume"),
+    )
+    .await;
+    assert_eq!(resumed.status, StatusCode::NO_CONTENT);
+    let event = next_json(&mut socket).await;
+    assert_eq!(event["torrent"]["paused"], false);
+    assert_eq!(
+        call(
+            addr,
+            Method::POST,
+            &format!("/api/v1/torrents/{hash}/resume")
+        )
+        .await
+        .status,
+        StatusCode::NO_CONTENT
+    );
+
+    // Unknown and malformed torrents.
+    for path in [
+        "/api/v1/torrents/c12fe1c06bba254a9dc9f519b335aa7c1367a88a/pause",
+        "/api/v1/torrents/not-a-hash/resume",
+    ] {
+        let reply = call(addr, Method::POST, path).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(reply.error_code(), "not_found");
+    }
+    let wrong_method = call(addr, Method::GET, &format!("/api/v1/torrents/{hash}/pause")).await;
+    assert_eq!(wrong_method.status, StatusCode::METHOD_NOT_ALLOWED);
+    drop(socket);
     h.stop().await;
 }
 

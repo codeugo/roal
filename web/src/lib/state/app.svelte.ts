@@ -262,6 +262,21 @@ class AppStore {
     if (removed.length > 0) this.flash(tn('remove.done', removed.length));
     return removed;
   }
+
+  /** Pauses or resumes the torrents one by one (the engine's events update the list). */
+  async setPaused(torrents: { infoHash: string; name: string }[], paused: boolean): Promise<void> {
+    const transport = this.#transport;
+    if (!transport) return;
+    for (const { infoHash, name } of torrents) {
+      try {
+        await transport.setTorrentPaused(infoHash, paused);
+      } catch (err) {
+        const e = this.#fail(err);
+        if (e.unauthorized) break;
+        this.error(t(paused ? 'pause.failed' : 'resume.failed', { name, message: e.message }));
+      }
+    }
+  }
 }
 
 export const app = new AppStore();
