@@ -1,11 +1,20 @@
-//! Upload speed model: a random global budget split between torrents by swarm shape, and
-//! wall-clock upload accounting.
+//! Upload speed model: a random global budget split between torrents by swarm shape,
+//! wall-clock upload accounting, and the upload reported to trackers.
 
 use std::time::Duration;
 
 use rand::{Rng, RngExt};
 
 use crate::types::BytesPerSecond;
+
+/// The unit in which real clients upload: peers request pieces in blocks of 16 KiB.
+pub(crate) const BLOCK_SIZE: u64 = 16 * 1024;
+
+/// The `uploaded` value announced for `uploaded` bytes: whole blocks only (rounded down), as a
+/// real client only counts the blocks it sent. Monotonic: a larger upload never reports less.
+pub(crate) const fn reported_upload(uploaded: u64) -> u64 {
+    uploaded - uploaded % BLOCK_SIZE
+}
 
 /// JOAL's `PeersAwareWeightCalculator`: favours swarms with many leechers relative to seeders.
 ///
@@ -188,5 +197,38 @@ mod tests {
             meter.advance(BytesPerSecond(u64::MAX), Duration::from_secs(u64::MAX)),
             u64::MAX
         );
+    }
+
+    #[test]
+    fn reported_upload_is_whole_blocks_rounded_down() {
+        for (uploaded, reported) in [
+            (0, 0),
+            (1, 0),
+            (16_383, 0),
+            (16_384, 16_384),
+            (16_385, 16_384),
+            (50_000, 49_152),
+            (1_048_576, 1_048_576),
+            (u64::MAX, u64::MAX - (BLOCK_SIZE - 1)),
+        ] {
+            assert_eq!(reported_upload(uploaded), reported, "{uploaded}");
+        }
+        // Property: a multiple of the block size, at most one block below the exact value, and
+        // monotonic along a growing upload.
+        let mut rng = StdRng::seed_from_u64(16);
+        let mut meter = Meter::default();
+        let mut previous = 0;
+        for _ in 0..10_000 {
+            meter.advance(
+                BytesPerSecond(rng.random_range(0..200_000)),
+                Duration::from_millis(rng.random_range(0..2_000)),
+            );
+            let exact = meter.uploaded();
+            let reported = reported_upload(exact);
+            assert_eq!(reported % BLOCK_SIZE, 0);
+            assert!(reported <= exact && exact - reported < BLOCK_SIZE);
+            assert!(reported >= previous);
+            previous = reported;
+        }
     }
 }

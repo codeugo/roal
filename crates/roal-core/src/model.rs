@@ -57,7 +57,8 @@ pub struct Torrent {
     pub active: bool,
     /// Current upload speed (0 when inactive).
     pub speed: BytesPerSecond,
-    /// Bytes reported for the current (or last) tracker session of this torrent.
+    /// Bytes uploaded in the current (or last) tracker session of this torrent. Announces report
+    /// it in whole 16 KiB blocks (rounded down), like real clients.
     pub uploaded: u64,
     /// Seeders (excluding us) from the last successful announce; `null` before the first one.
     pub seeders: Option<u32>,
@@ -162,7 +163,7 @@ pub struct TorrentStats {
     pub info_hash: InfoHash,
     /// Current speed.
     pub speed: BytesPerSecond,
-    /// Bytes reported for the current tracker session of this torrent.
+    /// See [`Torrent::uploaded`].
     pub uploaded: u64,
 }
 

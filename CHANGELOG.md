@@ -9,6 +9,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Announces report the upload in whole 16 KiB blocks (rounded down), as real clients do, over
+  HTTP and UDP and for every event, `stopped` included. The upload shown in the desktop app, the
+  web UI, the API and the CLI, and the one the ratio target is checked against, stay exact.
 - Removing a torrent (desktop app, web UI, API, `roal torrents remove`) deletes its `.torrent`
   file from the data directory instead of moving it to `torrents/archived/`. ROAL still archives
   the torrents it removes itself: ratio target reached, no leechers, repeated announce failures,

@@ -285,22 +285,29 @@ async fn seeding_lifecycle_with_wall_clock_accounting() {
     assert!(matches!(events.first(), Some(Event::SeedingStarted { .. })));
     assert!(events.iter().any(|e| matches!(e, Event::Stats { .. })));
 
-    // Regular announces after the interval report exactly speed * elapsed (the interval is shorter
-    // than the 20 min speed refresh).
+    // Regular announces after the interval report speed * elapsed (the interval is shorter than
+    // the 20 min speed refresh), in whole 16 KiB blocks.
     tokio::time::sleep(Duration::from_secs(1000)).await;
     settle().await;
     for t in &active {
         let announces = h.tracker.events_for(t.info_hash);
         assert_eq!(announces.len(), 2, "{announces:?}");
         assert_eq!(announces[0], (AnnounceEvent::Started, 0));
-        assert_eq!(announces[1], (AnnounceEvent::None, t.speed.get() * 1000));
+        assert_eq!(
+            announces[1],
+            (
+                AnnounceEvent::None,
+                crate::bandwidth::reported_upload(t.speed.get() * 1000)
+            )
+        );
     }
     let snapshot = h.handle.snapshot().await.unwrap();
     let total: u64 = snapshot.torrents.iter().map(|t| t.uploaded).sum();
     assert_eq!(snapshot.total_uploaded, total);
     assert!(total >= (global / 2) * 2 * 1000);
 
-    // Stop: `stopped` announces carry the final upload, then seedingStopped.
+    // Stop: `stopped` announces carry the final upload (in whole blocks; the list shows it
+    // exactly), then seedingStopped.
     h.handle.stop().await.unwrap();
     let after = h.handle.snapshot().await.unwrap();
     assert!(!after.seeding);
@@ -315,7 +322,10 @@ async fn seeding_lifecycle_with_wall_clock_accounting() {
         let announces = h.tracker.events_for(t.info_hash);
         assert_eq!(announces.last().unwrap().0, AnnounceEvent::Stopped);
         let torrent = h.torrent(t.info_hash).await.unwrap();
-        assert_eq!(announces.last().unwrap().1, torrent.uploaded);
+        assert_eq!(
+            announces.last().unwrap().1,
+            crate::bandwidth::reported_upload(torrent.uploaded)
+        );
         assert_eq!(torrent.last_announce.unwrap().event, AnnounceEvent::Stopped);
     }
     let events = h.drain();

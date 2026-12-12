@@ -76,6 +76,8 @@ struct AnnounceMeta {
     info_hash: InfoHash,
     event: AnnounceEvent,
     tracker: usize,
+    /// The exact upload of the tracker session when the announce was sent (the request reports
+    /// it in whole blocks, see [`bandwidth::reported_upload`]).
     uploaded: u64,
 }
 
@@ -164,7 +166,7 @@ struct SeedState {
     /// Unique id of the activation (0 = never activated).
     activation: u64,
     meter: Meter,
-    /// Upload reported in the last successful announce.
+    /// Exact upload at the last successful announce (what the ratio target is checked against).
     reported: u64,
     speed: BytesPerSecond,
     seeders: Option<u32>,
@@ -1198,7 +1200,7 @@ impl Actor {
             peer_id,
             key,
             event,
-            uploaded,
+            uploaded: bandwidth::reported_upload(uploaded),
             downloaded: 0,
             left: 0,
             port: self.port,
@@ -1641,7 +1643,7 @@ fn prepare_stop(
             peer_id,
             key,
             event: AnnounceEvent::Stopped,
-            uploaded,
+            uploaded: bandwidth::reported_upload(uploaded),
             downloaded: 0,
             left: 0,
             port,

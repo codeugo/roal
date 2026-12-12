@@ -340,6 +340,11 @@ async fn full_engine_against_mock_trackers() {
 
     engine.shutdown().await.unwrap();
 
+    // Every announce, over HTTP and UDP and whatever its event, reported whole 16 KiB blocks.
+    let reported: Vec<u64> = log.lock().unwrap().iter().map(|(_, _, u, _)| *u).collect();
+    assert!(reported.iter().all(|u| u % 16_384 == 0), "{reported:?}");
+    assert!(reported.iter().any(|u| *u > 0), "{reported:?}");
+
     // UDP announces left from the peer port they report, which was saved for the next runs.
     let state: serde_json::Value =
         serde_json::from_slice(&std::fs::read(data.state_file()).unwrap()).unwrap();
