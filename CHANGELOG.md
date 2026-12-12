@@ -5,6 +5,19 @@ All notable changes to ROAL are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Removing a torrent (desktop app, web UI, API, `roal torrents remove`) deletes its `.torrent`
+  file from the data directory instead of moving it to `torrents/archived/`. ROAL still archives
+  the torrents it removes itself: ratio target reached, no leechers, repeated announce failures,
+  invalid files.
+
+### Fixed
+
+- Desktop app, macOS: the delete (backspace) key removes the selected torrents.
+
 ## [0.3.0] - 2026-12-12
 
 ### Added
