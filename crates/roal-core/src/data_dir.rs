@@ -30,7 +30,7 @@ const APP_DIR_NAME: &str = "roal";
 /// ├─ config.json
 /// ├─ clients/            optional user profiles (override bundled ones by file name)
 /// ├─ torrents/           watched
-/// │  └─ archived/        removed / finished torrents
+/// │  └─ archived/        torrents the engine removed (ratio reached, failures, invalid)
 /// ├─ state.json          engine state kept across restarts (peer port)
 /// ├─ instance.lock       locked by the running engine (see `InstanceLock`)
 /// └─ instance.json       written by a running `roal run`

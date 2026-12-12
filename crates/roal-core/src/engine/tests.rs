@@ -632,7 +632,7 @@ async fn add_and_remove_torrents() {
         removed(&h.drain()),
         [(torrent.info_hash, RemovalReason::Deleted)]
     );
-    assert!(h.data.archive_dir().join("new one.torrent").exists());
+    assert!(!h.data.archive_dir().join("new one.torrent").exists());
     assert!(!h.data.torrents_dir().join("new one.torrent").exists());
     assert_eq!(
         h.tracker.events_for(torrent.info_hash).last().unwrap().0,

@@ -925,7 +925,8 @@ impl Actor {
     }
 
     /// Removes a torrent from the list. Unless the reason is `TooManyFailures`, an active torrent
-    /// sends a one-shot `stopped`; unless the file is already gone, it is archived.
+    /// sends a one-shot `stopped`. The file of a torrent the user removed is deleted; the engine
+    /// archives the ones it removes itself.
     fn remove(&mut self, hash: InfoHash, reason: RemovalReason, now: Instant) -> Result<()> {
         self.accrue(now);
         let Some(entry) = self.torrents.remove(&hash) else {
@@ -948,10 +949,14 @@ impl Actor {
             );
             self.spawn_stop_job(hash, job);
         }
-        let archived = if reason == RemovalReason::FileRemoved {
-            Ok(())
-        } else {
-            library::archive(&self.data_dir.torrents_dir(), &entry.path).map(|_| ())
+        let disposed = match reason {
+            RemovalReason::FileRemoved => Ok(()),
+            RemovalReason::Deleted => library::delete(&entry.path),
+            RemovalReason::RatioReached
+            | RemovalReason::NoLeechers
+            | RemovalReason::TooManyFailures => {
+                library::archive(&self.data_dir.torrents_dir(), &entry.path).map(|_| ())
+            }
         };
         tracing::info!(torrent = %Escaped(entry.meta.name()), ?reason, "torrent removed");
         self.emit(Event::TorrentRemoved {
@@ -963,7 +968,7 @@ impl Actor {
             self.fill_slots(now);
             self.recompute_speeds(now);
         }
-        archived
+        disposed
     }
 
     fn remove_logged(&mut self, hash: InfoHash, reason: RemovalReason, now: Instant) {

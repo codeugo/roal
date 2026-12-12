@@ -33,7 +33,7 @@ pub(crate) enum Command {
     Stop,
     /// Add `.torrent` files.
     Add(Vec<PathBuf>),
-    /// Remove torrents (their files move to the archive).
+    /// Remove torrents (their files are deleted).
     Remove(Vec<InfoHash>),
     /// Graceful shutdown, then [`Message::ShutdownComplete`].
     Shutdown,

@@ -129,7 +129,7 @@ impl AnnounceEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemovalReason {
-    /// Removed by the user (moved to `archived/`).
+    /// Removed by the user (its file is deleted).
     Deleted,
     /// `uploadRatioTarget` was reached (moved to `archived/`).
     RatioReached,

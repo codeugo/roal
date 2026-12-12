@@ -207,15 +207,21 @@ impl Strings {
 
     /// Confirmation of a removal.
     pub(crate) fn remove_question(&self, names: &[&str]) -> String {
-        let archived = match self.lang {
-            Lang::En => "The .torrent files are moved to the torrents/archived folder.",
-            Lang::Fr => "Les fichiers .torrent sont déplacés dans le dossier torrents/archived.",
-        };
         match (self.lang, names) {
-            (Lang::En, [one]) => format!("Remove «{one}»?\n\n{archived}"),
-            (Lang::Fr, [one]) => format!("Retirer « {one} » ?\n\n{archived}"),
-            (Lang::En, many) => format!("Remove {} torrents?\n\n{archived}", many.len()),
-            (Lang::Fr, many) => format!("Retirer {} torrents ?\n\n{archived}", many.len()),
+            (Lang::En, [one]) => {
+                format!("Remove «{one}»?\n\nIts .torrent file is deleted from ROAL.")
+            }
+            (Lang::Fr, [one]) => {
+                format!("Retirer « {one} » ?\n\nSon fichier .torrent est supprimé de ROAL.")
+            }
+            (Lang::En, many) => format!(
+                "Remove {} torrents?\n\nTheir .torrent files are deleted from ROAL.",
+                many.len()
+            ),
+            (Lang::Fr, many) => format!(
+                "Retirer {} torrents ?\n\nLeurs fichiers .torrent sont supprimés de ROAL.",
+                many.len()
+            ),
         }
     }
 

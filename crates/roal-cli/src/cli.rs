@@ -291,7 +291,7 @@ pub(crate) enum TorrentsCommand {
         #[command(flatten)]
         connect: ConnectArgs,
     },
-    /// Remove torrents (their files are moved to torrents/archived/)
+    /// Remove torrents (their .torrent files are deleted)
     #[command(visible_alias = "rm")]
     Remove {
         /// Info hash, or a unique prefix of a name or info hash

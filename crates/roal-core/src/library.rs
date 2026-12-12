@@ -208,6 +208,15 @@ pub(crate) fn archive(dir: &Path, path: &Path) -> Result<PathBuf> {
     }
 }
 
+/// Deletes a torrent file. A file that is already gone is not an error.
+pub(crate) fn delete(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(Error::io(format!("cannot delete {}", path.display()), e)),
+    }
+}
+
 /// A safe file name for an uploaded torrent: the last path component of `requested`, stripped of
 /// characters that are invalid on common file systems, ending in `.torrent`.
 pub(crate) fn sanitize_file_name(requested: &str, fallback: &str) -> String {
@@ -550,6 +559,17 @@ mod tests {
             archive(root, &root.join("x.torrent")),
             Err(Error::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn delete_removes_the_file_and_accepts_a_missing_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("x.torrent");
+        std::fs::write(&path, b"x").unwrap();
+        delete(&path).unwrap();
+        assert!(!path.exists());
+        delete(&path).unwrap();
+        assert!(!dir.path().join(ARCHIVE_DIR).exists());
     }
 
     #[test]

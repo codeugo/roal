@@ -328,7 +328,8 @@ async fn rest_api_contract() {
     let removed = call(addr, Method::DELETE, &format!("/api/v1/torrents/{hash}")).await;
     assert_eq!(removed.status, StatusCode::NO_CONTENT);
     assert!(removed.body.is_empty());
-    assert!(h.data.archive_dir().join("first.torrent").is_file());
+    assert!(!h.data.torrents_dir().join("first.torrent").exists());
+    assert!(!h.data.archive_dir().join("first.torrent").exists());
     let again = call(addr, Method::DELETE, &format!("/api/v1/torrents/{hash}")).await;
     assert_eq!(again.status, StatusCode::NOT_FOUND);
     assert_eq!(again.error_code(), "not_found");

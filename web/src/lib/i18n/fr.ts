@@ -54,9 +54,8 @@ export const fr: Record<MessageKey, string> = {
 
   'remove.one': 'Supprimer « {name} » ?',
   'remove.many': 'Supprimer {count} torrents ?',
-  'remove.body.one': 'ROAL cesse de l’annoncer et déplace son fichier .torrent dans le dossier archived.',
-  'remove.body.other':
-    'ROAL cesse de les annoncer et déplace leurs fichiers .torrent dans le dossier archived.',
+  'remove.body.one': 'ROAL cesse de l’annoncer et supprime son fichier .torrent.',
+  'remove.body.other': 'ROAL cesse de les annoncer et supprime leurs fichiers .torrent.',
   'remove.confirm': 'Supprimer',
   'remove.done.one': '{count} torrent supprimé',
   'remove.done.other': '{count} torrents supprimés',

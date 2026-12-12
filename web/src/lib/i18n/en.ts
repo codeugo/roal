@@ -54,8 +54,8 @@ export const en = {
 
   'remove.one': 'Remove “{name}”?',
   'remove.many': 'Remove {count} torrents?',
-  'remove.body.one': 'ROAL stops announcing it and moves its .torrent file to the archived folder.',
-  'remove.body.other': 'ROAL stops announcing them and moves their .torrent files to the archived folder.',
+  'remove.body.one': 'ROAL stops announcing it and deletes its .torrent file.',
+  'remove.body.other': 'ROAL stops announcing them and deletes their .torrent files.',
   'remove.confirm': 'Remove',
   'remove.done.one': '{count} torrent removed',
   'remove.done.other': '{count} torrents removed',

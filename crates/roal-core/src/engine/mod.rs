@@ -291,8 +291,7 @@ impl EngineHandle {
         result
     }
 
-    /// Removes a torrent: sends `stopped` if it was active and moves its file to
-    /// `torrents/archived/`.
+    /// Removes a torrent: sends `stopped` if it was active and deletes its file.
     pub async fn remove_torrent(&self, info_hash: InfoHash) -> Result<()> {
         self.request(|tx| Command::Remove(info_hash, tx)).await?
     }

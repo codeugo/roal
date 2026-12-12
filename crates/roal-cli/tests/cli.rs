@@ -234,7 +234,8 @@ fn torrents_offline() {
     assert_eq!(code, 2);
     let removed = stdout(&mut roal(&data, &["torrents", "remove", "ubu"]));
     assert!(removed.contains("Removed Ubuntu 24.04"), "{removed}");
-    assert!(data.join("torrents/archived/ubuntu.torrent").is_file());
+    assert!(!data.join("torrents/ubuntu.torrent").exists());
+    assert!(!data.join("torrents/archived/ubuntu.torrent").exists());
     let hash = list[1]["infoHash"].as_str().unwrap().to_owned();
     stdout(&mut roal(&data, &["torrents", "remove", &hash]));
     assert_eq!(

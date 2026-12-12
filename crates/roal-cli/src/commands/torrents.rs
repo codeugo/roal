@@ -182,10 +182,10 @@ async fn remove(ctx: &Ctx, instance: Option<&ApiClient>, targets: &[String]) -> 
             let path = format!("/torrents/{}", torrent.info_hash);
             client.delete(&path).await?;
         } else {
-            archive_offline(&ctx.data_dir, torrent)?;
+            delete_offline(&ctx.data_dir, torrent)?;
         }
         output::println(&format!(
-            "Removed {} (moved to torrents/archived/)",
+            "Removed {}",
             ctx.out.paint(&escape(&torrent.name), style::BOLD)
         ))?;
     }
@@ -238,30 +238,22 @@ fn resolve<'a>(torrents: &'a [Torrent], target: &str) -> anyhow::Result<&'a Torr
     }
 }
 
-/// Moves the file(s) of a torrent to `torrents/archived/` (no instance running).
-fn archive_offline(data: &DataDir, torrent: &Torrent) -> anyhow::Result<()> {
-    let archive = data.archive_dir();
-    std::fs::create_dir_all(&archive)
-        .with_context(|| format!("cannot create {}", archive.display()))?;
-    let mut moved = false;
+/// Deletes the file(s) of a torrent (no instance running).
+fn delete_offline(data: &DataDir, torrent: &Torrent) -> anyhow::Result<()> {
+    let mut deleted = false;
     for local in data.list_torrents()? {
         let matches = local
             .metainfo
             .as_ref()
             .is_ok_and(|m| m.info_hash() == torrent.info_hash);
-        let Some(name) = local.path.file_name().filter(|_| matches) else {
+        if !matches {
             continue;
-        };
-        let target = archive.join(name);
-        if target.exists() {
-            std::fs::remove_file(&target)
-                .with_context(|| format!("cannot replace {}", target.display()))?;
         }
-        std::fs::rename(&local.path, &target)
-            .with_context(|| format!("cannot move {}", local.path.display()))?;
-        moved = true;
+        std::fs::remove_file(&local.path)
+            .with_context(|| format!("cannot delete {}", local.path.display()))?;
+        deleted = true;
     }
-    if moved {
+    if deleted {
         Ok(())
     } else {
         Err(roal_core::Error::NotFound(format!("torrent {}", torrent.info_hash)).into())
