@@ -6,8 +6,11 @@
 //!
 //! ```text
 //! roal-desktop [--data-dir <dir>] [--quit] [--] [<file.torrent> | file:///…/x.torrent]...
+//! roal-desktop --help | --version
 //! ```
 //!
+//! - `--help` (`-h`) and `--version` (`-V`): print the usage or the version and exit, without
+//!   starting the app or reaching a running instance.
 //! - `--data-dir <dir>` (or `--data-dir=<dir>`): data directory, overrides `ROAL_DATA_DIR`
 //!   and the default location shared with the CLI (the `data` folder of a portable copy). Only
 //!   honoured by the first instance.
@@ -18,9 +21,41 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
+/// What `--help` prints.
+const USAGE: &str = "\
+Usage: roal-desktop [--data-dir <dir>] [--quit] [--] [<file.torrent>]...
+
+  --data-dir <dir>  Data directory (overrides ROAL_DATA_DIR and the default location)
+  --quit            Ask the running instance to quit
+  -h, --help        Print this help
+  -V, --version     Print the version
+
+.torrent files and file:// URLs are added to the library of the running instance.";
+
+/// A text printed instead of starting the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// `--help`.
+    Help,
+    /// `--version`.
+    Version,
+}
+
+impl Answer {
+    /// The text to print.
+    pub(crate) fn text(self) -> String {
+        match self {
+            Self::Help => USAGE.to_owned(),
+            Self::Version => format!("roal-desktop {}", env!("CARGO_PKG_VERSION")),
+        }
+    }
+}
+
 /// Parsed launch arguments (program name excluded).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct LaunchArgs {
+    /// `--help` or `--version` (the first one given).
+    pub(crate) answer: Option<Answer>,
     /// `--data-dir`, made absolute against the launch directory.
     pub(crate) data_dir: Option<PathBuf>,
     /// `--quit`.
@@ -51,6 +86,10 @@ impl LaunchArgs {
                 match text.as_ref() {
                     "--" => options_done = true,
                     "--quit" => parsed.quit = true,
+                    "--help" | "-h" => parsed.answer = parsed.answer.or(Some(Answer::Help)),
+                    "--version" | "-V" => {
+                        parsed.answer = parsed.answer.or(Some(Answer::Version));
+                    }
                     "--data-dir" => {
                         if let Some(dir) = args.next().filter(|d| !d.is_empty()) {
                             parsed.data_dir = Some(absolute(Path::new(&dir), cwd));
@@ -198,6 +237,20 @@ mod tests {
         );
         assert_eq!(parse(&["--data-dir"]).data_dir, None);
         assert_eq!(parse(&["--data-dir="]).data_dir, None);
+    }
+
+    #[test]
+    fn help_and_version_are_answered() {
+        assert_eq!(parse(&["--help"]).answer, Some(Answer::Help));
+        assert_eq!(parse(&["-h", "x.torrent"]).answer, Some(Answer::Help));
+        assert_eq!(parse(&["--version"]).answer, Some(Answer::Version));
+        assert_eq!(parse(&["-V", "--help"]).answer, Some(Answer::Version));
+        assert_eq!(parse(&["--", "--help"]).answer, None);
+        assert!(Answer::Help.text().starts_with("Usage: roal-desktop"));
+        assert_eq!(
+            Answer::Version.text(),
+            concat!("roal-desktop ", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]

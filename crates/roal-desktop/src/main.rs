@@ -3,7 +3,8 @@
 //!
 //! Start-up order:
 //!
-//! 1. parse the launch arguments ([`cli`]), pick the UI language ([`i18n`]), start logging;
+//! 1. parse the launch arguments ([`cli`]); `--help` and `--version` print and exit at once;
+//!    pick the UI language ([`i18n`]), start logging;
 //! 2. become the single instance, or hand the arguments to the running one and exit
 //!    ([`instance`]); `--quit` with no instance running exits at once;
 //! 3. start the toolkit, the engine and the window ([`ui`]).
@@ -30,10 +31,16 @@ mod settings_form;
 mod torrents;
 mod ui;
 
+use std::io::Write;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
     let args = cli::LaunchArgs::from_env();
+    if let Some(answer) = args.answer {
+        // Without a console (a release build started from the Windows shell) this goes nowhere.
+        let _ = writeln!(std::io::stdout(), "{}", answer.text());
+        return ExitCode::SUCCESS;
+    }
     i18n::init(i18n::Lang::detect());
     logging::init(paths::log_dir().as_deref());
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "ROAL desktop");

@@ -36,6 +36,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Desktop app, Windows: notifications are sent through Windows instead of a window drawn by the
+  app. An installed copy sends toasts, attributed to ROAL through the Start-menu shortcut of its
+  installer; a portable copy, which writes nothing outside its folder, uses the balloon of its
+  tray icon.
+- Desktop app, Linux: the "ROAL is still running" notification shown at the first close of the
+  window has the normal urgency, so that GNOME shows it instead of only filing it in its list.
+- Desktop app: `roal-desktop --help` and `--version` print the usage or the version and exit
+  instead of starting the app.
 - Desktop app, macOS: the delete (backspace) key removes the selected torrents.
 
 ## [0.3.0] - 2026-12-12
