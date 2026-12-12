@@ -1,0 +1,9 @@
+ROAL portable mode
+==================
+
+While this file sits next to the ROAL executable, ROAL keeps everything it
+writes in the "data" folder beside it (settings, torrents, logs) instead of
+your user profile. Move or copy the whole folder to take ROAL with you.
+
+To update, replace the executable and keep the "data" folder.
+Delete this file to use the per-user folders again.

@@ -13,6 +13,13 @@ use crate::profile::{self, ClientProfile, HeaderEnvironment};
 /// [`DataDir::default_location`]). Front-ends let an explicit `--data-dir` override it in turn.
 pub const DATA_DIR_ENV: &str = "ROAL_DATA_DIR";
 
+/// Name of the file that makes a copy of ROAL portable when it sits next to the executable (see
+/// [`DataDir::portable_root`]). Only its presence matters, not its content.
+pub const PORTABLE_MARKER: &str = "portable.txt";
+
+/// Name of the data directory of a portable copy, next to its executable.
+const PORTABLE_DATA_DIR: &str = "data";
+
 /// Name of the ROAL folder inside the platform configuration directory.
 const APP_DIR_NAME: &str = "roal";
 
@@ -44,15 +51,35 @@ impl DataDir {
     ///
     /// 1. `ROAL_DATA_DIR` ([`DATA_DIR_ENV`]) when set and not empty, made absolute against the
     ///    current directory;
-    /// 2. otherwise [`DataDir::platform_default`].
+    /// 2. otherwise [`DataDir::builtin_default`].
     ///
     /// `None` only when neither is available (no home directory).
     pub fn default_location() -> Option<PathBuf> {
         resolve_default_location(
             std::env::var_os(DATA_DIR_ENV),
             std::env::current_dir().ok().as_deref(),
-            Self::platform_default,
+            Self::builtin_default,
         )
+    }
+
+    /// The data directory of this copy of ROAL when nothing names one:
+    /// [`DataDir::portable_default`] for a portable copy, [`DataDir::platform_default`] otherwise.
+    pub fn builtin_default() -> Option<PathBuf> {
+        Self::portable_default().or_else(Self::platform_default)
+    }
+
+    /// The folder of a portable copy: the directory of the running executable when it holds a
+    /// file named [`PORTABLE_MARKER`], `None` otherwise. A portable copy keeps everything it
+    /// writes in that folder instead of the user's profile, so that the folder can be moved or
+    /// carried on a removable drive.
+    pub fn portable_root() -> Option<PathBuf> {
+        portable_root_of(&std::env::current_exe().ok()?)
+    }
+
+    /// `<portable folder>/data`, the data directory of a portable copy (see
+    /// [`DataDir::portable_root`]); `None` for a copy that is not portable.
+    pub fn portable_default() -> Option<PathBuf> {
+        Self::portable_root().map(|root| root.join(PORTABLE_DATA_DIR))
     }
 
     /// `<platform configuration directory>/roal`: `%APPDATA%\roal` on Windows,
@@ -175,11 +202,20 @@ impl DataDir {
     }
 }
 
-/// [`DataDir::default_location`] with its inputs made explicit (for tests).
+/// [`DataDir::portable_root`] for the executable at `exe`.
+fn portable_root_of(exe: &Path) -> Option<PathBuf> {
+    let dir = exe.parent()?;
+    dir.join(PORTABLE_MARKER)
+        .is_file()
+        .then(|| dir.to_path_buf())
+}
+
+/// [`DataDir::default_location`] with its inputs made explicit (for tests); `builtin` is the
+/// location used without `ROAL_DATA_DIR`.
 fn resolve_default_location(
     from_env: Option<OsString>,
     cwd: Option<&Path>,
-    platform: impl FnOnce() -> Option<PathBuf>,
+    builtin: impl FnOnce() -> Option<PathBuf>,
 ) -> Option<PathBuf> {
     match from_env.filter(|value| !value.is_empty()) {
         Some(dir) => {
@@ -189,7 +225,7 @@ fn resolve_default_location(
                 _ => dir,
             })
         }
-        None => platform(),
+        None => builtin(),
     }
 }
 
@@ -252,6 +288,26 @@ mod tests {
             assert!(platform.is_absolute());
             assert!(platform.ends_with(APP_DIR_NAME));
         }
+    }
+
+    #[test]
+    fn a_marker_next_to_the_executable_makes_the_copy_portable() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("roal-desktop.exe");
+        assert_eq!(portable_root_of(&exe), None, "no marker");
+
+        // A folder of that name is not a marker.
+        std::fs::create_dir(dir.path().join(PORTABLE_MARKER)).unwrap();
+        assert_eq!(portable_root_of(&exe), None);
+        std::fs::remove_dir(dir.path().join(PORTABLE_MARKER)).unwrap();
+
+        std::fs::write(dir.path().join(PORTABLE_MARKER), "").unwrap();
+        assert_eq!(portable_root_of(&exe), Some(dir.path().to_path_buf()));
+        assert_eq!(portable_root_of(Path::new("")), None, "no parent");
+
+        // The test executable has no marker next to it: the platform location applies.
+        assert_eq!(DataDir::portable_root(), None);
+        assert_eq!(DataDir::builtin_default(), DataDir::platform_default());
     }
 
     #[test]

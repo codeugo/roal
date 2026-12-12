@@ -7,9 +7,10 @@ name: Release
 #
 # - prepare: checks that the tag matches the workspace version; decides whether to publish.
 # - web: builds the SPA once; every build leg embeds that exact web/dist.
-# - build: per OS, the `roal` CLI archives and the desktop installers (one runner per OS, so
-#   dependencies are compiled once per platform). The desktop app is native (wxWidgets, built
-#   from source by wxdragon-sys) and packaged by cargo-packager (+ cargo-generate-rpm): no Node.
+# - build: per OS, the `roal` CLI archives, the desktop installers and the portable Windows
+#   archive (one runner per OS, so dependencies are compiled once per platform). The desktop
+#   app is native (wxWidgets, built from source by wxdragon-sys) and packaged by cargo-packager
+#   (+ cargo-generate-rpm): no Node.
 # - publish: SHA256SUMS, multi-arch container image (from the musl binaries, no QEMU), GitHub
 #   Release. Nothing is published unless every leg succeeded.
 #
@@ -247,6 +248,11 @@ jobs:
               "$exe" --data-dir "$RUNNER_TEMP/roal-check" init
               "$exe" --data-dir "$RUNNER_TEMP/roal-check" config show
               "$exe" --data-dir "$RUNNER_TEMP/roal-check" clients list >/dev/null
+              # Portable mode: with the marker next to it, the executable uses ./data.
+              mkdir -p "$RUNNER_TEMP/roal-portable"
+              cp "$exe" crates/roal-desktop/windows/portable.txt "$RUNNER_TEMP/roal-portable/"
+              (unset ROAL_DATA_DIR; "$RUNNER_TEMP/roal-portable/roal.exe" init)
+              test -f "$RUNNER_TEMP/roal-portable/data/config.json"
               ;;
           esac
 
@@ -405,6 +411,14 @@ jobs:
               if [ "$PRERELEASE" != true ]; then
                 take 'target/packages/*.msi' "$base-windows-x64.msi"
               fi
+              # Portable: the executable and the marker that makes it keep its data next to
+              # itself (crates/roal-core/src/data_dir.rs). The folder name carries no version,
+              # so that extracting a newer archive over an older one keeps the data folder.
+              mkdir -p staging/ROAL
+              cp target/x86_64-pc-windows-msvc/release/roal-desktop.exe LICENSE NOTICE \
+                crates/roal-desktop/windows/portable.txt staging/ROAL/
+              (cd staging && 7z a -tzip -bso0 -bsp0 "../dist/$base-windows-x64-portable.zip" ROAL)
+              7z l -ba "dist/$base-windows-x64-portable.zip"
               ;;
           esac
           ls -l dist
@@ -511,7 +525,7 @@ jobs:
           | Linux x86_64 / arm64 (static CLI) | \`roal-$VERSION-x86_64-unknown-linux-musl.tar.gz\`, \`roal-$VERSION-aarch64-unknown-linux-musl.tar.gz\` |
           | macOS Apple Silicon / Intel (CLI) | \`roal-$VERSION-aarch64-apple-darwin.tar.gz\`, \`roal-$VERSION-x86_64-apple-darwin.tar.gz\` |
           | Windows x64 (CLI) | \`roal-$VERSION-x86_64-pc-windows-msvc.zip\` |
-          | Desktop app, Windows | \`roal-desktop-$VERSION-windows-x64-setup.exe\` (per-user installer)$( [ "$PRERELEASE" = true ] || printf '%s' ", \`roal-desktop-$VERSION-windows-x64.msi\`" ) |
+          | Desktop app, Windows | \`roal-desktop-$VERSION-windows-x64-setup.exe\` (per-user installer)$( [ "$PRERELEASE" = true ] || printf '%s' ", \`roal-desktop-$VERSION-windows-x64.msi\`" ), \`roal-desktop-$VERSION-windows-x64-portable.zip\` (portable, no installation) |
           | Desktop app, macOS 11+ (universal) | \`roal-desktop-$VERSION-macos-universal.dmg\` |
           | Desktop app, Linux | \`.deb\`, \`.rpm\`, \`.AppImage\` |
           | Container (amd64, arm64) | \`docker pull $IMAGE:$VERSION\` |

@@ -15,7 +15,8 @@ const GLOBAL: &str = "Global options";
 const AFTER_HELP: &str = "\
 Data directory:
   Defaults to the platform configuration directory (~/.config/roal, %APPDATA%\\roal,
-  ~/Library/Application Support/roal), the same as the desktop app's.
+  ~/Library/Application Support/roal), the same as the desktop app's. A portable copy (a file
+  named portable.txt next to the executable) uses the `data` folder beside it instead.
   It is JOAL-compatible: `--data-dir /path/to/joal-conf` uses an existing JOAL setup as is.
 
 Management commands (status, start, stop, torrents, config) talk to the instance running on the

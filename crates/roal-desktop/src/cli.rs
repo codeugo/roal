@@ -9,7 +9,8 @@
 //! ```
 //!
 //! - `--data-dir <dir>` (or `--data-dir=<dir>`): data directory, overrides `ROAL_DATA_DIR`
-//!   and the default location shared with the CLI. Only honoured by the first instance.
+//!   and the default location shared with the CLI (the `data` folder of a portable copy). Only
+//!   honoured by the first instance.
 //! - `--quit`: asks the running instance to quit gracefully (no-op when none is running).
 //! - Positional arguments ending in `.torrent` (case-insensitive) are added to the library.
 //!   Other unknown flags are ignored: launchers add their own (macOS `-psn_…`, for instance).
@@ -78,8 +79,9 @@ impl LaunchArgs {
 }
 
 /// Picks the data directory: `--data-dir`, else `default` — in production
-/// [`roal_core::DataDir::default_location`] (`ROAL_DATA_DIR`, else the platform location the
-/// `roal` CLI uses too, so both front-ends share one library).
+/// [`roal_core::DataDir::default_location`] (`ROAL_DATA_DIR`, else the `data` folder of a
+/// portable copy, else the platform location; the `roal` CLI follows the same rule, so both
+/// front-ends share one library).
 pub(crate) fn resolve_data_dir(
     from_args: Option<PathBuf>,
     default: impl FnOnce() -> Option<PathBuf>,
@@ -113,10 +115,10 @@ fn absolute(path: &Path, cwd: &Path) -> PathBuf {
 }
 
 /// Arguments of the launch-at-login entry: `--data-dir <dir>` when this instance does not use
-/// the platform default data directory (because of `--data-dir` or `ROAL_DATA_DIR`), so that
-/// the app started at login seeds the same library.
-pub(crate) fn autostart_args(data_dir: &Path, platform_default: Option<&Path>) -> Vec<String> {
-    if Some(data_dir) == platform_default {
+/// `builtin_default`, the data directory it picks by itself (because of `--data-dir` or
+/// `ROAL_DATA_DIR`), so that the app started at login seeds the same library.
+pub(crate) fn autostart_args(data_dir: &Path, builtin_default: Option<&Path>) -> Vec<String> {
+    if Some(data_dir) == builtin_default {
         Vec::new()
     } else {
         vec![

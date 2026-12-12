@@ -1,6 +1,6 @@
 //! Launch at login, through the `auto-launch` crate: a `HKCU\…\Run` value on Windows, a
 //! `LaunchAgent` on macOS, an XDG autostart entry on Linux. The registration carries
-//! `--data-dir <dir>` when the app does not use the platform default data directory (see
+//! `--data-dir <dir>` when the app does not use the data directory it would pick by itself (see
 //! [`crate::cli::autostart_args`]), and is rewritten each time the option is turned on.
 
 use std::path::Path;
@@ -23,10 +23,8 @@ impl Autostart {
     pub(crate) fn new(data_dir: &Path) -> Self {
         let inner = match executable() {
             Some(path) => {
-                let args = cli::autostart_args(
-                    data_dir,
-                    roal_core::DataDir::platform_default().as_deref(),
-                );
+                let args =
+                    cli::autostart_args(data_dir, roal_core::DataDir::builtin_default().as_deref());
                 let mut builder = AutoLaunchBuilder::new();
                 builder
                     .set_app_name(NAME)

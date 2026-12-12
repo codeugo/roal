@@ -5,6 +5,17 @@ All notable changes to ROAL are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Portable mode: a copy of ROAL with a file named `portable.txt` next to its executable keeps
+  everything in a `data` folder beside it (configuration, torrents, and the desktop app's logs
+  and single-instance state) instead of the user's profile. `--data-dir` and `ROAL_DATA_DIR`
+  still take precedence for the data directory.
+- Desktop app, Windows: a portable archive (`roal-desktop-<version>-windows-x64-portable.zip`)
+  that runs without installation.
+
 ## [0.2.1] - 2026-12-11
 
 ### Changed
