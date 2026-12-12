@@ -8,15 +8,15 @@ members = ["crates/*"]
 default-members = ["crates/roal-core", "crates/roal-server", "crates/roal-cli"]
 
 [workspace.package]
-version = "0.3.0"
+version = "0.4.0"
 edition = "2024"
 # 1.89: the single-engine-per-data-directory lock uses `File::try_lock`.
 rust-version = "1.89"
 license = "Apache-2.0"
 
 [workspace.dependencies]
-roal-core = { path = "crates/roal-core", version = "0.3.0" }
-roal-server = { path = "crates/roal-server", version = "0.3.0" }
+roal-core = { path = "crates/roal-core", version = "0.4.0" }
+roal-server = { path = "crates/roal-server", version = "0.4.0" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
