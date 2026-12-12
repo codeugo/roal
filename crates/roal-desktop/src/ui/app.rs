@@ -195,13 +195,19 @@ fn bind_window_events(window: &MainWindow) {
     list.on_item_right_click(|_| {
         dispatch(|c| c.context_menu());
     });
-    list.on_key_down(|event| {
-        // Backspace removes too on macOS, where the Delete key is labelled "delete" but sends
-        // a backspace.
-        if cfg!(target_os = "macos") && event.get_key_code() == Some(8) {
-            on_command(ids::REMOVE);
-        }
-    });
+    // macOS: the key labelled "delete" sends a backspace, and removes like the Delete key of the
+    // other keyboards. Caught on its way up to the frame, whose only control is the list (the
+    // list's own key event carries no key code in wxdragon).
+    if cfg!(target_os = "macos") {
+        frame.on_char_hook(|data| {
+            if let WindowEventData::Keyboard(key) = &data
+                && key.get_key_code() == Some(WXK_BACK)
+            {
+                data.skip(false);
+                on_command(ids::REMOVE);
+            }
+        });
+    }
     FileDropTarget::builder(&list)
         .with_on_drop_files(|files, _, _| {
             let paths: Vec<PathBuf> = files.into_iter().map(PathBuf::from).collect();
