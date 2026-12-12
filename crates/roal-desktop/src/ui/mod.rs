@@ -56,6 +56,8 @@ fn start(
     let lang = i18n::lang();
     let _ = set_appearance(Appearance::System);
     wx.set_app_display_name("ROAL");
+    #[cfg(windows)]
+    dialogs::enable_toasts();
 
     let root = cli::resolve_data_dir(args.data_dir.clone(), DataDir::default_location)
         .ok_or_else(|| (s.cannot_start_title.to_owned(), s.no_data_dir.to_owned()))?;

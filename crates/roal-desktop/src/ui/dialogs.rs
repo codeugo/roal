@@ -120,8 +120,36 @@ pub(crate) fn about(parent: &Frame, data_dir: &str) {
     dialog.destroy();
 }
 
-/// A desktop notification, attached to the tray icon when there is one (a balloon on Windows).
-/// The returned object must be kept alive while the notification shows.
+/// Windows: makes [`notify`] send toasts, which Windows attributes to the application whose
+/// Start-menu shortcut carries our identifier. Only a shortcut created by an installer is used
+/// (per user for the setup program, per machine for the MSI), so that nothing is ever written
+/// outside the application's own folders; without one, and always for a portable copy,
+/// notifications stay balloons of the tray icon.
+#[cfg(windows)]
+pub(crate) fn enable_toasts() {
+    use std::path::PathBuf;
+
+    use crate::paths::IDENTIFIER;
+
+    if roal_core::DataDir::portable_default().is_some() {
+        return;
+    }
+    let enabled = ["APPDATA", "ProgramData"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|base| {
+            PathBuf::from(base).join(r"Microsoft\Windows\Start Menu\Programs\ROAL\ROAL.lnk")
+        })
+        .filter(|shortcut| shortcut.is_file())
+        .any(|shortcut| {
+            NotificationMessage::msw_use_toasts(&shortcut.to_string_lossy(), IDENTIFIER)
+        });
+    tracing::info!(enabled, "Windows toast notifications");
+}
+
+/// A notification of the system: a toast on Windows after [`enable_toasts`] and else a balloon
+/// of the tray icon, the notification centre on macOS, the desktop's notification service on
+/// Linux. The returned object must be kept alive while the notification shows.
 pub(crate) fn notify(
     parent: &Frame,
     tray: Option<&Tray>,
@@ -129,14 +157,31 @@ pub(crate) fn notify(
     message: &str,
     style: NotificationStyle,
 ) -> Option<NotificationMessage> {
+    // Linux: wxWidgets ties the urgency to the style, and desktops such as GNOME file a
+    // low-urgency notification (an information) in their list without showing it. An
+    // information is therefore sent with the normal urgency of a warning, the application icon
+    // replacing the warning sign.
+    let own_icon = (cfg!(target_os = "linux") && style == NotificationStyle::Information)
+        .then(icons::app_icon)
+        .flatten();
+    let style = if own_icon.is_some() {
+        NotificationStyle::Warning
+    } else {
+        style
+    };
     let notification = NotificationMessage::builder()
         .with_title(title)
         .with_message(message)
         .with_parent(parent)
         .with_style(style)
+        // The system's notifications: on Windows wxdragon defaults to a window of its own.
+        .with_generic(false)
         .build()
         .inspect_err(|error| tracing::warn!(?error, "cannot create a notification"))
         .ok()?;
+    if let Some(icon) = own_icon {
+        notification.set_icon_bundle(&BitmapBundle::from_bitmap(&icon));
+    }
     if let Some(tray) = tray {
         notification.use_taskbar_icon(tray.icon());
     }
