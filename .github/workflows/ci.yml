@@ -163,13 +163,16 @@ jobs:
         with:
           path: .wx
           key: ${{ steps.wx-key.outputs.key }}
-      # Without its C++ build, a wxdragon-sys build script that cargo still deems fresh (from
-      # rust-cache) would leave the link step without the wxWidgets libraries: make it run again.
+      # Without its C++ build, a wxdragon-sys that cargo still deems fresh (from rust-cache) would
+      # keep the wxWidgets it was built with, or leave the link step without its libraries: make
+      # its build script run again. Both layouts of cargo's build directory are covered:
+      # build/wxdragon-sys/<hash>/ (with its fingerprint), and the older build/wxdragon-sys-<hash>/
+      # next to .fingerprint/wxdragon-sys-<hash>/.
       - name: Rebuild wxWidgets if its cache is missing
         if: steps.wx-cache.outputs.cache-hit != 'true'
         run: |
           if [ -d target ]; then
-            find target -maxdepth 4 -type d \( -path '*/build/wxdragon-sys-*' -o -path '*/.fingerprint/wxdragon-sys-*' \) -prune -exec rm -rf {} +
+            find target -type d \( -path '*/build/wxdragon-sys' -o -path '*/build/wxdragon-sys-*' -o -path '*/.fingerprint/wxdragon-sys-*' \) -prune -exec rm -rf {} +
           fi
       - run: cargo clippy -p roal-desktop --all-targets --locked -- -D warnings
       - run: cargo test -p roal-desktop --locked
