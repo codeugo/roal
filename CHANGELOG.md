@@ -7,6 +7,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Desktop app, macOS: the toolbar shows the icons alone, on one line in the title bar, as the
+  system's own applications do; the names of the tools remain as tooltips.
+
 ### Added
 
 - Portable mode: a copy of ROAL with a file named `portable.txt` next to its executable keeps

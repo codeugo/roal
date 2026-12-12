@@ -423,8 +423,15 @@ fn menu_bar() -> MenuBar {
 /// windows; in light mode both already use the system colours.
 fn build_toolbar(frame: &Frame) -> Option<ToolBar> {
     let s = tr();
-    let style =
-        ToolBarStyle::Default | ToolBarStyle::Text | ToolBarStyle::Flat | ToolBarStyle::NoDivider;
+    let icons_only = ToolBarStyle::Default | ToolBarStyle::Flat | ToolBarStyle::NoDivider;
+    // On macOS the frame's toolbar is the system one, merged with the title bar: it shows the
+    // icons alone, as the system's own applications do (the names remain as tooltips). The
+    // toolbars of Windows and GTK name their tools under the icons.
+    let style = if cfg!(target_os = "macos") {
+        icons_only
+    } else {
+        icons_only | ToolBarStyle::Text
+    };
     let toolbar = frame.create_tool_bar(Some(style), -1)?;
     if cfg!(windows) && is_dark() {
         toolbar.set_background_color(SystemSettings::get_colour(SystemColour::Menu));
