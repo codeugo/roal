@@ -3,10 +3,22 @@
 
 import { addEach, ApiError } from './transport';
 import type { AddTorrentResult, ConnectionStatus, Transport } from './transport';
-import type { AnnounceEvent, Config, RoalEvent, Snapshot, StreamMessage, Torrent } from './types';
+import type {
+  AnnounceEvent,
+  AnnounceRecord,
+  Config,
+  RoalEvent,
+  Snapshot,
+  StreamMessage,
+  Torrent,
+} from './types';
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
+/** Announces report the upload in whole blocks, like the engine. */
+const BLOCK = 16 * 1024;
+/** Announces kept per torrent, like the engine. */
+const LOG_LEN = 50;
 
 const SEED: [string, number, string | null][] = [
   ['ubuntu-24.04.3-desktop-amd64.iso', 6.1 * GB, 'torrent.ubuntu.com'],
@@ -103,6 +115,8 @@ export class MockTransport implements Transport {
   #budget = 0;
   #ticksUntilRedraw = 0;
   #torrents: Torrent[] = [];
+  /** Announce log of each torrent, newest first. */
+  #logs = new Map<string, AnnounceRecord[]>();
   #listeners = new Set<(msg: StreamMessage) => void>();
   #timers: ReturnType<typeof setInterval>[] = [];
   #seq: number;
@@ -190,6 +204,7 @@ export class MockTransport implements Transport {
     const now = Date.now();
     const flaky = t.tracker?.startsWith('flaky') ?? false;
     const ok = flaky ? Math.random() < 0.08 : Math.random() < 0.96;
+    let outcome: AnnounceRecord['outcome'];
     if (ok) {
       t.seeders = Math.max(0, (t.seeders ?? randInt(20, 900)) + randInt(-12, 12));
       t.leechers =
@@ -199,17 +214,35 @@ export class MockTransport implements Transport {
       t.interval = flaky ? 900 : 1800;
       t.lastAnnounce = { at: iso(now), event, ok: true, error: null };
       t.consecutiveFailures = 0;
+      // The tracker counts us among the seeders; the list does not.
+      outcome = { status: 'success', interval: t.interval, seeders: t.seeders + 1, leechers: t.leechers };
     } else {
-      t.lastAnnounce = {
-        at: iso(now),
-        event,
-        ok: false,
-        error: flaky ? 'Connection timed out after 30 s' : 'Tracker returned HTTP 502 Bad Gateway',
-      };
+      const error = flaky ? 'Connection timed out after 30 s' : 'Tracker returned HTTP 502 Bad Gateway';
+      t.lastAnnounce = { at: iso(now), event, ok: false, error };
       t.consecutiveFailures += 1;
+      outcome = { status: 'failure', error };
     }
+    this.#log(t.infoHash, {
+      at: iso(now),
+      event,
+      tracker: `https://${t.tracker ?? 'tracker.example'}`,
+      uploaded: Math.floor(t.uploaded / BLOCK) * BLOCK,
+      durationMs: ok ? randInt(40, 400) : 30_000,
+      outcome,
+    });
     // Shortened intervals so the demo stays lively.
     t.nextAnnounceAt = t.active ? iso(now + (ok ? randInt(70, 420) : randInt(25, 60)) * 1000) : null;
+  }
+
+  /** Adds a record to a torrent's log, dropping the oldest beyond the engine's limit. */
+  #log(infoHash: string, record: AnnounceRecord): void {
+    this.#logs.set(infoHash, [record, ...(this.#logs.get(infoHash) ?? [])].slice(0, LOG_LEN));
+  }
+
+  /** Takes a torrent out of the list, with its log. */
+  #forget(t: Torrent): void {
+    this.#torrents = this.#torrents.filter((x) => x !== t);
+    this.#logs.delete(t.infoHash);
   }
 
   #activate(t: Torrent): void {
@@ -310,7 +343,7 @@ export class MockTransport implements Transport {
       if (target >= 0 && t.uploaded >= t.size * target) reason = 'ratioReached';
       else if (!this.#config.keepTorrentWithZeroLeechers && t.leechers === 0) reason = 'noLeechers';
       if (reason) {
-        this.#torrents = this.#torrents.filter((x) => x !== t);
+        this.#forget(t);
         this.#emit({ type: 'torrentRemoved', infoHash: t.infoHash, name: t.name, reason });
         this.#fillSlots(true);
       }
@@ -414,7 +447,7 @@ export class MockTransport implements Transport {
     await delay();
     const t = this.#torrents.find((x) => x.infoHash === infoHash);
     if (!t) throw new ApiError('not_found', 'unknown torrent', 404);
-    this.#torrents = this.#torrents.filter((x) => x !== t);
+    this.#forget(t);
     this.#emit({ type: 'torrentRemoved', infoHash, name: t.name, reason: 'deleted' });
     if (this.#seeding) this.#fillSlots(true);
   }
@@ -428,6 +461,14 @@ export class MockTransport implements Transport {
     if (t.active) this.#deactivate(t);
     this.#emit({ type: 'torrentUpdated', torrent: structuredClone(t) });
     if (this.#seeding) this.#fillSlots(true);
+  }
+
+  async announces(infoHash: string): Promise<AnnounceRecord[]> {
+    await delay();
+    if (!this.#torrents.some((x) => x.infoHash === infoHash)) {
+      throw new ApiError('not_found', 'unknown torrent', 404);
+    }
+    return structuredClone(this.#logs.get(infoHash) ?? []);
   }
 
   subscribe(

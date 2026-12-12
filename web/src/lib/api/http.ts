@@ -1,6 +1,6 @@
 import { addEach, ApiError, isErrorBody } from './transport';
 import type { AddTorrentResult, ConnectionStatus, Transport } from './transport';
-import type { Config, Snapshot, StreamMessage, Torrent } from './types';
+import type { AnnounceRecord, Config, Snapshot, StreamMessage, Torrent } from './types';
 
 /** Exponential backoff with ±20 % jitter: 0.5 s, 1 s, 2 s, 4 s … capped at 15 s. */
 export function backoffDelay(attempt: number, random: number = Math.random()): number {
@@ -118,6 +118,10 @@ export class HttpTransport implements Transport {
   setTorrentPaused(infoHash: string, paused: boolean): Promise<void> {
     const action = paused ? 'pause' : 'resume';
     return this.#request<void>('POST', `/torrents/${encodeURIComponent(infoHash)}/${action}`);
+  }
+
+  announces(infoHash: string): Promise<AnnounceRecord[]> {
+    return this.#request<AnnounceRecord[]>('GET', `/torrents/${encodeURIComponent(infoHash)}/announces`);
   }
 
   subscribe(

@@ -310,6 +310,7 @@ fn management_commands_need_an_instance() {
         &["start"],
         &["stop"],
         &["status", "--json"],
+        &["torrents", "log", "anything"],
     ] {
         let (code, stderr) = failure(&mut roal(dir.path(), command));
         assert_eq!(code, 3, "{command:?}");
@@ -335,7 +336,12 @@ fn desktop_owned_data_directory() {
     stdout(&mut roal(data, &["init"]));
     let lock = roal_core::InstanceLock::try_acquire(&roal_core::DataDir::new(data)).unwrap();
 
-    for command in [&["status"][..], &["start"], &["stop"]] {
+    for command in [
+        &["status"][..],
+        &["start"],
+        &["stop"],
+        &["torrents", "log", "x"],
+    ] {
         let (code, stderr) = failure(&mut roal(data, command));
         assert_eq!(code, 3, "{command:?}");
         assert!(stderr.contains("without a control endpoint"), "{stderr}");
@@ -612,6 +618,17 @@ fn live_instance_is_managed_through_its_control_endpoint() {
         json(&mut roal(&data, &["torrents", "list", "--json"]))[0]["paused"],
         false
     );
+    // Never seeded: nothing announced yet.
+    assert_eq!(
+        stdout(&mut roal(&data, &["torrents", "log", "live"])),
+        "No announces yet.\n"
+    );
+    assert_eq!(
+        json(&mut roal(&data, &["torrents", "log", "live", "--json"])),
+        Value::Array(vec![])
+    );
+    let (code, _) = failure(&mut roal(&data, &["torrents", "log", "nothing-like-this"]));
+    assert_eq!(code, 2);
     stdout(&mut roal(&data, &["torrents", "rm", "live"]));
     assert_eq!(
         json(&mut roal(&data, &["torrents", "list", "--json"])),

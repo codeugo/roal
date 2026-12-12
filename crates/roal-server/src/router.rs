@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri, he
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{delete, get, post};
-use roal_core::model::{Config, Snapshot, Torrent};
+use roal_core::model::{AnnounceRecord, Config, Snapshot, Torrent};
 use roal_core::text::Escaped;
 use roal_core::{EngineHandle, InfoHash, ParsedTorrent};
 use serde::Serialize;
@@ -94,6 +94,7 @@ pub(crate) fn build(
         .route("/torrents/{info_hash}", delete(remove_torrent))
         .route("/torrents/{info_hash}/pause", post(pause_torrent))
         .route("/torrents/{info_hash}/resume", post(resume_torrent))
+        .route("/torrents/{info_hash}/announces", get(get_announces))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             auth::require_token,
@@ -417,4 +418,15 @@ async fn resume_torrent(
         .resume_torrent(torrent_hash(&info_hash)?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn get_announces(
+    State(state): State<AppState>,
+    Path(info_hash): Path<String>,
+) -> Result<Json<Vec<AnnounceRecord>>, ApiError> {
+    let log = state
+        .engine()
+        .announce_log(torrent_hash(&info_hash)?)
+        .await?;
+    Ok(Json(log))
 }

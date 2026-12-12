@@ -345,12 +345,12 @@ impl MainWindow {
 }
 
 /// A list index for wxWidgets.
-fn to_item(index: usize) -> i64 {
+pub(super) fn to_item(index: usize) -> i64 {
     i64::try_from(index).unwrap_or(i64::MAX)
 }
 
 /// A column index for wxWidgets.
-fn to_column(index: usize) -> i32 {
+pub(super) fn to_column(index: usize) -> i32 {
     i32::try_from(index).unwrap_or(i32::MAX)
 }
 

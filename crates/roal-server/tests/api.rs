@@ -220,6 +220,10 @@ async fn rest_api_contract() {
             Method::POST,
             "/api/v1/torrents/c12fe1c06bba254a9dc9f519b335aa7c1367a88a/resume",
         ),
+        (
+            Method::GET,
+            "/api/v1/torrents/c12fe1c06bba254a9dc9f519b335aa7c1367a88a/announces",
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -459,6 +463,47 @@ async fn pausing_and_resuming_torrents() {
     let wrong_method = call(addr, Method::GET, &format!("/api/v1/torrents/{hash}/pause")).await;
     assert_eq!(wrong_method.status, StatusCode::METHOD_NOT_ALLOWED);
     drop(socket);
+    h.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn announce_log_route() {
+    // Seeding stays stopped: the log is empty (its content is tested in roal-core).
+    let h = Harness::start(|_| {}).await;
+    let addr = h.addr();
+    let bytes = torrent("logged", 1000);
+    assert_eq!(
+        upload(addr, "", &[("logged.torrent", &bytes)]).await.status,
+        StatusCode::CREATED
+    );
+    let hash = Metainfo::from_bytes(&bytes)
+        .unwrap()
+        .info_hash()
+        .to_string();
+    for path in [
+        format!("/api/v1/torrents/{hash}/announces"),
+        format!("/api/v1/torrents/{}/announces", hash.to_uppercase()),
+    ] {
+        let log = get(addr, &path, Some(TOKEN)).await;
+        assert_eq!(log.status, StatusCode::OK, "{path}");
+        assert_eq!(log.headers[header::CACHE_CONTROL], "no-store");
+        assert_eq!(log.json(), json!([]));
+    }
+    for path in [
+        "/api/v1/torrents/c12fe1c06bba254a9dc9f519b335aa7c1367a88a/announces",
+        "/api/v1/torrents/not-a-hash/announces",
+    ] {
+        let reply = get(addr, path, Some(TOKEN)).await;
+        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{path}");
+        assert_eq!(reply.error_code(), "not_found");
+    }
+    let wrong_method = call(
+        addr,
+        Method::POST,
+        &format!("/api/v1/torrents/{hash}/announces"),
+    )
+    .await;
+    assert_eq!(wrong_method.status, StatusCode::METHOD_NOT_ALLOWED);
     h.stop().await;
 }
 

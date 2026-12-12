@@ -30,10 +30,12 @@ use crate::settings_form::Form;
 
 use super::tray::{self, Tray};
 use super::window::{Commands, MainWindow};
-use super::{dialogs, ids, settings_dialog};
+use super::{announce_log_dialog, dialogs, ids, settings_dialog};
 
 /// Upper bound on a configuration change (the engine validates and saves it).
 const CONFIG_TIMEOUT: Duration = Duration::from_secs(10);
+/// Upper bound on reading an announce log (the dialog reads it every second).
+const LOG_TIMEOUT: Duration = Duration::from_millis(500);
 
 thread_local! {
     /// The controller, while the app runs.
@@ -62,12 +64,21 @@ pub(crate) enum Deferred {
     Settings,
     /// The About box.
     About,
+    /// The announce log of a torrent.
+    AnnounceLog {
+        /// The torrent.
+        info_hash: InfoHash,
+        /// Its name.
+        name: String,
+    },
     /// The list's context menu.
     ContextMenu {
         /// Whether Pause is enabled (a selected torrent is not paused).
         can_pause: bool,
         /// Whether Resume is enabled (a selected torrent is paused).
         can_resume: bool,
+        /// Whether Announce Log is enabled (one torrent is selected).
+        can_show_log: bool,
         /// Whether Remove is enabled.
         can_remove: bool,
     },
@@ -341,9 +352,11 @@ fn run(work: Deferred) {
             });
             modal(|| dialogs::about(&frame, &dir));
         }
+        Deferred::AnnounceLog { info_hash, name } => open_announce_log(&frame, info_hash, &name),
         Deferred::ContextMenu {
             can_pause,
             can_resume,
+            can_show_log,
             can_remove,
         } => {
             let s = tr();
@@ -351,12 +364,15 @@ fn run(work: Deferred) {
                 .append_item(ids::PAUSE, s.menu_pause, "")
                 .append_item(ids::RESUME, s.menu_resume, "")
                 .append_separator()
+                .append_item(ids::ANNOUNCE_LOG, s.menu_announce_log, "")
+                .append_separator()
                 .append_item(ids::REMOVE, s.menu_remove, s.tip_remove)
                 .append_separator()
                 .append_item(ids::OPEN_DATA_DIR, s.menu_open_data_dir, "")
                 .build();
             menu.enable_item(ids::PAUSE, can_pause);
             menu.enable_item(ids::RESUME, can_resume);
+            menu.enable_item(ids::ANNOUNCE_LOG, can_show_log);
             menu.enable_item(ids::REMOVE, can_remove);
             // Its commands reach the frame's menu handler, on Windows before `popup_menu`
             // returns: the controller must not be borrowed here, or they would be dropped.
@@ -470,6 +486,23 @@ fn open_settings(frame: &Frame) {
     modal(|| settings_dialog::show(frame, &form, &clients, apply));
 }
 
+/// The announce log of a torrent, read from the engine while it is open.
+fn open_announce_log(frame: &Frame, info_hash: InfoHash, name: &str) {
+    let Some((engine, runtime)) = CONTROLLER.with(|cell| {
+        let guard = cell.try_borrow().ok()?;
+        let c = guard.as_ref()?;
+        Some((c.bridge.engine().clone(), Rc::clone(&c.runtime)))
+    }) else {
+        return;
+    };
+    let fetch = move || {
+        runtime
+            .block_on(LOG_TIMEOUT, engine.announce_log(info_hash))
+            .and_then(Result::ok)
+    };
+    modal(|| announce_log_dialog::show(frame, name, fetch));
+}
+
 impl Controller {
     /// Applies a menu, toolbar or tray command.
     fn command(&mut self, id: Id) -> Vec<Deferred> {
@@ -489,6 +522,7 @@ impl Controller {
             ids::REMOVE => return self.confirm_remove(),
             ids::PAUSE => self.set_paused(true),
             ids::RESUME => self.set_paused(false),
+            ids::ANNOUNCE_LOG => return self.announce_log(),
             ids::SELECT_ALL => self.window.select_all(),
             ids::SETTINGS => return vec![Deferred::Settings],
             ids::ABOUT => return vec![Deferred::About],
@@ -655,6 +689,18 @@ impl Controller {
         }
     }
 
+    /// The announce log of the selected torrent, if exactly one is.
+    fn announce_log(&self) -> Vec<Deferred> {
+        let model = self.model.borrow();
+        match self.selection(&model)[..] {
+            [row] => vec![Deferred::AnnounceLog {
+                info_hash: row.info_hash,
+                name: row.name.clone(),
+            }],
+            _ => Vec::new(),
+        }
+    }
+
     fn add(&self, paths: Vec<PathBuf>) {
         if !paths.is_empty() && !self.quitting {
             self.bridge.send(Command::Add(paths));
@@ -692,6 +738,7 @@ impl Controller {
         vec![Deferred::ContextMenu {
             can_pause: selection.iter().any(|r| !r.paused),
             can_resume: selection.iter().any(|r| r.paused),
+            can_show_log: selection.len() == 1,
             can_remove: !selection.is_empty(),
         }]
     }

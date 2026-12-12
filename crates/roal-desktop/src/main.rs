@@ -13,6 +13,7 @@
 // Release builds are GUI programs on Windows: no console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod announce_log;
 mod autostart;
 mod bridge;
 mod cli;

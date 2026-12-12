@@ -18,7 +18,7 @@ use crate::data_dir::DataDir;
 use crate::error::{Error, Result};
 use crate::library;
 use crate::metainfo::{MAX_TORRENT_FILE_SIZE, Metainfo, ParsedTorrent};
-use crate::model::{Event, Snapshot, Torrent};
+use crate::model::{AnnounceRecord, Event, Snapshot, Torrent};
 use crate::profile::HeaderEnvironment;
 use crate::tracker::udp::{self, UdpSettings};
 use crate::tracker::{Announcer, TrackerClient, TrackerError, TransportSettings};
@@ -158,6 +158,7 @@ pub(crate) enum Command {
         paused: bool,
         reply: oneshot::Sender<Result<()>>,
     },
+    AnnounceLog(InfoHash, oneshot::Sender<Result<Vec<AnnounceRecord>>>),
     Shutdown(oneshot::Sender<Result<()>>),
 }
 
@@ -323,6 +324,15 @@ impl EngineHandle {
             reply,
         })
         .await?
+    }
+
+    /// The announce log of a torrent, newest first: its last
+    /// [`ANNOUNCE_LOG_LEN`](crate::model::ANNOUNCE_LOG_LEN) announces of this run of the engine
+    /// (the log is kept in memory only, and dropped when the torrent leaves the list). Fails with
+    /// `NotFound` for an unknown torrent.
+    pub async fn announce_log(&self, info_hash: InfoHash) -> Result<Vec<AnnounceRecord>> {
+        self.request(|reply| Command::AnnounceLog(info_hash, reply))
+            .await?
     }
 
     /// Graceful shutdown: stops seeding (with `stopped` announces) and terminates the engine.

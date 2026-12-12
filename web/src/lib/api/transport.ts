@@ -1,4 +1,12 @@
-import type { ApiErrorBody, Config, ErrorCode, Snapshot, StreamMessage, Torrent } from './types';
+import type {
+  AnnounceRecord,
+  ApiErrorBody,
+  Config,
+  ErrorCode,
+  Snapshot,
+  StreamMessage,
+  Torrent,
+} from './types';
 
 export type TransportKind = 'http' | 'mock';
 
@@ -76,6 +84,8 @@ export interface Transport {
   removeTorrent(infoHash: string): Promise<void>;
   /** Pauses (`true`) or resumes (`false`) a torrent; idempotent. */
   setTorrentPaused(infoHash: string, paused: boolean): Promise<void>;
+  /** The torrent's last announces, newest first. */
+  announces(infoHash: string): Promise<AnnounceRecord[]>;
 
   /**
    * Opens the event stream. The first message delivered is always a `snapshot`; another one

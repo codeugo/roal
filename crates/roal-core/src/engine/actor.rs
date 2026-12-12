@@ -1,6 +1,6 @@
 //! The engine actor: owns every piece of mutable state; nothing is shared behind locks.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -22,8 +22,8 @@ use crate::library::{self, DirChange, ScanCache, ScanOutcome, Watcher};
 use crate::lock::InstanceLock;
 use crate::metainfo::Metainfo;
 use crate::model::{
-    AnnounceEvent, ClientInfo, Event, LastAnnounce, NoticeLevel, RemovalReason, Snapshot, Torrent,
-    TorrentStats,
+    ANNOUNCE_LOG_LEN, AnnounceEvent, AnnounceOutcome, AnnounceRecord, ClientInfo, Event,
+    LastAnnounce, NoticeLevel, RemovalReason, Snapshot, Torrent, TorrentStats,
 };
 use crate::profile::{ClientProfile, Emulator, HeaderEnvironment};
 use crate::state::State;
@@ -50,6 +50,7 @@ enum Internal {
     Announced {
         meta: AnnounceMeta,
         result: Outcome,
+        exchange: Exchange,
     },
     /// The task `id` of a torrent's lane ended (see [`Lane`]).
     LaneIdle {
@@ -79,6 +80,34 @@ struct AnnounceMeta {
     /// The exact upload of the tracker session when the announce was sent (the request reports
     /// it in whole blocks, see [`bandwidth::reported_upload`]).
     uploaded: u64,
+}
+
+/// How an announce went on the wire, for the announce log.
+struct Exchange {
+    /// When it was sent.
+    at: Timestamp,
+    /// [`TrackerUrl::origin`] of the tracker.
+    tracker: String,
+    /// The `uploaded` value of the request.
+    uploaded: u64,
+    /// Round trip.
+    elapsed: Duration,
+}
+
+/// Sends an announce, timing it.
+async fn exchange(announcer: &dyn Announcer, request: AnnounceRequest) -> (Outcome, Exchange) {
+    let tracker = request.url.origin();
+    let uploaded = request.uploaded;
+    let at = Timestamp::now();
+    let sent = Instant::now();
+    let result = announcer.announce(request).await;
+    let exchange = Exchange {
+        at,
+        tracker,
+        uploaded,
+        elapsed: sent.elapsed(),
+    };
+    (result, exchange)
 }
 
 /// The latest announce task of a torrent.
@@ -136,8 +165,12 @@ impl StopJob {
             None => None,
         };
         for (request, meta) in self.acknowledged.into_iter().chain(unconfirmed) {
-            let result = announcer.announce(request).await;
-            let _ = internal.send(Internal::Announced { meta, result });
+            let (result, exchange) = exchange(announcer.as_ref(), request).await;
+            let _ = internal.send(Internal::Announced {
+                meta,
+                result,
+                exchange,
+            });
         }
     }
 }
@@ -194,6 +227,8 @@ struct Entry {
     /// Paused by the user: never picked for seeding (kept in `state.json`).
     paused: bool,
     s: SeedState,
+    /// The last announces, oldest first (in memory only).
+    log: VecDeque<AnnounceRecord>,
 }
 
 impl Entry {
@@ -215,6 +250,7 @@ impl Entry {
             seq,
             paused,
             s: SeedState::default(),
+            log: VecDeque::new(),
         }
     }
 
@@ -574,6 +610,14 @@ impl Actor {
                 reply,
             } => {
                 let _ = reply.send(self.set_paused(info_hash, paused));
+            }
+            Command::AnnounceLog(info_hash, reply) => {
+                let log = self
+                    .torrents
+                    .get(&info_hash)
+                    .map(|entry| entry.log.iter().rev().cloned().collect())
+                    .ok_or_else(|| Error::NotFound(format!("torrent {info_hash}")));
+                let _ = reply.send(log);
             }
             Command::Shutdown(reply) => {
                 self.shutdown_waiters.push(reply);
@@ -1311,13 +1355,17 @@ impl Actor {
         let task = tokio::spawn(async move {
             // If a `stopped` of an earlier activation is still being sent, let it land first.
             wait_previous(previous, None).await;
-            let result = {
+            let (result, exchange) = {
                 // The semaphore is never closed, so acquiring only fails if it were.
                 let _permit = semaphore.acquire_owned().await.ok();
-                announcer.announce(request).await
+                exchange(announcer.as_ref(), request).await
             };
             let _ = done.send(result.clone());
-            let _ = internal.send(Internal::Announced { meta, result });
+            let _ = internal.send(Internal::Announced {
+                meta,
+                result,
+                exchange,
+            });
             let _ = internal.send(Internal::LaneIdle {
                 info_hash: hash,
                 id,
@@ -1334,7 +1382,36 @@ impl Actor {
         );
     }
 
-    fn on_announced(&mut self, meta: AnnounceMeta, result: Result<AnnounceResponse, TrackerError>) {
+    /// Adds an announce to the log of its torrent, if still in the list (the oldest beyond
+    /// [`ANNOUNCE_LOG_LEN`] is dropped).
+    fn log_announce(&mut self, meta: &AnnounceMeta, result: &Outcome, exchange: Exchange) {
+        let Some(entry) = self.torrents.get_mut(&meta.info_hash) else {
+            return;
+        };
+        if entry.log.len() == ANNOUNCE_LOG_LEN {
+            entry.log.pop_front();
+        }
+        entry.log.push_back(AnnounceRecord {
+            at: exchange.at,
+            event: meta.event,
+            tracker: exchange.tracker,
+            uploaded: exchange.uploaded,
+            duration_ms: u64::try_from(exchange.elapsed.as_millis()).unwrap_or(u64::MAX),
+            outcome: match result {
+                Ok(response) => AnnounceOutcome::Success {
+                    interval: response.interval,
+                    seeders: response.complete,
+                    leechers: response.incomplete,
+                },
+                Err(error) => AnnounceOutcome::Failure {
+                    error: error.to_string(),
+                },
+            },
+        });
+    }
+
+    fn on_announced(&mut self, meta: AnnounceMeta, result: Outcome, exchange: Exchange) {
+        self.log_announce(&meta, &result, exchange);
         let now = Instant::now();
         let wall = Timestamp::now();
         let last = LastAnnounce {
@@ -1646,7 +1723,11 @@ impl Actor {
 
     fn on_internal(&mut self, message: Internal) {
         match message {
-            Internal::Announced { meta, result } => self.on_announced(meta, result),
+            Internal::Announced {
+                meta,
+                result,
+                exchange,
+            } => self.on_announced(meta, result, exchange),
             Internal::LaneIdle { info_hash, id } => {
                 if self.lanes.get(&info_hash).is_some_and(|lane| lane.id == id) {
                     self.lanes.remove(&info_hash);

@@ -15,6 +15,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stays in the list with the status "Paused", is never seeded and never removed by ROAL until it
   is resumed. Pauses survive restarts (kept in `state.json`); Start / Stop seeding keeps them.
   The torrent model of the API and the event stream gains `paused`.
+- Announce log: the engine keeps the last 50 announces of each torrent in memory (time, event,
+  tracker as scheme, host and port only, its answer or the error, the upload reported, the round
+  trip). Shown by "Announce Log…" in the list's right-click menu (desktop app, refreshed while
+  open; web UI), `roal torrents log <TORRENT> [--json]` and
+  `GET /api/v1/torrents/{infoHash}/announces` (newest first).
 
 ### Changed
 

@@ -24,8 +24,8 @@ data directory when there is one (found through <data-dir>/instance.json), and o
 the data directory directly. `--url` and `--token` (or `--token-file`) control a remote instance
 instead; ROAL_URL, ROAL_TOKEN and ROAL_TOKEN_FILE set them from the environment.
 While the desktop app runs on the data directory, `status`, `start`, `stop` and
-`torrents pause|resume` are not available (it has no control endpoint); `torrents add|remove` and
-`config` changes are picked up by it live.
+`torrents pause|resume|log` are not available (it has no control endpoint); `torrents add|remove`
+and `config` changes are picked up by it live.
 
 Exit status:
   0  success
@@ -111,7 +111,7 @@ pub(crate) enum Command {
     /// Stop (pause) seeding on the running instance; `stopped` announces are sent
     Stop(ConnectArgs),
 
-    /// List, add, remove, pause or resume torrents
+    /// List, add, remove, pause or resume torrents; show their announce log
     #[command(subcommand)]
     Torrents(TorrentsCommand),
 
@@ -322,6 +322,22 @@ pub(crate) enum TorrentsCommand {
         /// Info hash, or a unique prefix of a name or info hash
         #[arg(required = true, value_name = "TORRENT")]
         torrents: Vec<String>,
+        #[command(flatten)]
+        connect: ConnectArgs,
+    },
+    /// Show the last announces of a torrent, newest first
+    ///
+    /// The running instance keeps the last 50 announces of each torrent, in memory only: when it
+    /// was sent, the event, the tracker (scheme, host and port: never the path or query, where
+    /// private trackers put the passkey), its answer or the error, the upload reported and the
+    /// round trip.
+    Log {
+        /// Info hash, or a unique prefix of a name or info hash
+        #[arg(value_name = "TORRENT")]
+        torrent: String,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
         #[command(flatten)]
         connect: ConnectArgs,
     },

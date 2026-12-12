@@ -63,3 +63,32 @@ export function formatBytes(bytes: number, locale: Locale = 'en'): string {
 export function formatSpeed(bytesPerSecond: number, locale: Locale = 'en', trim = false): string {
   return scaled(bytesPerSecond, 1000, SI_SPEED[locale], locale, trim);
 }
+
+/** A tracker's announce interval: `30 min`, `1 h 30 min`, `45 s` (the same symbols in every language). */
+export function formatInterval(seconds: number): string {
+  const parts: string[] = [];
+  const h = Math.floor(seconds / 3600);
+  const min = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  if (h > 0) parts.push(`${h} h`);
+  if (min > 0) parts.push(`${min} min`);
+  if (s > 0 || parts.length === 0) parts.push(`${s} s`);
+  return parts.join(' ');
+}
+
+/** A round trip: `84 ms`, `30,000 ms` (`30 000 ms` in French). */
+export function formatMilliseconds(ms: number, locale: Locale = 'en'): string {
+  return `${nf(locale, 0).format(ms)} ms`;
+}
+
+const timeFormats = new Map<Locale, Intl.DateTimeFormat>();
+
+/** An RFC 3339 instant in local time, with the date: `12/12/26, 3:04:05 PM`, `12/12/2026 15:04:05`. */
+export function formatTime(at: string, locale: Locale = 'en'): string {
+  let fmt = timeFormats.get(locale);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat(locale, { dateStyle: 'short', timeStyle: 'medium' });
+    timeFormats.set(locale, fmt);
+  }
+  return fmt.format(new Date(at));
+}

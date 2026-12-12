@@ -47,6 +47,24 @@ export interface Torrent {
   consecutiveFailures: number;
 }
 
+/** What the tracker answered: its counts as sent (ROAL included), or the error. */
+export type AnnounceOutcome =
+  | { status: 'success'; interval: number; seeders: number; leechers: number }
+  | { status: 'failure'; error: string };
+
+/** One exchange with a tracker, from a torrent's announce log. */
+export interface AnnounceRecord {
+  /** When the announce was sent. */
+  at: string;
+  event: AnnounceEvent;
+  /** Scheme, host and port only: never the path or query (private trackers put a passkey there). */
+  tracker: string;
+  /** The upload reported (bytes, whole 16 KiB blocks). */
+  uploaded: number;
+  durationMs: number;
+  outcome: AnnounceOutcome;
+}
+
 export interface Snapshot {
   version: string;
   seeding: boolean;

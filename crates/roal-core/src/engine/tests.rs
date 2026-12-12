@@ -9,7 +9,7 @@ use tokio::sync::broadcast::error::TryRecvError;
 use super::*;
 use crate::metainfo::testing::torrent_bytes;
 use crate::model::AnnounceEvent::{None as Regular, Started, Stopped};
-use crate::model::{AnnounceEvent, RemovalReason};
+use crate::model::{ANNOUNCE_LOG_LEN, AnnounceEvent, AnnounceOutcome, RemovalReason};
 use crate::state::State;
 use crate::tracker::{AnnounceRequest, AnnounceResponse, BoxFuture};
 use crate::types::BytesPerSecond;
@@ -797,6 +797,97 @@ async fn paused_torrents_are_never_removed_by_the_engine() {
     let torrent = h.torrent(hash).await.unwrap();
     assert!(torrent.paused && !torrent.active);
     assert!(h.data.torrents_dir().join("lonely.torrent").exists());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Announce log
+// ---------------------------------------------------------------------------------------------
+
+#[tokio::test(start_paused = true)]
+async fn announce_log_records_each_exchange_without_secrets() {
+    const PRIVATE: &[&str] = &["https://t.example:8443/0123456789abcdef/announce?passkey=s3cret"];
+    let h = Harness::with(
+        &[("private", 1_000_000_000, PRIVATE)],
+        |_| {},
+        Box::new(|r: &AnnounceRequest| match r.event {
+            Regular => Some(Err(TrackerError::Failure("unregistered torrent".into()))),
+            _ => ok(11, 4, 1800),
+        }),
+        |s| s.delay = delay_for(Started, 2),
+    )
+    .await;
+    let hash = h.hashes[0];
+    assert_eq!(h.handle.announce_log(hash).await.unwrap(), Vec::new());
+    h.handle.start().await.unwrap();
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    tokio::time::sleep(Duration::from_secs(1800)).await;
+    settle().await;
+    h.handle.stop().await.unwrap();
+
+    // Newest first, each with the value the request reported.
+    let log = h.handle.announce_log(hash).await.unwrap();
+    let events: Vec<AnnounceEvent> = log.iter().map(|r| r.event).collect();
+    assert_eq!(events, [Stopped, Regular, Started]);
+    let reported: Vec<u64> = log.iter().rev().map(|r| r.uploaded).collect();
+    let sent: Vec<u64> = h.tracker.events_for(hash).iter().map(|e| e.1).collect();
+    assert_eq!(reported, sent);
+    assert!(reported[1] > 0 && reported[1].is_multiple_of(crate::bandwidth::BLOCK_SIZE));
+    assert!(log[0].at >= log[2].at);
+    let started = &log[2];
+    assert_eq!(started.duration_ms, 2000);
+    assert_eq!(
+        started.outcome,
+        AnnounceOutcome::Success {
+            interval: 1800,
+            seeders: 11,
+            leechers: 4,
+        }
+    );
+    assert_eq!(
+        log[1].outcome,
+        AnnounceOutcome::Failure {
+            error: "tracker error: unregistered torrent".into()
+        }
+    );
+    // The tracker without its path and query, where private trackers put the passkey.
+    assert!(log.iter().all(|r| r.tracker == "https://t.example:8443"));
+    let json = serde_json::to_string(&log).unwrap();
+    assert!(
+        !json.contains("s3cret") && !json.contains("0123456789abcdef"),
+        "{json}"
+    );
+
+    // Unknown torrents are reported; the log leaves with its torrent.
+    let unknown = InfoHash::new([0x42; 20]);
+    let missing = h.handle.announce_log(unknown).await.unwrap_err();
+    assert_eq!(missing.code(), crate::ErrorCode::NotFound);
+    h.handle.remove_torrent(hash).await.unwrap();
+    let gone = h.handle.announce_log(hash).await.unwrap_err();
+    assert_eq!(gone.code(), crate::ErrorCode::NotFound);
+}
+
+#[tokio::test(start_paused = true)]
+async fn announce_log_keeps_the_last_fifty() {
+    let h = Harness::new(
+        &[("busy", 1_000_000_000, TRACKER)],
+        |_| {},
+        Box::new(|_| ok(3, 3, 60)),
+    )
+    .await;
+    let hash = h.hashes[0];
+    h.handle.start().await.unwrap();
+    settle().await;
+    for _ in 0..60 {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        settle().await;
+    }
+    let sent = h.tracker.events_for(hash);
+    assert!(sent.len() > ANNOUNCE_LOG_LEN, "{}", sent.len());
+    let log = h.handle.announce_log(hash).await.unwrap();
+    assert_eq!(log.len(), ANNOUNCE_LOG_LEN);
+    // The oldest ones (the `started` among them) were dropped.
+    let kept: Vec<(AnnounceEvent, u64)> = log.iter().rev().map(|r| (r.event, r.uploaded)).collect();
+    assert_eq!(kept, sent[sent.len() - ANNOUNCE_LOG_LEN..]);
 }
 
 #[tokio::test(start_paused = true)]

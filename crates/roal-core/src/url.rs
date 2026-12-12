@@ -213,6 +213,12 @@ impl TrackerUrl {
         }
     }
 
+    /// `scheme://host`, with `:port` when the port is not the scheme default: the part of the URL
+    /// that never carries a secret (private trackers put passkeys in the path or the query).
+    pub(crate) fn origin(&self) -> String {
+        format!("{}://{}", self.scheme.as_str(), self.host_header())
+    }
+
     /// Resolves a `Location` header value against this URL (absolute, scheme-relative,
     /// absolute-path and relative-path references).
     pub(crate) fn join(&self, location: &str) -> Result<Self, UrlError> {
@@ -223,7 +229,7 @@ impl TrackerUrl {
         if let Some(rest) = location.strip_prefix("//") {
             return Self::parse(&format!("{}://{rest}", self.scheme.as_str()));
         }
-        let base = format!("{}://{}", self.scheme.as_str(), self.host_header());
+        let base = self.origin();
         if location.starts_with('/') {
             return Self::parse(&format!("{base}{location}"));
         }
@@ -260,12 +266,7 @@ impl TrackerUrl {
     /// that can leave the process (logs, events, errors) uses `Display`, which is redacted.
     #[cfg(test)]
     pub(crate) fn expose(&self) -> String {
-        format!(
-            "{}://{}{}",
-            self.scheme.as_str(),
-            self.host_header(),
-            self.target
-        )
+        format!("{}{}", self.origin(), self.target)
     }
 }
 
@@ -274,7 +275,7 @@ impl TrackerUrl {
 /// passkeys in the path or the query, and logs, events and error messages leave the process.
 impl fmt::Display for TrackerUrl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}://{}", self.scheme.as_str(), self.host_header())?;
+        f.write_str(&self.origin())?;
         let path = self.target.split('?').next().unwrap_or_default();
         let mut masked = false;
         for segment in path.split('/').skip(1) {
@@ -503,6 +504,20 @@ mod tests {
         let url = TrackerUrl::parse("http://t.example/k3y/announce?passkey=secret").unwrap();
         assert!(!format!("{url:?}").contains("secret"));
         assert!(!format!("{url:?}").contains("k3y"));
+    }
+
+    #[test]
+    fn origin_is_scheme_host_and_port_only() {
+        let origin = |text: &str| TrackerUrl::parse(text).unwrap().origin();
+        assert_eq!(
+            origin("https://T.example:8443/0123456789abcdef/announce?passkey=secret"),
+            "https://T.example:8443"
+        );
+        assert_eq!(origin("http://t.example:80/announce"), "http://t.example");
+        assert_eq!(
+            origin("udp://[2001:db8::1]:1337/announce"),
+            "udp://[2001:db8::1]:1337"
+        );
     }
 
     #[test]

@@ -4,6 +4,7 @@
 //! Engine messages reach the UI thread through [`sink`]: they are queued on a channel and a
 //! single `pump` is scheduled on the UI thread with `call_after` until it has drained them.
 
+mod announce_log_dialog;
 mod app;
 mod dialogs;
 mod icons;

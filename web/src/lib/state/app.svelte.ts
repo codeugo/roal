@@ -2,6 +2,7 @@ import {
   ApiError,
   createTransport,
   TOKEN_STORAGE_KEY,
+  type AnnounceRecord,
   type Config,
   type ConnectionStatus,
   type StreamMessage,
@@ -275,6 +276,16 @@ class AppStore {
         if (e.unauthorized) break;
         this.error(t(paused ? 'pause.failed' : 'resume.failed', { name, message: e.message }));
       }
+    }
+  }
+
+  /** The torrent's announce log, newest first; throws `ApiError` so the dialog can show it. */
+  async announces(infoHash: string): Promise<AnnounceRecord[]> {
+    if (!this.#transport) throw new ApiError('network', 'Not connected');
+    try {
+      return await this.#transport.announces(infoHash);
+    } catch (err) {
+      throw this.#fail(err);
     }
   }
 }

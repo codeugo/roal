@@ -4,6 +4,7 @@ export const fr: Record<MessageKey, string> = {
   'common.ok': 'OK',
   'common.cancel': 'Annuler',
   'common.dismiss': 'Fermer',
+  'common.close': 'Fermer',
 
   'conn.connecting': 'Connexion…',
   'conn.reconnecting': 'Reconnexion…',
@@ -46,6 +47,7 @@ export const fr: Record<MessageKey, string> = {
   'list.menu': 'Torrent',
   'list.menu.pause': 'Mettre en pause',
   'list.menu.resume': 'Reprendre',
+  'list.menu.log': 'Journal des annonces…',
   'list.menu.remove': 'Supprimer…',
   'list.drop': 'Déposez des fichiers .torrent pour les ajouter',
 
@@ -65,6 +67,20 @@ export const fr: Record<MessageKey, string> = {
   'remove.failed': 'Impossible de supprimer {name} : {message}',
   'pause.failed': 'Impossible de mettre {name} en pause : {message}',
   'resume.failed': 'Impossible de reprendre {name} : {message}',
+
+  'log.title': 'Journal des annonces de « {name} »',
+  'log.col.time': 'Heure',
+  'log.col.event': 'Événement',
+  'log.col.tracker': 'Tracker',
+  'log.col.result': 'Résultat',
+  'log.event.started': 'Démarrage',
+  'log.event.none': 'Régulière',
+  'log.event.stopped': 'Arrêt',
+  'log.event.completed': 'Terminé',
+  'log.success': '{seeders} seeders, {leechers} leechers, toutes les {interval} ({duration})',
+  'log.failure': '{error} ({duration})',
+  'log.empty': 'Aucune annonce pour l’instant.',
+  'log.failed': 'Impossible de charger le journal des annonces : {message}',
 
   'add.done.one': '{count} torrent ajouté',
   'add.done.other': '{count} torrents ajoutés',

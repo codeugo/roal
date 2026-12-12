@@ -26,9 +26,11 @@
     onRemove: () => void;
     /** Pauses (`true`) or resumes (`false`) the selection. */
     onSetPaused: (paused: boolean) => void;
+    /** Opens the announce log of the selected torrent. */
+    onShowLog: () => void;
   }
 
-  let { selection = $bindable(), dropping, onRemove, onSetPaused }: Props = $props();
+  let { selection = $bindable(), dropping, onRemove, onSetPaused, onShowLog }: Props = $props();
 
   const SORT_STORAGE = 'roal.sort';
   const VIRTUALIZE_ABOVE = 200;
@@ -230,6 +232,8 @@
   const selectedRows = $derived(ui.torrents.filter((r) => selection.selected.has(r.infoHash)));
   const canPause = $derived(selectedRows.some((r) => !r.paused));
   const canResume = $derived(selectedRows.some((r) => r.paused));
+  // The log is one torrent's.
+  const canShowLog = $derived(selectedRows.length === 1);
 
   function showMenu(x: number, y: number) {
     if (!menu) return;
@@ -409,6 +413,10 @@
     onclick={() => menuAction(() => onSetPaused(false))}
   >
     {t('list.menu.resume')}
+  </button>
+  <hr />
+  <button type="button" role="menuitem" disabled={!canShowLog} onclick={() => menuAction(onShowLog)}>
+    {t('list.menu.log')}
   </button>
   <hr />
   <button type="button" role="menuitem" onclick={() => menuAction(onRemove)}>{t('list.menu.remove')}</button>

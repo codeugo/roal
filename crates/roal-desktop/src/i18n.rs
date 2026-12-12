@@ -90,6 +90,7 @@ pub(crate) struct Strings {
     pub(crate) menu_remove: &'static str,
     pub(crate) menu_pause: &'static str,
     pub(crate) menu_resume: &'static str,
+    pub(crate) menu_announce_log: &'static str,
     pub(crate) menu_select_all: &'static str,
     pub(crate) menu_settings: &'static str,
     pub(crate) menu_about: &'static str,
@@ -142,6 +143,16 @@ pub(crate) struct Strings {
     pub(crate) cannot_save_settings: &'static str,
     pub(crate) no_data_dir: &'static str,
     pub(crate) about_description: &'static str,
+    // Announce log dialog.
+    pub(crate) log_col_time: &'static str,
+    pub(crate) log_col_event: &'static str,
+    pub(crate) log_col_tracker: &'static str,
+    pub(crate) log_col_result: &'static str,
+    pub(crate) event_started: &'static str,
+    pub(crate) event_regular: &'static str,
+    pub(crate) event_stopped: &'static str,
+    pub(crate) event_completed: &'static str,
+    pub(crate) close: &'static str,
     // Settings dialog.
     pub(crate) settings_title: &'static str,
     pub(crate) group_seeding: &'static str,
@@ -245,6 +256,37 @@ impl Strings {
             Lang::Fr => format!("Dossier de données : {dir}"),
         }
     }
+
+    /// Title of the announce log of a torrent.
+    pub(crate) fn log_title(&self, name: &str) -> String {
+        match self.lang {
+            Lang::En => format!("Announce Log — {name}"),
+            Lang::Fr => format!("Journal des annonces — {name}"),
+        }
+    }
+
+    /// Announce log: what the tracker answered, and the round trip.
+    pub(crate) fn announce_success(
+        &self,
+        seeders: u32,
+        leechers: u32,
+        interval: &str,
+        duration: &str,
+    ) -> String {
+        match self.lang {
+            Lang::En => {
+                format!("{seeders} seeders, {leechers} leechers, every {interval} ({duration})")
+            }
+            Lang::Fr => format!(
+                "{seeders} seeders, {leechers} leechers, toutes les {interval} ({duration})"
+            ),
+        }
+    }
+
+    /// Announce log: why the announce failed, and the round trip.
+    pub(crate) fn announce_failure(error: &str, duration: &str) -> String {
+        format!("{error} ({duration})")
+    }
 }
 
 const EN: Strings = Strings {
@@ -261,6 +303,7 @@ const EN: Strings = Strings {
     menu_remove: "&Remove\tDel",
     menu_pause: "&Pause",
     menu_resume: "Res&ume",
+    menu_announce_log: "Announce &Log…",
     menu_select_all: "Select &All\tCtrl+A",
     menu_settings: "&Settings…\tCtrl+,",
     menu_about: "&About ROAL",
@@ -308,6 +351,15 @@ const EN: Strings = Strings {
     cannot_save_settings: "Could not save the settings",
     no_data_dir: "Cannot determine the data folder of this system: start ROAL with --data-dir <folder> or set ROAL_DATA_DIR.",
     about_description: "Reports simulated upload to BitTorrent trackers.",
+    log_col_time: "Time",
+    log_col_event: "Event",
+    log_col_tracker: "Tracker",
+    log_col_result: "Result",
+    event_started: "Started",
+    event_regular: "Regular",
+    event_stopped: "Stopped",
+    event_completed: "Completed",
+    close: "Close",
     settings_title: "Settings",
     group_seeding: "Seeding",
     group_network: "Network",
@@ -355,6 +407,7 @@ const FR: Strings = Strings {
     menu_remove: "&Retirer\tDel",
     menu_pause: "&Mettre en pause",
     menu_resume: "Re&prendre",
+    menu_announce_log: "&Journal des annonces…",
     menu_select_all: "&Tout sélectionner\tCtrl+A",
     menu_settings: "&Paramètres…\tCtrl+,",
     menu_about: "À &propos de ROAL",
@@ -402,6 +455,15 @@ const FR: Strings = Strings {
     cannot_save_settings: "Impossible d’enregistrer les paramètres",
     no_data_dir: "Impossible de déterminer le dossier de données de ce système : lancez ROAL avec --data-dir <dossier> ou définissez ROAL_DATA_DIR.",
     about_description: "Signale un envoi simulé aux trackers BitTorrent.",
+    log_col_time: "Heure",
+    log_col_event: "Événement",
+    log_col_tracker: "Tracker",
+    log_col_result: "Résultat",
+    event_started: "Démarrage",
+    event_regular: "Régulière",
+    event_stopped: "Arrêt",
+    event_completed: "Terminé",
+    close: "Fermer",
     settings_title: "Paramètres",
     group_seeding: "Partage",
     group_network: "Réseau",
@@ -462,6 +524,7 @@ mod tests {
             (en.menu_remove, fr.menu_remove),
             (en.menu_pause, fr.menu_pause),
             (en.menu_resume, fr.menu_resume),
+            (en.menu_announce_log, fr.menu_announce_log),
         ] {
             assert_ne!(a, b);
             assert_eq!(
@@ -494,6 +557,8 @@ mod tests {
         );
         assert!(en.tray_tooltip(false, "").contains("not seeding"));
         assert!(fr.tray_tooltip(true, "1,0 ko/s").contains("1,0 ko/s"));
+        assert_eq!(en.log_title("a.iso"), "Announce Log — a.iso");
+        assert_eq!(fr.log_title("a.iso"), "Journal des annonces — a.iso");
     }
 
     #[test]

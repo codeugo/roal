@@ -8,10 +8,12 @@
   import StatusBar from './lib/components/StatusBar.svelte';
   import SettingsDialog from './lib/components/SettingsDialog.svelte';
   import ConfirmRemove from './lib/components/ConfirmRemove.svelte';
+  import AnnounceLog from './lib/components/AnnounceLog.svelte';
 
   let selection = $state.raw<Selection>(EMPTY_SELECTION);
   let settingsOpen = $state(false);
   let pendingRemoval = $state.raw<{ infoHash: string; name: string }[]>([]);
+  let logTarget = $state.raw<{ infoHash: string; name: string } | null>(null);
   let fileInput = $state<HTMLInputElement>();
   let dropping = $state(false);
   let slow = $state(false);
@@ -23,10 +25,11 @@
     app.connection.retryAt ? Math.max(0, Math.ceil((app.connection.retryAt - app.now) / 1000)) : 0,
   );
 
-  // Forget the selection of torrents that are gone.
+  // Forget the selection of torrents that are gone, and close the log of one that is.
   $effect(() => {
     const present = new Set(app.ui.torrents.map((tr) => tr.infoHash));
     selection = prune(selection, present);
+    if (logTarget && !present.has(logTarget.infoHash)) logTarget = null;
   });
 
   // "Still trying…" hint if the first snapshot takes long.
@@ -51,6 +54,11 @@
     );
   }
 
+  function showLog() {
+    const [only] = selected;
+    if (selected.length === 1 && only) logTarget = { infoHash: only.infoHash, name: only.name };
+  }
+
   async function confirmRemove() {
     const targets = pendingRemoval;
     pendingRemoval = [];
@@ -72,7 +80,7 @@
   }
 
   function canDrop(): boolean {
-    return ready && !settingsOpen && pendingRemoval.length === 0;
+    return ready && !settingsOpen && pendingRemoval.length === 0 && !logTarget;
   }
 
   function onDragEnter(e: DragEvent) {
@@ -135,12 +143,19 @@
       </div>
     {/if}
 
-    <TorrentTable bind:selection {dropping} onRemove={askRemove} onSetPaused={setPaused} />
+    <TorrentTable
+      bind:selection
+      {dropping}
+      onRemove={askRemove}
+      onSetPaused={setPaused}
+      onShowLog={showLog}
+    />
     <StatusBar {dropping} />
   </div>
 
   <SettingsDialog open={settingsOpen} onClose={() => (settingsOpen = false)} />
   <ConfirmRemove targets={pendingRemoval} onConfirm={confirmRemove} onClose={() => (pendingRemoval = [])} />
+  <AnnounceLog target={logTarget} onClose={() => (logTarget = null)} />
   <input
     bind:this={fileInput}
     class="sr-only"

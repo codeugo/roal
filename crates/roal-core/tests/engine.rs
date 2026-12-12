@@ -7,7 +7,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use roal_core::model::{AnnounceEvent, Event, RemovalReason};
+use roal_core::model::{AnnounceEvent, AnnounceOutcome, Event, RemovalReason};
 use roal_core::{Config, DataDir, Engine, EngineOptions, HeaderEnvironment, InfoHash, Metainfo};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
@@ -254,6 +254,28 @@ async fn full_engine_against_mock_trackers() {
         .unwrap();
     assert_eq!((http_view.seeders, http_view.leechers), (Some(4), Some(3)));
     assert_eq!(http_view.tracker.as_deref(), Some("127.0.0.1"));
+
+    // Each torrent's announce log, newest first: what the tracker answered, as it counted.
+    for (hash, origin) in [
+        (http_hash, format!("http://127.0.0.1:{http}")),
+        (udp_hash, format!("udp://127.0.0.1:{udp}")),
+    ] {
+        let records = engine.announce_log(hash).await.unwrap();
+        assert_eq!(records.last().unwrap().event, AnnounceEvent::Started);
+        assert!(records.windows(2).all(|w| w[0].at >= w[1].at));
+        for record in &records {
+            assert_eq!(record.tracker, origin);
+            assert_eq!(
+                record.outcome,
+                AnnounceOutcome::Success {
+                    interval: 1,
+                    seeders: 5,
+                    leechers: 3
+                }
+            );
+            assert!(record.uploaded.is_multiple_of(16_384));
+        }
+    }
 
     // The watcher picks up a new file, which takes the free slot...
     let dropped = torrent(

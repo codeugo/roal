@@ -1,4 +1,4 @@
-//! Display formatting of speeds, sizes and peer counts, as in the web UI: SI units
+//! Display formatting of speeds, sizes, peer counts and durations, as in the web UI: SI units
 //! (1 kB = 1000 B), three significant digits, the language's decimal separator and unit names
 //! (`kB/s` in English, `ko/s` in French).
 
@@ -49,6 +49,40 @@ fn count(value: Option<u32>) -> String {
     value.map_or_else(|| "–".to_owned(), |n| n.to_string())
 }
 
+/// A tracker's announce interval: `30 min`, `1 h 30 min`, `45 s` (the same symbols in both
+/// languages).
+pub(crate) fn interval(seconds: u32) -> String {
+    let (h, min, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+    let mut parts = Vec::new();
+    if h > 0 {
+        parts.push(format!("{h} h"));
+    }
+    if min > 0 {
+        parts.push(format!("{min} min"));
+    }
+    if s > 0 || parts.is_empty() {
+        parts.push(format!("{s} s"));
+    }
+    parts.join(" ")
+}
+
+/// A round trip: `84 ms`, `30,000 ms` (`30 000 ms` in French, with a narrow no-break space).
+pub(crate) fn milliseconds(ms: u64, lang: Lang) -> String {
+    let separator = match lang {
+        Lang::En => ',',
+        Lang::Fr => '\u{202f}',
+    };
+    let digits = ms.to_string();
+    let mut grouped = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(separator);
+        }
+        grouped.push(digit);
+    }
+    format!("{grouped} ms")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,5 +122,23 @@ mod tests {
         assert_eq!(peers(Some(12), Some(3)), "12 / 3");
         assert_eq!(peers(Some(0), None), "0 / –");
         assert_eq!(peers(None, None), "");
+    }
+
+    #[test]
+    fn intervals() {
+        assert_eq!(interval(0), "0 s");
+        assert_eq!(interval(45), "45 s");
+        assert_eq!(interval(1800), "30 min");
+        assert_eq!(interval(5400), "1 h 30 min");
+        assert_eq!(interval(3605), "1 h 5 s");
+    }
+
+    #[test]
+    fn round_trips() {
+        assert_eq!(milliseconds(0, Lang::En), "0 ms");
+        assert_eq!(milliseconds(84, Lang::En), "84 ms");
+        assert_eq!(milliseconds(1000, Lang::En), "1,000 ms");
+        assert_eq!(milliseconds(30_000, Lang::Fr), "30\u{202f}000 ms");
+        assert_eq!(milliseconds(1_234_567, Lang::En), "1,234,567 ms");
     }
 }

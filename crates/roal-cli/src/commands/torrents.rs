@@ -1,12 +1,12 @@
 //! `roal torrents list|add|remove|pause|resume`: through the running instance, or on the data
-//! directory.
+//! directory; `roal torrents log`: through the running instance.
 
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
 use roal_core::metainfo::MAX_TORRENT_FILE_SIZE;
-use roal_core::model::Torrent;
+use roal_core::model::{AnnounceEvent, AnnounceOutcome, AnnounceRecord, Torrent};
 use roal_core::text::escape;
 use roal_core::{DataDir, InfoHash, Metainfo, Timestamp};
 
@@ -14,7 +14,7 @@ use crate::cli::TorrentsCommand;
 use crate::client::ApiClient;
 use crate::context::Ctx;
 use crate::error::Failure;
-use crate::output::{self, style};
+use crate::output::{self, Align, Cell, Painter, Table, style};
 
 pub(crate) async fn run(ctx: &Ctx, command: TorrentsCommand) -> anyhow::Result<()> {
     match command {
@@ -66,7 +66,76 @@ pub(crate) async fn run(ctx: &Ctx, command: TorrentsCommand) -> anyhow::Result<(
             let instance = ctx.instance(&connect).await?;
             set_paused(ctx, instance.as_ref(), &torrents, false).await
         }
+        TorrentsCommand::Log {
+            torrent,
+            json,
+            connect,
+        } => {
+            let client = ctx.require_instance(&connect).await?;
+            show_log(ctx, &client, &torrent, json).await
+        }
     }
+}
+
+/// Prints the announce log of a torrent (newest first).
+async fn show_log(ctx: &Ctx, client: &ApiClient, target: &str, json: bool) -> anyhow::Result<()> {
+    let torrents: Vec<Torrent> = client.get("/torrents").await?;
+    let torrent = resolve(&torrents, target)?;
+    let log: Vec<AnnounceRecord> = client
+        .get(&format!("/torrents/{}/announces", torrent.info_hash))
+        .await?;
+    if json {
+        return output::print_json(&log);
+    }
+    if log.is_empty() {
+        output::println("No announces yet.")?;
+        return Ok(());
+    }
+    output::print(&announce_table(&log, ctx.out, output::terminal_width()))?;
+    Ok(())
+}
+
+/// The announce log of a torrent, in the order given.
+fn announce_table(log: &[AnnounceRecord], painter: Painter, width: Option<usize>) -> String {
+    let mut table = Table::new(&[
+        ("TIME", Align::Left),
+        ("EVENT", Align::Left),
+        ("TRACKER", Align::Left),
+        ("RESULT", Align::Left),
+        ("UPLOADED", Align::Right),
+        ("DURATION", Align::Right),
+    ])
+    .flexible(3);
+    for record in log {
+        let event = match record.event {
+            AnnounceEvent::Started => "started",
+            AnnounceEvent::None => "regular",
+            AnnounceEvent::Stopped => "stopped",
+            AnnounceEvent::Completed => "completed",
+        };
+        let result = match &record.outcome {
+            AnnounceOutcome::Success {
+                interval,
+                seeders,
+                leechers,
+            } => Cell::new(format!(
+                "{seeders} seeders, {leechers} leechers, every {}",
+                output::duration(u64::from(*interval))
+            )),
+            AnnounceOutcome::Failure { error } => {
+                Cell::styled(escape(error).into_owned(), style::BAD)
+            }
+        };
+        table.push(vec![
+            Cell::new(record.at.to_string()),
+            Cell::new(event),
+            Cell::new(escape(&record.tracker).into_owned()),
+            result,
+            Cell::new(output::bytes(record.uploaded)),
+            Cell::new(format!("{} ms", record.duration_ms)),
+        ]);
+    }
+    table.render(painter, width)
 }
 
 /// After an offline change: tells that the engine running without control endpoint (the
@@ -355,5 +424,55 @@ mod tests {
         let ambiguous = resolve(&torrents, "ubuntu").unwrap_err().to_string();
         assert!(ambiguous.contains("matches 2 torrents"), "{ambiguous}");
         assert!(resolve(&torrents, "fedora").is_err());
+    }
+
+    #[test]
+    fn renders_the_announce_log() {
+        let record = |event, outcome| AnnounceRecord {
+            at: Timestamp::from_unix_seconds(1_765_548_000),
+            event,
+            tracker: "https://t.example:8443".into(),
+            uploaded: 1_572_864,
+            duration_ms: 84,
+            outcome,
+        };
+        let log = [
+            record(
+                AnnounceEvent::None,
+                AnnounceOutcome::Failure {
+                    error: "tracker error: unregistered\x1b[2J".into(),
+                },
+            ),
+            record(
+                AnnounceEvent::Started,
+                AnnounceOutcome::Success {
+                    interval: 1800,
+                    seeders: 11,
+                    leechers: 4,
+                },
+            ),
+        ];
+        let text = announce_table(
+            &log,
+            Painter::stdout(crate::cli::ColorMode::Never),
+            Some(200),
+        );
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(lines[0].starts_with("TIME"), "{text}");
+        assert!(lines[1].contains(" regular "), "{text}");
+        assert!(lines[1].contains("unregistered\\u{1b}[2J"), "{text}");
+        assert!(lines[2].contains(" started "), "{text}");
+        assert!(
+            lines[2].contains("11 seeders, 4 leechers, every 30m 0s"),
+            "{text}"
+        );
+        for line in &lines[1..] {
+            assert!(line.starts_with("2025-12-12T14:00:00Z"), "{text}");
+            assert!(line.contains("https://t.example:8443"), "{text}");
+            assert!(
+                line.contains("1.5 MiB") && line.ends_with("84 ms"),
+                "{text}"
+            );
+        }
     }
 }

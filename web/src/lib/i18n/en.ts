@@ -5,6 +5,7 @@ export const en = {
   'common.ok': 'OK',
   'common.cancel': 'Cancel',
   'common.dismiss': 'Dismiss',
+  'common.close': 'Close',
 
   'conn.connecting': 'Connecting…',
   'conn.reconnecting': 'Reconnecting…',
@@ -46,6 +47,7 @@ export const en = {
   'list.menu': 'Torrent',
   'list.menu.pause': 'Pause',
   'list.menu.resume': 'Resume',
+  'list.menu.log': 'Announce log…',
   'list.menu.remove': 'Remove…',
   'list.drop': 'Drop .torrent files to add them',
 
@@ -65,6 +67,20 @@ export const en = {
   'remove.failed': 'Could not remove {name}: {message}',
   'pause.failed': 'Could not pause {name}: {message}',
   'resume.failed': 'Could not resume {name}: {message}',
+
+  'log.title': 'Announce log of “{name}”',
+  'log.col.time': 'Time',
+  'log.col.event': 'Event',
+  'log.col.tracker': 'Tracker',
+  'log.col.result': 'Result',
+  'log.event.started': 'Started',
+  'log.event.none': 'Regular',
+  'log.event.stopped': 'Stopped',
+  'log.event.completed': 'Completed',
+  'log.success': '{seeders} seeders, {leechers} leechers, every {interval} ({duration})',
+  'log.failure': '{error} ({duration})',
+  'log.empty': 'No announces yet.',
+  'log.failed': 'Could not load the announce log: {message}',
 
   'add.done.one': '{count} torrent added',
   'add.done.other': '{count} torrents added',

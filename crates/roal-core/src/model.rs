@@ -129,6 +129,49 @@ impl AnnounceEvent {
     }
 }
 
+/// One announce of a torrent's announce log (`GET /torrents/{infoHash}/announces`): the engine
+/// keeps the last [`ANNOUNCE_LOG_LEN`] of each torrent in memory.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnounceRecord {
+    /// When the announce was sent.
+    pub at: Timestamp,
+    /// The event that was sent.
+    pub event: AnnounceEvent,
+    /// The tracker as `scheme://host[:port]`, never its path or query (private trackers put
+    /// passkeys there).
+    pub tracker: String,
+    /// The `uploaded` value that was reported (whole 16 KiB blocks).
+    pub uploaded: u64,
+    /// Round trip, in milliseconds.
+    pub duration_ms: u64,
+    /// What the tracker answered.
+    pub outcome: AnnounceOutcome,
+}
+
+/// Announces kept per torrent in its announce log.
+pub const ANNOUNCE_LOG_LEN: usize = 50;
+
+/// What a tracker answered to an announce.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum AnnounceOutcome {
+    /// The tracker accepted the announce.
+    Success {
+        /// Seconds until the next regular announce.
+        interval: u32,
+        /// Seeders counted by the tracker (ROAL included once registered).
+        seeders: u32,
+        /// Leechers counted by the tracker.
+        leechers: u32,
+    },
+    /// The announce failed.
+    Failure {
+        /// Why, as shown in the torrent list and the logs.
+        error: String,
+    },
+}
+
 /// Why a torrent left the torrent list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -488,6 +531,36 @@ mod tests {
                 json!({ "type": "notice", "level": text, "message": "m" }),
             );
         }
+    }
+
+    #[test]
+    fn announce_record_snapshots() {
+        let record = AnnounceRecord {
+            at: at(),
+            event: AnnounceEvent::Started,
+            tracker: "https://tracker.example.org:8443".into(),
+            uploaded: 32_768,
+            duration_ms: 84,
+            outcome: AnnounceOutcome::Success {
+                interval: 1800,
+                seeders: 121,
+                leechers: 14,
+            },
+        };
+        assert_json(
+            &record,
+            json!({
+                "at": "2026-12-09T10:00:00Z", "event": "started",
+                "tracker": "https://tracker.example.org:8443", "uploaded": 32_768, "durationMs": 84,
+                "outcome": { "status": "success", "interval": 1800, "seeders": 121, "leechers": 14 }
+            }),
+        );
+        assert_json(
+            &AnnounceOutcome::Failure {
+                error: "tracker answered HTTP 502".into(),
+            },
+            json!({ "status": "failure", "error": "tracker answered HTTP 502" }),
+        );
     }
 
     #[test]
