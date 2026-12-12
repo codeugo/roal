@@ -387,9 +387,10 @@ fn exit() {
         return;
     };
     controller.timer.stop();
-    // Now, while the toolkit runs: on Linux a notification owns a popup window (wxWidgets'
-    // generic implementation), which wxWidgets deletes with the other top-level windows when
-    // the event loop ends; destroying the notification after that touches a freed window.
+    // Now, while the toolkit runs: a notification of wxWidgets' generic implementation (its
+    // fallback on Linux when libnotify is not available) owns a popup window, which wxWidgets
+    // deletes with the other top-level windows when the event loop ends; destroying the
+    // notification after that touches a freed window.
     controller.notification = None;
     controller.remove_tray();
     controller.window.frame.destroy();

@@ -140,9 +140,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential cmake ninja-build pkg-config clang libclang-dev libssl-dev \
-            libgtk-3-dev libayatana-appindicator3-dev libxtst-dev libsm-dev libxkbcommon-dev \
-            libwayland-dev libgl-dev libegl-dev libpng-dev libjpeg-dev libtiff-dev libexpat1-dev \
-            zlib1g-dev
+            libgtk-3-dev libayatana-appindicator3-dev libnotify-dev libxtst-dev libsm-dev \
+            libxkbcommon-dev libwayland-dev libgl-dev libegl-dev libpng-dev libjpeg-dev \
+            libtiff-dev libexpat1-dev zlib1g-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -155,8 +155,9 @@ jobs:
         run: |
           version=$(awk '$0 == "name = \"wxdragon-sys\"" { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
           # The cached CMake build directories embed the absolute workspace path, which
-          # contains the repository name: keep it in the key.
-          echo "key=wx-$RUNNER_OS-debug-${GITHUB_REPOSITORY##*/}-$version" >> "$GITHUB_OUTPUT"
+          # contains the repository name: keep it in the key. So does the set of system
+          # libraries wxWidgets was configured against (libnotify, for desktop notifications).
+          echo "key=wx-$RUNNER_OS-debug-${GITHUB_REPOSITORY##*/}-$version-libnotify" >> "$GITHUB_OUTPUT"
       - id: wx-cache
         uses: actions/cache/restore@v6
         with:

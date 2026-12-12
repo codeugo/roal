@@ -13,6 +13,9 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   file from the data directory instead of moving it to `torrents/archived/`. ROAL still archives
   the torrents it removes itself: ratio target reached, no leechers, repeated announce failures,
   invalid files.
+- Desktop app, Linux: notifications are sent through the desktop's notification service
+  (libnotify) instead of a window drawn by the app, so the desktop decides their size, duration
+  and history. The `.deb` now depends on `libnotify4`.
 
 ### Fixed
 
