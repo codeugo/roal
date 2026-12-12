@@ -7,7 +7,7 @@ use std::rc::Rc;
 use wxdragon::prelude::*;
 
 use crate::clients;
-use crate::i18n::tr;
+use crate::i18n::{Lang, tr};
 use crate::settings_form::{self, Form};
 
 /// Gap between controls (device-independent pixels).
@@ -34,6 +34,8 @@ struct Seeding {
 
 /// The controls of the Application group.
 struct Application {
+    language: Choice,
+    languages: Vec<Option<Lang>>,
     launch_at_login: CheckBox,
     start_minimized: CheckBox,
     seed_on_launch: CheckBox,
@@ -56,6 +58,13 @@ impl Controls {
             .and_then(|index| seeding.clients.get(usize::try_from(index).ok()?))
             .cloned()
             .unwrap_or_default();
+        let application = &self.application;
+        let language = application
+            .language
+            .get_selection()
+            .and_then(|index| application.languages.get(usize::try_from(index).ok()?))
+            .copied()
+            .flatten();
         Form {
             min_rate: seeding.min_rate.value(),
             max_rate: seeding.max_rate.value(),
@@ -65,9 +74,10 @@ impl Controls {
             unlimited: seeding.unlimited.is_checked(),
             keep_zero_leechers: seeding.keep_zero_leechers.is_checked(),
             proxy: self.proxy.get_value(),
-            launch_at_login: self.application.launch_at_login.is_checked(),
-            start_minimized: self.application.start_minimized.is_checked(),
-            seed_on_launch: self.application.seed_on_launch.is_checked(),
+            launch_at_login: application.launch_at_login.is_checked(),
+            start_minimized: application.start_minimized.is_checked(),
+            seed_on_launch: application.seed_on_launch.is_checked(),
+            language,
         }
     }
 }
@@ -249,16 +259,12 @@ fn network_group(dialog: Dialog, form: &Form, gap: i32) -> Option<(StaticBoxSize
     let proxy = TextCtrl::builder(&parent).with_value(&form.proxy).build();
     proxy.set_min_size(Size::new(dialog.from_dip_int(PROXY_WIDTH), -1));
     grid.add(&proxy, 1, SizerFlag::Expand | CENTRED, 0);
-    // An empty first cell (a zero-sized spacer is not added at all).
-    grid.add_spacer(1);
-    let hint = label(parent, s.proxy_hint);
-    hint.set_foreground_color(SystemSettings::get_colour(SystemColour::GrayText));
-    grid.add(&hint, 0, CENTRED, 0);
+    hint_row(parent, &grid, s.proxy_hint);
     group.add_sizer(&grid, 0, SizerFlag::Expand | SizerFlag::All, gap);
     Some((group, proxy))
 }
 
-/// The desktop options.
+/// The UI language, with a hint below (it applies at the next start), and the desktop options.
 fn application_group(
     dialog: Dialog,
     form: &Form,
@@ -269,6 +275,27 @@ fn application_group(
         StaticBoxSizerBuilder::new_with_label(Orientation::Vertical, &dialog, s.group_application)
             .build();
     let parent = group.get_static_box()?;
+    let grid = FlexGridSizer::builder(0, 2)
+        .with_vgap(gap / 2)
+        .with_hgap(gap * 2)
+        .build();
+    grid.add(&label(parent, s.language), 0, CENTRED, 0);
+    let languages = settings_form::language_choices();
+    let language = Choice::builder(&parent)
+        .with_choices(
+            languages
+                .iter()
+                .map(|&choice| settings_form::language_label(choice, s).to_owned())
+                .collect(),
+        )
+        .build();
+    if let Some(index) = languages.iter().position(|&choice| choice == form.language) {
+        language.set_selection(u32::try_from(index).unwrap_or_default());
+    }
+    grid.add(&language, 0, CENTRED, 0);
+    hint_row(parent, &grid, s.language_hint);
+    group.add_sizer(&grid, 0, SizerFlag::Expand | SizerFlag::All, gap);
+
     let check = |text: &str, value: bool| {
         let check = CheckBox::builder(&parent)
             .with_label(text)
@@ -278,6 +305,8 @@ fn application_group(
         check
     };
     let application = Application {
+        language,
+        languages,
         launch_at_login: check(s.launch_at_login, form.launch_at_login),
         start_minimized: check(s.start_minimized, form.start_minimized),
         seed_on_launch: check(s.seed_on_launch, form.seed_on_launch),
@@ -288,6 +317,15 @@ fn application_group(
 /// A label for a form row.
 fn label(parent: StaticBox, text: &str) -> StaticText {
     StaticText::builder(&parent).with_label(text).build()
+}
+
+/// A hint in grey under the control of the row above.
+fn hint_row(parent: StaticBox, grid: &FlexGridSizer, text: &str) {
+    // An empty first cell (a zero-sized spacer is not added at all).
+    grid.add_spacer(1);
+    let hint = label(parent, text);
+    hint.set_foreground_color(SystemSettings::get_colour(SystemColour::GrayText));
+    grid.add(&hint, 0, CENTRED, 0);
 }
 
 /// A rate row: label, spin control and unit.

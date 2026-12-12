@@ -441,6 +441,7 @@ fn open_settings(frame: &Frame) {
             c.autostart.is_enabled(),
             stored.start_minimized,
             stored.seed_on_launch,
+            stored.lang(),
         );
         Some((
             form,
@@ -862,7 +863,8 @@ impl Controller {
         }
     }
 
-    /// Stores the desktop options of the Settings dialog; returns the warnings to show.
+    /// Stores the desktop options of the Settings dialog (the language applies at the next
+    /// start); returns the warnings to show.
     fn apply_desktop_options(
         &mut self,
         form: &Form,
@@ -873,6 +875,11 @@ impl Controller {
         if let Err(error) = self.settings.update(|stored| {
             stored.start_minimized = form.start_minimized;
             stored.seed_on_launch = form.seed_on_launch;
+            // Left as it is when unchanged: a language of a later version, which this one shows
+            // as the system language, is kept.
+            if stored.lang() != form.language {
+                stored.set_lang(form.language);
+            }
         }) {
             warnings.push((s.cannot_save_settings.to_owned(), error.to_string()));
         }

@@ -23,18 +23,23 @@ use roal_core::DataDir;
 use wxdragon::prelude::*;
 
 use crate::bridge::{Bridge, Message, Runtime, Sink};
-use crate::cli::{self, LaunchArgs};
+use crate::cli::LaunchArgs;
 use crate::i18n::{self, tr};
 use crate::instance;
 use crate::lifecycle;
 use crate::model::Model;
 use crate::settings::SettingsStore;
 
-/// Runs the app until it quits. `server` serves second launches (absent when the
+/// Runs the app until it quits, on the data directory and its desktop settings (absent when
+/// the system has no data directory). `server` serves second launches (absent when the
 /// single-instance setup failed). A start-up failure shows a dialog and exits with status 1.
-pub(crate) fn run(args: LaunchArgs, server: Option<instance::Server>) {
+pub(crate) fn run(
+    args: LaunchArgs,
+    data: Option<(DataDir, SettingsStore)>,
+    server: Option<instance::Server>,
+) {
     let result = wxdragon::main(move |wx| {
-        if let Err(message) = start(wx, &args, server) {
+        if let Err(message) = start(wx, &args, data, server) {
             fatal(&message.0, &message.1);
         }
     });
@@ -50,6 +55,7 @@ pub(crate) fn run(args: LaunchArgs, server: Option<instance::Server>) {
 fn start(
     wx: App,
     args: &LaunchArgs,
+    data: Option<(DataDir, SettingsStore)>,
     server: Option<instance::Server>,
 ) -> Result<(), (String, String)> {
     let s = tr();
@@ -59,9 +65,8 @@ fn start(
     #[cfg(windows)]
     dialogs::enable_toasts();
 
-    let root = cli::resolve_data_dir(args.data_dir.clone(), DataDir::default_location)
-        .ok_or_else(|| (s.cannot_start_title.to_owned(), s.no_data_dir.to_owned()))?;
-    let data_dir = DataDir::new(root);
+    let (data_dir, settings) =
+        data.ok_or_else(|| (s.cannot_start_title.to_owned(), s.no_data_dir.to_owned()))?;
     tracing::info!(data_dir = %data_dir.root().display(), "starting");
 
     let runtime =
@@ -83,7 +88,6 @@ fn start(
         }
     })?;
 
-    let settings = SettingsStore::load(data_dir.root());
     let sort = settings
         .get()
         .sort

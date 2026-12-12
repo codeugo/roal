@@ -1,5 +1,6 @@
 //! Desktop-only preferences, stored in `<data-dir>/desktop.json` so that they follow the data
-//! directory (a portable `--data-dir` keeps its own).
+//! directory (a portable `--data-dir` keeps its own). They are read first at start-up, since
+//! they hold the UI language.
 //!
 //! "Launch at login" is deliberately not stored here: the OS registration (see
 //! [`crate::autostart`]) is the source of truth, read back whenever the settings are shown.
@@ -9,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Lang;
 use crate::model::{Column, Sort};
 
 /// File name of the desktop preferences inside the data directory.
@@ -102,6 +104,22 @@ pub(crate) struct StoredSettings {
     /// List sort order.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) sort: Option<StoredSort>,
+    /// [`Lang::code`] of the UI language; absent for the system language.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) language: Option<String>,
+}
+
+impl StoredSettings {
+    /// The UI language chosen in the settings; `None` for the system language, which an
+    /// unknown code falls back to.
+    pub(crate) fn lang(&self) -> Option<Lang> {
+        self.language.as_deref().and_then(Lang::from_code)
+    }
+
+    /// Chooses the UI language; `None` for the system language.
+    pub(crate) fn set_lang(&mut self, lang: Option<Lang>) {
+        self.language = lang.map(|lang| lang.code().to_owned());
+    }
 }
 
 /// The persisted settings and their file. Lives on the UI thread.
@@ -188,11 +206,13 @@ mod tests {
                     column: "speed".into(),
                     descending: true,
                 });
+                s.set_lang(Some(Lang::Ru));
             })
             .unwrap();
         let loaded = SettingsStore::load(dir.path());
         assert_eq!(loaded.get(), store.get());
         assert!(loaded.get().start_minimized);
+        assert_eq!(loaded.get().lang(), Some(Lang::Ru));
 
         let json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(dir.path().join(FILE_NAME)).unwrap()).unwrap();
@@ -201,7 +221,8 @@ mod tests {
             serde_json::json!({
                 "startMinimized": true, "seedOnLaunch": false, "closeHintShown": true,
                 "window": { "x": 10, "y": 20, "width": 900, "height": 600, "maximized": false },
-                "sort": { "column": "speed", "descending": true }
+                "sort": { "column": "speed", "descending": true },
+                "language": "ru"
             })
         );
         assert!(!dir.path().join("desktop.json.tmp").exists());
@@ -219,6 +240,44 @@ mod tests {
         let loaded = SettingsStore::load(dir.path());
         assert!(loaded.get().seed_on_launch);
         assert_eq!(loaded.get().window, None);
+        assert_eq!(loaded.get().lang(), None);
+    }
+
+    #[test]
+    fn the_system_language_is_not_stored() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = SettingsStore::load(dir.path());
+        store.update(|s| s.set_lang(Some(Lang::Es))).unwrap();
+        store.update(|s| s.set_lang(None)).unwrap();
+        assert_eq!(store.get().lang(), None);
+        let json = std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap();
+        assert!(!json.contains("language"), "{json}");
+    }
+
+    #[test]
+    fn unknown_languages_fall_back_to_the_system_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        for (json, lang) in [
+            (
+                r#"{"seedOnLaunch": true, "language": "zh"}"#,
+                Some(Lang::Zh),
+            ),
+            (r#"{"seedOnLaunch": true, "language": null}"#, None),
+            (r#"{"seedOnLaunch": true, "language": "ZH"}"#, None),
+            (r#"{"seedOnLaunch": true, "language": "de"}"#, None),
+        ] {
+            std::fs::write(&path, json).unwrap();
+            let loaded = SettingsStore::load(dir.path());
+            assert!(loaded.get().seed_on_launch, "{json}");
+            assert_eq!(loaded.get().lang(), lang, "{json}");
+        }
+
+        // A language of a later version is kept when other settings are saved.
+        let mut store = SettingsStore::load(dir.path());
+        store.update(|s| s.start_minimized = true).unwrap();
+        let json = std::fs::read_to_string(&path).unwrap();
+        assert!(json.contains(r#""language": "de""#), "{json}");
     }
 
     #[test]

@@ -1,11 +1,11 @@
-//! User-interface strings in English, Spanish, French, Russian and Simplified Chinese, following
-//! the OS locale.
+//! User-interface strings in English, Spanish, French, Russian and Simplified Chinese: the
+//! language chosen in the settings, else the OS locale's.
 //!
 //! A tiny in-crate dictionary: [`Strings`] has one field per fixed string, so a missing
 //! translation is a compile error; strings with values are methods matching on [`Lang`], and
 //! those with a count pick their form by the count's [`Plural`] category.
-//! The language is chosen once at startup ([`init`]) from the OS locale ([`Lang::from_locale`])
-//! and read everywhere through [`tr`].
+//! The language is chosen once at startup ([`init`], with [`Lang::chosen_or_system`]) and read
+//! everywhere through [`tr`]; a new choice in the settings applies at the next start.
 //!
 //! Mnemonics (`&`) and accelerators (`\t…`) are part of menu labels, as wxWidgets expects; in
 //! Chinese the mnemonic is a Latin letter in brackets after the label (`文件(&F)`), as in the
@@ -47,13 +47,29 @@ impl Lang {
     pub(crate) const ALL: [Self; 5] = [Self::En, Self::Es, Self::Fr, Self::Ru, Self::Zh];
 
     /// The ISO 639-1 code of the language.
-    const fn code(self) -> &'static str {
+    pub(crate) const fn code(self) -> &'static str {
         match self {
             Self::En => "en",
             Self::Es => "es",
             Self::Fr => "fr",
             Self::Ru => "ru",
             Self::Zh => "zh",
+        }
+    }
+
+    /// The language of a [`Lang::code`]; `None` for any other text.
+    pub(crate) fn from_code(code: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|lang| lang.code() == code)
+    }
+
+    /// The name of the language in itself, as the settings list it.
+    pub(crate) const fn native_name(self) -> &'static str {
+        match self {
+            Self::En => "English",
+            Self::Es => "Español",
+            Self::Fr => "Français",
+            Self::Ru => "Русский",
+            Self::Zh => "简体中文",
         }
     }
 
@@ -71,9 +87,15 @@ impl Lang {
             .unwrap_or_default()
     }
 
-    /// The language of the OS user session.
-    pub(crate) fn detect() -> Self {
-        sys_locale::get_locale().map_or(Self::En, |locale| Self::from_locale(&locale))
+    /// The UI language: `choice`, the one chosen in the settings, else the language of the OS
+    /// user session.
+    pub(crate) fn chosen_or_system(choice: Option<Self>) -> Self {
+        Self::resolve(choice, sys_locale::get_locale().as_deref())
+    }
+
+    /// [`Lang::chosen_or_system`], `system_locale` being the locale of the OS user session.
+    fn resolve(choice: Option<Self>, system_locale: Option<&str>) -> Self {
+        choice.unwrap_or_else(|| system_locale.map_or(Self::En, Self::from_locale))
     }
 
     /// The decimal separator used when formatting numbers.
@@ -250,6 +272,9 @@ pub(crate) struct Strings {
     pub(crate) launch_at_login: &'static str,
     pub(crate) start_minimized: &'static str,
     pub(crate) seed_on_launch: &'static str,
+    pub(crate) language: &'static str,
+    pub(crate) system_language: &'static str,
+    pub(crate) language_hint: &'static str,
     pub(crate) invalid_settings_title: &'static str,
     pub(crate) launch_at_login_failed: &'static str,
     pub(crate) err_min_above_max: &'static str,
@@ -522,6 +547,9 @@ const EN: Strings = Strings {
     launch_at_login: "Launch ROAL when I sign in",
     start_minimized: "Start minimized to the notification area",
     seed_on_launch: "Start seeding when ROAL starts",
+    language: "Language:",
+    system_language: "System language",
+    language_hint: "Applies the next time ROAL starts",
     invalid_settings_title: "Invalid settings",
     launch_at_login_failed: "Could not change the launch at sign-in setting",
     err_min_above_max: "The maximum upload rate must be greater than or equal to the minimum upload rate.",
@@ -625,6 +653,9 @@ const ES: Strings = Strings {
     launch_at_login: "Abrir ROAL al iniciar sesión",
     start_minimized: "Iniciar minimizado en el área de notificación",
     seed_on_launch: "Iniciar la siembra al abrir ROAL",
+    language: "Idioma:",
+    system_language: "Idioma del sistema",
+    language_hint: "Se aplica la próxima vez que se abra ROAL",
     invalid_settings_title: "Configuración no válida",
     launch_at_login_failed: "No se pudo cambiar la apertura al iniciar sesión",
     err_min_above_max: "La velocidad de subida máxima debe ser mayor o igual que la mínima.",
@@ -728,6 +759,9 @@ const FR: Strings = Strings {
     launch_at_login: "Lancer ROAL à l’ouverture de session",
     start_minimized: "Démarrer réduit dans la zone de notification",
     seed_on_launch: "Démarrer le partage au lancement de ROAL",
+    language: "Langue :",
+    system_language: "Langue du système",
+    language_hint: "S’applique au prochain lancement de ROAL",
     invalid_settings_title: "Paramètres invalides",
     launch_at_login_failed: "Impossible de modifier le lancement à l’ouverture de session",
     err_min_above_max: "Le débit d’envoi maximal doit être supérieur ou égal au débit minimal.",
@@ -831,6 +865,9 @@ const RU: Strings = Strings {
     launch_at_login: "Запускать ROAL при входе в систему",
     start_minimized: "Запускать свёрнутым в область уведомлений",
     seed_on_launch: "Начинать раздачу при запуске ROAL",
+    language: "Язык:",
+    system_language: "Язык системы",
+    language_hint: "Применяется при следующем запуске ROAL",
     invalid_settings_title: "Недопустимые настройки",
     launch_at_login_failed: "Не удалось изменить запуск при входе в систему",
     err_min_above_max: "Максимальная скорость отдачи должна быть не меньше минимальной.",
@@ -934,6 +971,9 @@ const ZH: Strings = Strings {
     launch_at_login: "登录时启动 ROAL",
     start_minimized: "启动时最小化到通知区域",
     seed_on_launch: "ROAL 启动时开始做种",
+    language: "语言：",
+    system_language: "跟随系统",
+    language_hint: "下次启动 ROAL 时生效",
     invalid_settings_title: "设置无效",
     launch_at_login_failed: "无法更改登录时启动的设置",
     err_min_above_max: "最大上传速度必须大于或等于最小上传速度。",
@@ -993,6 +1033,32 @@ mod tests {
     }
 
     #[test]
+    fn the_language_chosen_in_the_settings_wins_over_the_system() {
+        for lang in Lang::ALL {
+            assert_eq!(Lang::resolve(Some(lang), Some("fr_FR.UTF-8")), lang);
+            assert_eq!(Lang::resolve(Some(lang), None), lang);
+        }
+        assert_eq!(Lang::resolve(None, Some("fr_FR.UTF-8")), Lang::Fr);
+        assert_eq!(Lang::resolve(None, Some("zh-Hans-CN")), Lang::Zh);
+        assert_eq!(Lang::resolve(None, Some("de_DE")), Lang::En);
+        assert_eq!(Lang::resolve(None, None), Lang::En);
+    }
+
+    #[test]
+    fn codes_and_native_names() {
+        for lang in Lang::ALL {
+            assert_eq!(Lang::from_code(lang.code()), Some(lang));
+        }
+        for unknown in ["", "de", "EN", "fr-FR", "zh_CN", "auto"] {
+            assert_eq!(Lang::from_code(unknown), None, "{unknown}");
+        }
+        assert_eq!(
+            Lang::ALL.map(Lang::native_name),
+            ["English", "Español", "Français", "Русский", "简体中文"]
+        );
+    }
+
+    #[test]
     fn every_language_is_complete_and_distinct() {
         let en = strings(Lang::En);
         for lang in Lang::ALL {
@@ -1030,9 +1096,39 @@ mod tests {
                     (a.status_seeding, b.status_seeding),
                     (a.settings_title, b.settings_title),
                     (a.about_description, b.about_description),
+                    (a.language, b.language),
+                    (a.system_language, b.system_language),
+                    (a.language_hint, b.language_hint),
                 ] {
                     assert_ne!(x, y, "{:?} and {:?}", a.lang, b.lang);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn settings_labels_end_with_the_colon_of_the_language() {
+        for lang in Lang::ALL {
+            let s = strings(lang);
+            let colon = match lang {
+                Lang::En | Lang::Es | Lang::Ru => ":",
+                Lang::Fr => " :",
+                Lang::Zh => "：",
+            };
+            for label in [
+                s.min_rate,
+                s.max_rate,
+                s.simultaneous_seeds,
+                s.client,
+                s.ratio_target,
+                s.proxy,
+                s.language,
+            ] {
+                let text = label.strip_suffix(colon);
+                assert!(
+                    text.is_some_and(|text| !text.ends_with(char::is_whitespace)),
+                    "{lang:?}: {label}"
+                );
             }
         }
     }

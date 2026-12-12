@@ -5,6 +5,16 @@ All notable changes to ROAL are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Desktop app: a Language setting in Settings (Application group): the system language, the
+  default, or English, Español, Français, Русский or 简体中文. It applies the next time ROAL
+  starts, to every window and dialog, the start-up failures included. It is stored in
+  `desktop.json` as `"language": "ru"` (absent for the system language; an unknown code falls
+  back to it).
+
 ## [0.4.0] - 2026-12-12
 
 ### Added

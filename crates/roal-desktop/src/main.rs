@@ -4,10 +4,13 @@
 //! Start-up order:
 //!
 //! 1. parse the launch arguments ([`cli`]); `--help` and `--version` print and exit at once;
-//!    pick the UI language ([`i18n`]), start logging;
-//! 2. become the single instance, or hand the arguments to the running one and exit
+//!    start logging;
+//! 2. find the data directory and read its desktop settings ([`settings`]), then pick the UI
+//!    language ([`i18n`]): the one chosen in the settings, else the system's. Every dialog,
+//!    the earliest failures included, is in that language;
+//! 3. become the single instance, or hand the arguments to the running one and exit
 //!    ([`instance`]); `--quit` with no instance running exits at once;
-//! 3. start the toolkit, the engine and the window ([`ui`]).
+//! 4. start the toolkit, the engine and the window ([`ui`]).
 //!
 //! Exit status: 0 after a normal quit, 1 when the engine cannot start (a dialog says why).
 
@@ -34,6 +37,8 @@ mod ui;
 use std::io::Write;
 use std::process::ExitCode;
 
+use roal_core::DataDir;
+
 fn main() -> ExitCode {
     let args = cli::LaunchArgs::from_env();
     if let Some(answer) = args.answer {
@@ -41,9 +46,19 @@ fn main() -> ExitCode {
         let _ = writeln!(std::io::stdout(), "{}", answer.text());
         return ExitCode::SUCCESS;
     }
-    i18n::init(i18n::Lang::detect());
     logging::init(paths::log_dir().as_deref());
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "ROAL desktop");
+
+    // A missing or unreadable `desktop.json` reads as the defaults: the system language.
+    let root = cli::resolve_data_dir(args.data_dir.clone(), DataDir::default_location);
+    let data = root.map(|root| {
+        let settings = settings::SettingsStore::load(&root);
+        (DataDir::new(root), settings)
+    });
+    let choice = data
+        .as_ref()
+        .and_then(|(_, settings)| settings.get().lang());
+    i18n::init(i18n::Lang::chosen_or_system(choice));
 
     let server = match paths::state_dir() {
         Some(dir) => {
@@ -74,6 +89,6 @@ fn main() -> ExitCode {
     }
 
     // Start-up failures exit with status 1 from inside (see `ui::run`).
-    ui::run(args, server);
+    ui::run(args, data, server);
     ExitCode::SUCCESS
 }
