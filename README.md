@@ -81,7 +81,8 @@ before changing that. More: [Quick Start](https://github.com/codeugo/roal/wiki/Q
 ### Desktop app
 
 Run the installer for your platform (`setup.exe` or `.msi` on Windows, `.dmg` on macOS, `.deb`,
-`.rpm` or AppImage on Linux), then launch ROAL from your applications menu. More:
+`.rpm` or AppImage on Linux), then launch ROAL from your applications menu. On Windows, the
+portable `.zip` runs without installation and keeps its data next to the executable. More:
 [Desktop App](https://github.com/codeugo/roal/wiki/Desktop-App).
 
 ### Docker
