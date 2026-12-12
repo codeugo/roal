@@ -1,5 +1,6 @@
 // English dictionary — the reference: every other language must provide the same keys.
-// `{name}` placeholders are interpolated; `.one` / `.other` suffixes are plural forms.
+// `{name}` placeholders are interpolated; `.one` / `.other` suffixes are plural forms, which each
+// language gives in its own plural categories (see `Dictionary`).
 
 export const en = {
   'common.ok': 'OK',
@@ -57,10 +58,11 @@ export const en = {
   'status.stopped': 'Stopped',
   'status.failed': 'Announce failed',
 
-  'remove.one': 'Remove “{name}”?',
-  'remove.many': 'Remove {count} torrents?',
-  'remove.body.one': 'ROAL stops announcing it and deletes its .torrent file.',
-  'remove.body.other': 'ROAL stops announcing them and deletes their .torrent files.',
+  'remove.title': 'Remove “{name}”?',
+  'remove.body': 'ROAL stops announcing it and deletes its .torrent file.',
+  'remove.titleMany.one': 'Remove {count} torrent?',
+  'remove.titleMany.other': 'Remove {count} torrents?',
+  'remove.bodyMany': 'ROAL stops announcing them and deletes their .torrent files.',
   'remove.confirm': 'Remove',
   'remove.done.one': '{count} torrent removed',
   'remove.done.other': '{count} torrents removed',
@@ -137,4 +139,15 @@ export const en = {
   'error.stopFailed': 'Could not stop seeding: {message}',
 };
 
-export type MessageKey = keyof typeof en;
+type Key = keyof typeof en;
+type PluralBase<K extends string> = K extends `${infer B}.other` ? B : never;
+
+/** A plural message: the key of its forms without their `.one` / `.other` suffix. */
+export type PluralKey = PluralBase<Key>;
+
+/** A message without plural forms. */
+export type MessageKey = Exclude<Key, `${PluralKey}.${Intl.LDMLPluralRule}`>;
+
+/** A language's messages: every message, plural ones in the language's plural categories `F`. */
+export type Dictionary<F extends Intl.LDMLPluralRule> = Record<MessageKey, string> &
+  Record<`${PluralKey}.${F}`, string>;

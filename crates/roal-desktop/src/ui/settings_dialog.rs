@@ -1,5 +1,5 @@
 //! The Settings dialog: native controls in three labelled groups (Seeding, Network,
-//! Application), laid out by sizers so that the French labels never clip, with the platform's
+//! Application), laid out by sizers so that the longer translations never clip, with the platform's
 //! OK / Cancel order.
 
 use std::rc::Rc;

@@ -2,9 +2,15 @@
 Type=Application
 Name=ROAL
 GenericName=BitTorrent ratio emulator
+GenericName[es]=Emulador de ratio de BitTorrent
 GenericName[fr]=Émulateur de ratio BitTorrent
+GenericName[ru]=Эмулятор рейтинга BitTorrent
+GenericName[zh_CN]=BitTorrent 分享率模拟器
 Comment=Emulates a BitTorrent client towards trackers
+Comment[es]=Emula un cliente BitTorrent ante los rastreadores
 Comment[fr]=Émule un client BitTorrent auprès des trackers
+Comment[ru]=Эмулирует клиент BitTorrent для трекеров
+Comment[zh_CN]=向 Tracker 模拟 BitTorrent 客户端
 Exec=roal-desktop %F
 Icon=roal-desktop
 StartupWMClass=roal-desktop

@@ -1,19 +1,38 @@
-import { en, type MessageKey } from './en';
+import { en, type Dictionary, type MessageKey, type PluralKey } from './en';
+import { es } from './es';
 import { fr } from './fr';
+import { ru } from './ru';
+import { zh } from './zh';
 import type { Locale } from '../format';
 
-export type { MessageKey };
+export type { MessageKey, PluralKey };
 export type Params = Record<string, string | number>;
 
+/** The languages offered, by native name in alphabetical order. */
 export const LOCALES: { code: Locale; label: string }[] = [
   { code: 'en', label: 'English' },
+  { code: 'es', label: 'Español' },
   { code: 'fr', label: 'Français' },
+  { code: 'ru', label: 'Русский' },
+  { code: 'zh', label: '简体中文' },
 ];
 
-const dictionaries: Record<Locale, Record<MessageKey, string>> = { en, fr };
+/**
+ * The plural categories of each language's messages: those `Intl.PluralRules` selects for whole
+ * numbers. Spanish and French also have `many` (exact millions), which takes the `other` form.
+ */
+interface PluralForms {
+  en: 'one' | 'other';
+  es: 'one' | 'other';
+  fr: 'one' | 'other';
+  ru: 'one' | 'few' | 'many';
+  zh: 'other';
+}
+
+const dictionaries: { [L in Locale]: Dictionary<PluralForms[L]> } = { en, es, fr, ru, zh };
 
 export function isLocale(value: unknown): value is Locale {
-  return value === 'en' || value === 'fr';
+  return LOCALES.some((l) => l.code === value);
 }
 
 /** First supported language among the browser's preferences, English otherwise. */
@@ -33,22 +52,22 @@ export function interpolate(template: string, params?: Params): string {
 }
 
 export function translate(locale: Locale, key: MessageKey, params?: Params): string {
-  const template = dictionaries[locale][key] ?? en[key] ?? key;
-  return interpolate(template, params);
+  return interpolate(dictionaries[locale][key], params);
 }
-
-type PluralBase<K extends string> = K extends `${infer B}.one` ? B : never;
-export type PluralKey = PluralBase<MessageKey>;
 
 const pluralRules = new Map<Locale, Intl.PluralRules>();
 
-/** Picks `<base>.one` or `<base>.other` according to the locale's plural rules; `{count}` is set. */
+/**
+ * Picks the form of a plural message for `count` by the locale's plural rules (the `other` form
+ * for a category the language's messages do not have); `{count}` is set.
+ */
 export function translatePlural(locale: Locale, base: PluralKey, count: number, params?: Params): string {
   let rules = pluralRules.get(locale);
   if (!rules) {
     rules = new Intl.PluralRules(locale);
     pluralRules.set(locale, rules);
   }
-  const form = rules.select(count) === 'one' ? 'one' : 'other';
-  return translate(locale, `${base}.${form}` as MessageKey, { count, ...params });
+  const messages: Partial<Record<string, string>> = dictionaries[locale];
+  const key = `${base}.${rules.select(count)}`;
+  return interpolate(messages[key] ?? messages[`${base}.other`] ?? key, { count, ...params });
 }

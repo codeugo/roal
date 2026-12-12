@@ -48,5 +48,15 @@ describe('announceRow', () => {
       'tracker error: unregistered torrent (30 000 ms)',
     );
     expect(normalise(announceRow(success, 'fr').uploaded)).toBe('1,50 Mio');
+    expect(announceRow(success, 'es').result).toBe('Semillas: 12, leechers: 3, cada 30 min (84 ms)');
+    expect(announceRow(failure, 'es').result).toBe('tracker error: unregistered torrent (30.000 ms)');
+    expect(announceRow(success, 'ru').event).toBe('Обычный');
+    expect(announceRow(success, 'ru').result).toBe('Сиды: 12, личи: 3, интервал 30 мин (84 мс)');
+    expect(normalise(announceRow(failure, 'ru').result)).toBe(
+      'tracker error: unregistered torrent (30 000 мс)',
+    );
+    expect(announceRow(success, 'ru').uploaded).toBe('1,50 МиБ');
+    expect(announceRow(success, 'zh').result).toBe('12 个做种者，3 个下载者，每 30 分钟一次（84 ms）');
+    expect(announceRow(failure, 'zh').result).toBe('tracker error: unregistered torrent（30,000 ms）');
   });
 });

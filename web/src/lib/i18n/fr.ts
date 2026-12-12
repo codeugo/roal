@@ -1,6 +1,6 @@
-import type { MessageKey } from './en';
+import type { Dictionary } from './en';
 
-export const fr: Record<MessageKey, string> = {
+export const fr: Dictionary<'one' | 'other'> = {
   'common.ok': 'OK',
   'common.cancel': 'Annuler',
   'common.dismiss': 'Fermer',
@@ -57,10 +57,11 @@ export const fr: Record<MessageKey, string> = {
   'status.stopped': 'Arrêté',
   'status.failed': 'Échec de l’annonce',
 
-  'remove.one': 'Supprimer « {name} » ?',
-  'remove.many': 'Supprimer {count} torrents ?',
-  'remove.body.one': 'ROAL cesse de l’annoncer et supprime son fichier .torrent.',
-  'remove.body.other': 'ROAL cesse de les annoncer et supprime leurs fichiers .torrent.',
+  'remove.title': 'Supprimer « {name} » ?',
+  'remove.body': 'ROAL cesse de l’annoncer et supprime son fichier .torrent.',
+  'remove.titleMany.one': 'Supprimer {count} torrent ?',
+  'remove.titleMany.other': 'Supprimer {count} torrents ?',
+  'remove.bodyMany': 'ROAL cesse de les annoncer et supprime leurs fichiers .torrent.',
   'remove.confirm': 'Supprimer',
   'remove.done.one': '{count} torrent supprimé',
   'remove.done.other': '{count} torrents supprimés',

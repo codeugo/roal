@@ -62,8 +62,13 @@ pub(crate) fn cells(record: &AnnounceRecord, lang: Lang, utc_offset: i64) -> [St
             interval,
             seeders,
             leechers,
-        } => s.announce_success(*seeders, *leechers, &format::interval(*interval), &duration),
-        AnnounceOutcome::Failure { error } => Strings::announce_failure(error, &duration),
+        } => s.announce_success(
+            *seeders,
+            *leechers,
+            &format::interval(*interval, lang),
+            &duration,
+        ),
+        AnnounceOutcome::Failure { error } => s.announce_failure(error, &duration),
     };
     [
         local_time(record.at, utc_offset),
@@ -115,7 +120,7 @@ mod tests {
     }
 
     #[test]
-    fn rows_in_both_languages() {
+    fn rows_in_every_language() {
         let success = record(
             AnnounceEvent::None,
             AnnounceOutcome::Success {
@@ -143,6 +148,33 @@ mod tests {
                 "1,6 Mo",
             ]
         );
+        assert_eq!(
+            cells(&success, Lang::Es, 0)[1..],
+            [
+                "Periódico",
+                "https://tracker.example:8443",
+                "Semillas: 12, leechers: 3, cada 30 min (84 ms)",
+                "1,6 MB",
+            ]
+        );
+        assert_eq!(
+            cells(&success, Lang::Ru, 0)[1..],
+            [
+                "Обычный",
+                "https://tracker.example:8443",
+                "Сиды: 12, личи: 3, интервал 30 мин (84 мс)",
+                "1,6 МБ",
+            ]
+        );
+        assert_eq!(
+            cells(&success, Lang::Zh, 0)[1..],
+            [
+                "常规",
+                "https://tracker.example:8443",
+                "12 个做种者，3 个下载者，每 30 分钟一次（84 ms）",
+                "1.6 MB",
+            ]
+        );
         let mut failure = record(
             AnnounceEvent::Stopped,
             AnnounceOutcome::Failure {
@@ -160,6 +192,18 @@ mod tests {
             fr[3],
             "tracker error: unregistered torrent (30\u{202f}000 ms)"
         );
+        assert_eq!(
+            cells(&failure, Lang::Es, 0)[3],
+            "tracker error: unregistered torrent (30.000 ms)"
+        );
+        assert_eq!(
+            cells(&failure, Lang::Ru, 0)[3],
+            "tracker error: unregistered torrent (30\u{a0}000 мс)"
+        );
+        assert_eq!(
+            cells(&failure, Lang::Zh, 0)[3],
+            "tracker error: unregistered torrent（30,000 ms）"
+        );
     }
 
     #[test]
@@ -167,7 +211,7 @@ mod tests {
         let outcome = AnnounceOutcome::Failure {
             error: String::new(),
         };
-        for lang in [Lang::En, Lang::Fr] {
+        for lang in Lang::ALL {
             let names: Vec<String> = [
                 AnnounceEvent::Started,
                 AnnounceEvent::None,

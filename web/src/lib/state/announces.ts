@@ -29,7 +29,7 @@ export function announceRow(record: AnnounceRecord, locale: Locale): AnnounceRow
       ? translate(locale, 'log.success', {
           seeders: outcome.seeders,
           leechers: outcome.leechers,
-          interval: formatInterval(outcome.interval),
+          interval: formatInterval(outcome.interval, locale),
           duration,
         })
       : translate(locale, 'log.failure', { error: outcome.error, duration });

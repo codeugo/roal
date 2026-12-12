@@ -20,6 +20,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   trip). Shown by "Announce Log…" in the list's right-click menu (desktop app, refreshed while
   open; web UI), `roal torrents log <TORRENT> [--json]` and
   `GET /api/v1/torrents/{infoHash}/announces` (newest first).
+- Spanish, Russian and Simplified Chinese, besides English and French, in the desktop app
+  (following the OS locale; every `zh` locale gets Simplified Chinese) and the web UI (browser
+  language, or chosen in Settings), with each language's plural forms, number formats and unit
+  symbols. The CLI and the logs stay in English.
 
 ### Changed
 
@@ -45,6 +49,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Desktop app: `roal-desktop --help` and `--version` print the usage or the version and exit
   instead of starting the app.
 - Desktop app, macOS: the delete (backspace) key removes the selected torrents.
+- Desktop app, French: every item of the File menu has its own keyboard mnemonic ("Arrê_ter le
+  partage", "_Ouvrir le dossier de données").
 
 ## [0.3.0] - 2026-12-12
 

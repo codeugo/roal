@@ -4,17 +4,32 @@
 // decimal kB/s because that is how ROAL (and JOAL) interpret the configured upload rates
 // (1 kB/s = 1000 bytes/s), so what the user types in Settings matches what the list shows.
 
-export type Locale = 'en' | 'fr';
+export type Locale = 'en' | 'es' | 'fr' | 'ru' | 'zh';
 
-const IEC = {
+const IEC: Record<Locale, readonly string[]> = {
   en: ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'],
+  es: ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'],
   fr: ['o', 'Kio', 'Mio', 'Gio', 'Tio', 'Pio'],
-} as const;
+  ru: ['Б', 'КиБ', 'МиБ', 'ГиБ', 'ТиБ', 'ПиБ'],
+  zh: ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'],
+};
 
-const SI_SPEED = {
+const SI_SPEED: Record<Locale, readonly string[]> = {
   en: ['B/s', 'kB/s', 'MB/s', 'GB/s', 'TB/s'],
+  es: ['B/s', 'kB/s', 'MB/s', 'GB/s', 'TB/s'],
   fr: ['o/s', 'ko/s', 'Mo/s', 'Go/s', 'To/s'],
-} as const;
+  ru: ['Б/с', 'КБ/с', 'МБ/с', 'ГБ/с', 'ТБ/с'],
+  zh: ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'],
+};
+
+/** Hours, minutes, seconds and milliseconds. */
+const TIME_UNITS: Record<Locale, readonly [string, string, string, string]> = {
+  en: ['h', 'min', 's', 'ms'],
+  es: ['h', 'min', 's', 'ms'],
+  fr: ['h', 'min', 's', 'ms'],
+  ru: ['ч', 'мин', 'с', 'мс'],
+  zh: ['小时', '分钟', '秒', 'ms'],
+};
 
 const numberFormats = new Map<string, Intl.NumberFormat>();
 
@@ -64,21 +79,22 @@ export function formatSpeed(bytesPerSecond: number, locale: Locale = 'en', trim 
   return scaled(bytesPerSecond, 1000, SI_SPEED[locale], locale, trim);
 }
 
-/** A tracker's announce interval: `30 min`, `1 h 30 min`, `45 s` (the same symbols in every language). */
-export function formatInterval(seconds: number): string {
+/** A tracker's announce interval: `30 min`, `1 h 30 min`, `45 s` (`1 ч 30 мин`, `1 小时 30 分钟`). */
+export function formatInterval(seconds: number, locale: Locale = 'en'): string {
+  const [hour, minute, second] = TIME_UNITS[locale];
   const parts: string[] = [];
   const h = Math.floor(seconds / 3600);
   const min = Math.floor((seconds % 3600) / 60);
   const s = seconds % 60;
-  if (h > 0) parts.push(`${h} h`);
-  if (min > 0) parts.push(`${min} min`);
-  if (s > 0 || parts.length === 0) parts.push(`${s} s`);
+  if (h > 0) parts.push(`${h} ${hour}`);
+  if (min > 0) parts.push(`${min} ${minute}`);
+  if (s > 0 || parts.length === 0) parts.push(`${s} ${second}`);
   return parts.join(' ');
 }
 
-/** A round trip: `84 ms`, `30,000 ms` (`30 000 ms` in French). */
+/** A round trip: `84 ms`, `30,000 ms` (`30 000 ms` in French, `1000 ms` and `30.000 ms` in Spanish). */
 export function formatMilliseconds(ms: number, locale: Locale = 'en'): string {
-  return `${nf(locale, 0).format(ms)} ms`;
+  return `${nf(locale, 0).format(ms)} ${TIME_UNITS[locale][3]}`;
 }
 
 const timeFormats = new Map<Locale, Intl.DateTimeFormat>();

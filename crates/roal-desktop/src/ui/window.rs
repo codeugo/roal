@@ -156,7 +156,7 @@ impl MainWindow {
             (None, None) => String::new(),
         };
         let client = if summary.restart_required {
-            format!("{client} ({})", s.restart_required)
+            s.restart_required(&client)
         } else {
             client
         };

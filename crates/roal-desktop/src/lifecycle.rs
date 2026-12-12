@@ -101,6 +101,20 @@ pub(crate) fn already_running_message(data_dir: &DataDir, lang: Lang) -> String 
                 "ROAL is already running on this data folder:\n\n{dir}\n\n{who}\n\nOnly one ROAL may announce from a data folder at a time. Stop the other one first (Ctrl-C in its terminal, or stop its service), or start the desktop app with --data-dir <another folder>."
             )
         }
+        Lang::Es => {
+            let who = match owner {
+                Some((pid, url, true)) => format!(
+                    "La usa un demonio de ROAL (`roal serve`, proceso {pid}), cuya interfaz web está en {url}"
+                ),
+                Some((pid, url, false)) => format!(
+                    "La usa un demonio de ROAL (`roal run`, proceso {pid}, punto de control {url})."
+                ),
+                None => "La usa un demonio de ROAL (`roal run` o `roal serve`) o un contenedor que comparte esta carpeta.".to_owned(),
+            };
+            format!(
+                "ROAL ya se está ejecutando con esta carpeta de datos:\n\n{dir}\n\n{who}\n\nSolo un ROAL puede anunciar desde una carpeta de datos a la vez. Primero hay que detener el otro (Ctrl-C en su terminal, o deteniendo su servicio) o iniciar la aplicación de escritorio con --data-dir <otra carpeta>."
+            )
+        }
         Lang::Fr => {
             let who = match owner {
                 Some((pid, url, true)) => format!(
@@ -113,6 +127,37 @@ pub(crate) fn already_running_message(data_dir: &DataDir, lang: Lang) -> String 
             };
             format!(
                 "ROAL est déjà en cours d’exécution sur ce dossier de données :\n\n{dir}\n\n{who}\n\nUn seul ROAL peut annoncer depuis un dossier de données à la fois. Arrêtez d’abord l’autre (Ctrl-C dans son terminal, ou arrêtez son service), ou lancez l’application avec --data-dir <un autre dossier>."
+            )
+        }
+        Lang::Ru => {
+            let who = match owner {
+                Some((pid, url, true)) => format!(
+                    "Её использует демон ROAL (`roal serve`, процесс {pid}), веб-интерфейс которого доступен по адресу {url}"
+                ),
+                Some((pid, url, false)) => format!(
+                    "Её использует демон ROAL (`roal run`, процесс {pid}, точка управления {url})."
+                ),
+                None => "Её использует демон ROAL (`roal run` или `roal serve`) или контейнер, которому доступна эта папка.".to_owned(),
+            };
+            format!(
+                "ROAL уже работает с этой папкой данных:\n\n{dir}\n\n{who}\n\nАнонсировать из одной папки данных может только один экземпляр ROAL. Сначала остановите другой (Ctrl-C в его терминале или остановкой его службы) или запустите приложение с параметром --data-dir <другая папка>."
+            )
+        }
+        Lang::Zh => {
+            let who = match owner {
+                Some((pid, url, true)) => format!(
+                    "它正被 ROAL 守护进程（`roal serve`，进程 {pid}）使用，其 Web 界面位于 {url}"
+                ),
+                Some((pid, url, false)) => {
+                    format!("它正被 ROAL 守护进程（`roal run`，进程 {pid}，控制端点 {url}）使用。")
+                }
+                None => {
+                    "它正被 ROAL 守护进程（`roal run` 或 `roal serve`）或共享此文件夹的容器使用。"
+                        .to_owned()
+                }
+            };
+            format!(
+                "ROAL 已在此数据文件夹上运行：\n\n{dir}\n\n{who}\n\n同一时间只能有一个 ROAL 从同一数据文件夹发送汇报。请先停止另一个（在其终端中按 Ctrl-C，或停止其服务），或使用 --data-dir <另一个文件夹> 启动桌面应用。"
             )
         }
     }
@@ -141,6 +186,13 @@ pub(crate) fn engine_failure_message(
         (Lang::En, false) => {
             format!("The ROAL engine could not start:\n\n{error}\n\nData folder: {root}")
         }
+        (Lang::Es, true) => format!(
+            "El motor de ROAL no se pudo iniciar:\n\n{error}\n\nHay que corregir o eliminar {} (si falta, se crea uno predeterminado) y volver a iniciar ROAL.",
+            config.display()
+        ),
+        (Lang::Es, false) => {
+            format!("El motor de ROAL no se pudo iniciar:\n\n{error}\n\nCarpeta de datos: {root}")
+        }
         (Lang::Fr, true) => format!(
             "Le moteur de ROAL n’a pas pu démarrer :\n\n{error}\n\nCorrigez ou supprimez {} (un fichier par défaut est créé s’il manque), puis relancez ROAL.",
             config.display()
@@ -148,6 +200,18 @@ pub(crate) fn engine_failure_message(
         (Lang::Fr, false) => format!(
             "Le moteur de ROAL n’a pas pu démarrer :\n\n{error}\n\nDossier de données : {root}"
         ),
+        (Lang::Ru, true) => format!(
+            "Не удалось запустить движок ROAL:\n\n{error}\n\nИсправьте или удалите {} (если его нет, создаётся файл по умолчанию), затем снова запустите ROAL.",
+            config.display()
+        ),
+        (Lang::Ru, false) => {
+            format!("Не удалось запустить движок ROAL:\n\n{error}\n\nПапка данных: {root}")
+        }
+        (Lang::Zh, true) => format!(
+            "ROAL 引擎无法启动：\n\n{error}\n\n请修复或删除 {}（缺失时会创建默认文件），然后重新启动 ROAL。",
+            config.display()
+        ),
+        (Lang::Zh, false) => format!("ROAL 引擎无法启动：\n\n{error}\n\n数据文件夹：{root}"),
     }
 }
 
@@ -159,7 +223,7 @@ mod tests {
     fn config_errors_point_at_config_json() {
         let data_dir = DataDir::new("conf");
         let error = roal_core::Error::InvalidConfig("minUploadRate must be positive".into());
-        for lang in [Lang::En, Lang::Fr] {
+        for lang in Lang::ALL {
             let message = engine_failure_message(&data_dir, &error, lang);
             assert!(message.contains("minUploadRate must be positive"));
             assert!(message.contains(&data_dir.config_file().display().to_string()));
@@ -182,7 +246,7 @@ mod tests {
             r#"{"pid":4242,"url":"http://127.0.0.1:8080/","token":"secret","webUi":true}"#,
         )
         .unwrap();
-        for lang in [Lang::En, Lang::Fr] {
+        for lang in Lang::ALL {
             let named = already_running_message(&data_dir, lang);
             assert!(named.contains("4242"), "{named}");
             assert!(named.contains("http://127.0.0.1:8080/"), "{named}");
