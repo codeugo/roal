@@ -4,9 +4,6 @@
 # this machine in place of 127.0.0.1 when you browse from another one. The link signs the browser
 # in. ROAL generates its token on the first start and keeps it in the data volume, so the link
 # stays the same across restarts and updates.
-#
-# The image is published to the GitHub Container Registry; while the repository is private,
-# log in first: echo <PAT with read:packages> | docker login ghcr.io -u <user> --password-stdin
 
 services:
   roal:

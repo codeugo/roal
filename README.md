@@ -8,6 +8,11 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue.svg" alt="License: Apache-2.0"></a>
 </p>
 
+> [!WARNING]
+> **ROAL is beta software, not a 1.0.** It is still being tested: expect bugs, and expect things
+> to change or break between versions. **The code has not been properly reviewed yet.** Use it at
+> your own risk, especially on trackers where your account matters to you.
+
 ROAL emulates real BitTorrent clients towards trackers. It announces your torrents exactly as
 qBittorrent, Deluge, Transmission, µTorrent and others do, and reports a believable upload that
 follows each swarm, **without ever transferring any data**. It is a ground-up Rust rewrite of
@@ -88,19 +93,17 @@ portable `.zip` runs without installation and keeps its data next to the executa
 ### Docker
 
 ```sh
-ROAL_TOKEN=$(openssl rand -hex 32); echo "token: $ROAL_TOKEN"   # keep it
 docker run -d --name roal \
-  -p 127.0.0.1:8080:8080 \
-  -p 51413:51413 -p 51413:51413/udp \
+  -p 8080:8080 \
   -v roal-data:/data \
-  -e ROAL_TOKEN="$ROAL_TOKEN" \
-  -e ROAL_PEER_PORT=51413 \
   --stop-timeout 30 --restart unless-stopped \
   ghcr.io/codeugo/roal:latest
+docker logs roal
 ```
 
-While the repository is private, `docker login ghcr.io` first (a token with `read:packages`).
-Compose file, volumes, VPN variant, NAS: [Docker](https://github.com/codeugo/roal/wiki/Docker).
+Open the **Web UI** link shown in the logs, with the address of the Docker host in place of
+`127.0.0.1` when you browse from another machine. Compose file, settings, volumes, VPN variant,
+NAS: [Docker](https://github.com/codeugo/roal/wiki/Docker).
 
 ## Documentation
 

@@ -547,8 +547,6 @@ jobs:
           > \`xattr -dr com.apple.quarantine /Applications/ROAL.app\`.
 
           Verify downloads with \`SHA256SUMS\`: \`sha256sum --check --ignore-missing SHA256SUMS\`.
-          While the repository is private, \`docker login ghcr.io\` (a token with \`read:packages\`)
-          is required before pulling the image.
 
           EOF
           cat "$RUNNER_TEMP/notes.md" >> "$GITHUB_STEP_SUMMARY"
