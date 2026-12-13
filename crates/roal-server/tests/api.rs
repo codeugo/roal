@@ -13,7 +13,7 @@ use hyper::body::Bytes;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Request, StatusCode};
 use roal_core::{DataDir, Engine, EngineHandle, EngineOptions, Metainfo};
-use roal_server::{PathPrefix, RunningServer, SecretToken, Server, ServerConfig};
+use roal_server::{RunningServer, SecretToken, Server, ServerConfig};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -156,7 +156,7 @@ async fn put_json(addr: SocketAddr, path: &str, body: &Value) -> Reply {
     send(addr, request).await
 }
 
-async fn upload(addr: SocketAddr, prefix: &str, files: &[(&str, &[u8])]) -> Reply {
+async fn upload(addr: SocketAddr, files: &[(&str, &[u8])]) -> Reply {
     let boundary = "roal-test-boundary";
     let mut body = Vec::new();
     for (name, bytes) in files {
@@ -171,17 +171,13 @@ async fn upload(addr: SocketAddr, prefix: &str, files: &[(&str, &[u8])]) -> Repl
         body.extend_from_slice(b"\r\n");
     }
     body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
-    let request = request(
-        Method::POST,
-        &format!("{prefix}/api/v1/torrents"),
-        Some(TOKEN),
-    )
-    .header(
-        header::CONTENT_TYPE,
-        format!("multipart/form-data; boundary={boundary}"),
-    )
-    .body(Full::new(Bytes::from(body)))
-    .unwrap();
+    let request = request(Method::POST, "/api/v1/torrents", Some(TOKEN))
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={boundary}"),
+        )
+        .body(Full::new(Bytes::from(body)))
+        .unwrap();
     send(addr, request).await
 }
 
@@ -189,6 +185,7 @@ async fn upload(addr: SocketAddr, prefix: &str, files: &[(&str, &[u8])]) -> Repl
 async fn rest_api_contract() {
     let h = Harness::start(|_| {}).await;
     let addr = h.addr();
+    assert_eq!(h.server.local_url(), format!("http://{addr}/"));
 
     // Health needs no token.
     let health = get(addr, "/api/v1/health", None).await;
@@ -293,7 +290,7 @@ async fn rest_api_contract() {
 
     // Torrents: upload, list, duplicates, invalid files, removal.
     let first = torrent("first", 100_000);
-    let added = upload(addr, "", &[("first.torrent", &first)]).await;
+    let added = upload(addr, &[("first.torrent", &first)]).await;
     assert_eq!(added.status, StatusCode::CREATED);
     let added = added.json();
     let hash = Metainfo::from_bytes(&first)
@@ -307,7 +304,6 @@ async fn rest_api_contract() {
 
     let batch = upload(
         addr,
-        "",
         &[
             ("a.torrent", &torrent("a", 10)),
             ("b.torrent", &torrent("b", 20)),
@@ -317,17 +313,16 @@ async fn rest_api_contract() {
     assert_eq!(batch.status, StatusCode::CREATED);
     assert_eq!(batch.json().as_array().unwrap().len(), 2);
 
-    let duplicate = upload(addr, "", &[("again.torrent", &first)]).await;
+    let duplicate = upload(addr, &[("again.torrent", &first)]).await;
     assert_eq!(duplicate.status, StatusCode::CONFLICT);
     assert_eq!(duplicate.error_code(), "conflict");
 
-    let garbage = upload(addr, "", &[("bad.torrent", b"not bencode")]).await;
+    let garbage = upload(addr, &[("bad.torrent", b"not bencode")]).await;
     assert_eq!(garbage.status, StatusCode::BAD_REQUEST);
     assert_eq!(garbage.error_code(), "invalid_torrent");
     // A batch with one invalid file adds nothing.
     let mixed = upload(
         addr,
-        "",
         &[
             ("c.torrent", &torrent("c", 1)),
             ("bad.torrent", b"d4:infoi1ee"),
@@ -400,7 +395,7 @@ async fn pausing_and_resuming_torrents() {
     let addr = h.addr();
     let bytes = torrent("held", 1000);
     assert_eq!(
-        upload(addr, "", &[("held.torrent", &bytes)]).await.status,
+        upload(addr, &[("held.torrent", &bytes)]).await.status,
         StatusCode::CREATED
     );
     let hash = Metainfo::from_bytes(&bytes)
@@ -473,7 +468,7 @@ async fn announce_log_route() {
     let addr = h.addr();
     let bytes = torrent("logged", 1000);
     assert_eq!(
-        upload(addr, "", &[("logged.torrent", &bytes)]).await.status,
+        upload(addr, &[("logged.torrent", &bytes)]).await.status,
         StatusCode::CREATED
     );
     let hash = Metainfo::from_bytes(&bytes)
@@ -511,7 +506,7 @@ async fn announce_log_route() {
 async fn upload_size_limit() {
     let h = Harness::start(|config| config.max_upload_bytes = 4096).await;
     let big = torrent("big", 16384 * 400); // 8 KB of piece hashes
-    let reply = upload(h.addr(), "", &[("big.torrent", &big)]).await;
+    let reply = upload(h.addr(), &[("big.torrent", &big)]).await;
     assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(reply.error_code(), "payload_too_large");
     // Other bodies have their own (small) limit.
@@ -616,61 +611,6 @@ async fn api_only_mode() {
         get(h.addr(), "/api/v1/state", Some(TOKEN)).await.status,
         StatusCode::OK
     );
-    h.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn path_prefix_obfuscation() {
-    let h = Harness::start(|config| config.path_prefix = Some(PathPrefix::new("s3cret").unwrap()))
-        .await;
-    let addr = h.addr();
-    assert_eq!(h.server.local_url(), format!("http://{addr}/s3cret/"));
-
-    for outside in [
-        "/",
-        "/index.html",
-        "/api/v1/health",
-        "/s3cretx/",
-        "/S3CRET/",
-    ] {
-        let reply = get(addr, outside, None).await;
-        assert_eq!(reply.status, StatusCode::NOT_FOUND, "{outside}");
-        assert!(reply.body.is_empty(), "{outside}");
-        assert!(
-            reply.headers.get(header::CONTENT_TYPE).is_none(),
-            "{outside}"
-        );
-        assert!(
-            reply.headers.get(header::CONTENT_SECURITY_POLICY).is_none(),
-            "{outside}"
-        );
-    }
-    let redirect = get(addr, "/s3cret?x=1", None).await;
-    assert_eq!(redirect.status, StatusCode::PERMANENT_REDIRECT);
-    assert_eq!(redirect.headers[header::LOCATION], "s3cret/?x=1");
-
-    let index = get(addr, "/s3cret/", None).await;
-    assert_eq!(index.status, StatusCode::OK);
-    assert!(
-        index.headers[header::CONTENT_TYPE]
-            .to_str()
-            .unwrap()
-            .starts_with("text/html")
-    );
-    assert_eq!(
-        get(addr, "/s3cret/api/v1/health", None).await.status,
-        StatusCode::OK
-    );
-    assert_eq!(
-        get(addr, "/s3cret/api/v1/state", None).await.status,
-        StatusCode::UNAUTHORIZED
-    );
-    assert_eq!(
-        get(addr, "/s3cret/api/v1/state", Some(TOKEN)).await.status,
-        StatusCode::OK
-    );
-    let added = upload(addr, "/s3cret", &[("p.torrent", &torrent("p", 5))]).await;
-    assert_eq!(added.status, StatusCode::CREATED);
     h.stop().await;
 }
 
@@ -839,23 +779,15 @@ async fn batches_are_validated_as_a_whole() {
     let addr = h.addr();
     let present = torrent("present", 10);
     assert_eq!(
-        upload(addr, "", &[("present.torrent", &present)])
-            .await
-            .status,
+        upload(addr, &[("present.torrent", &present)]).await.status,
         StatusCode::CREATED
     );
     let fresh = torrent("fresh", 10);
-    let same_twice = upload(
-        addr,
-        "",
-        &[("fresh.torrent", &fresh), ("copy.torrent", &fresh)],
-    )
-    .await;
+    let same_twice = upload(addr, &[("fresh.torrent", &fresh), ("copy.torrent", &fresh)]).await;
     assert_eq!(same_twice.status, StatusCode::CONFLICT);
     assert_eq!(same_twice.error_code(), "conflict");
     let with_listed = upload(
         addr,
-        "",
         &[("fresh.torrent", &fresh), ("present2.torrent", &present)],
     )
     .await;
@@ -1008,11 +940,11 @@ async fn auth(socket: &mut Socket, token: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn event_stream_protocol() {
-    let h = Harness::start(|config| config.path_prefix = Some(PathPrefix::new("p").unwrap())).await;
+    let h = Harness::start(|_| {}).await;
     let addr = h.addr();
 
     // Snapshot first, then events.
-    let mut socket = open_socket(addr, "/p/api/v1/events", Some(&format!("http://{addr}")))
+    let mut socket = open_socket(addr, "/api/v1/events", Some(&format!("http://{addr}")))
         .await
         .unwrap();
     auth(&mut socket, TOKEN).await;
@@ -1023,40 +955,39 @@ async fn event_stream_protocol() {
     let mut config = snapshot["snapshot"]["config"].clone();
     config["simultaneousSeed"] = json!(3);
     assert_eq!(
-        put_json(addr, "/p/api/v1/config", &config).await.status,
+        put_json(addr, "/api/v1/config", &config).await.status,
         StatusCode::OK
     );
     let event = next_json(&mut socket).await;
     assert_eq!(event["type"], "configChanged");
     assert_eq!(event["config"]["simultaneousSeed"], 3);
 
-    let added = upload(addr, "/p", &[("ws.torrent", &torrent("ws", 1000))]).await;
+    let added = upload(addr, &[("ws.torrent", &torrent("ws", 1000))]).await;
     assert_eq!(added.status, StatusCode::CREATED);
     let event = next_json(&mut socket).await;
     assert_eq!(event["type"], "torrentAdded");
     assert_eq!(event["torrent"]["name"], "ws");
 
     // Wrong token, non-auth first frame: 4401.
-    let mut bad = open_socket(addr, "/p/api/v1/events", None).await.unwrap();
+    let mut bad = open_socket(addr, "/api/v1/events", None).await.unwrap();
     auth(&mut bad, "wrong").await;
     assert_eq!(close_code(&mut bad).await, CloseCode::from(4401));
-    let mut bad = open_socket(addr, "/p/api/v1/events", None).await.unwrap();
+    let mut bad = open_socket(addr, "/api/v1/events", None).await.unwrap();
     bad.send(Message::text("{\"type\":\"hello\"}"))
         .await
         .unwrap();
     assert_eq!(close_code(&mut bad).await, CloseCode::from(4401));
 
-    // Cross-origin pages cannot open the stream; outside the prefix there is nothing.
-    let refused = open_socket(addr, "/p/api/v1/events", Some("https://evil.example")).await;
+    // Cross-origin pages cannot open the stream.
+    let refused = open_socket(addr, "/api/v1/events", Some("https://evil.example")).await;
     assert!(refused.is_err());
     // Not even from another port of the same host.
     let other_port = format!("http://127.0.0.1:{}", addr.port().wrapping_add(1).max(1));
     assert!(
-        open_socket(addr, "/p/api/v1/events", Some(&other_port))
+        open_socket(addr, "/api/v1/events", Some(&other_port))
             .await
             .is_err()
     );
-    assert!(open_socket(addr, "/api/v1/events", None).await.is_err());
 
     // Shutdown closes live sessions with 1001.
     let engine = h.engine.clone();

@@ -4,7 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use roal_server::{AllowedHost, PathPrefix, SecretToken};
+use roal_server::{AllowedHost, SecretToken};
 
 /// Default address of `roal serve` / `roal run --web`.
 pub(crate) const DEFAULT_WEB_PORT: u16 = 8080;
@@ -160,15 +160,6 @@ pub(crate) struct ServeArgs {
     )]
     pub(crate) token_file: Option<PathBuf>,
 
-    /// Serve everything under this secret path segment; anything else gets a bare 404
-    #[arg(
-        long,
-        env = "ROAL_PATH_PREFIX",
-        hide_env_values = true,
-        value_name = "PREFIX"
-    )]
-    pub(crate) path_prefix: Option<PathPrefix>,
-
     /// Also answer to this host name (repeatable; `name` or `name:port`; comma-separated in the
     /// environment variable)
     ///
@@ -206,7 +197,7 @@ pub(crate) struct RunArgs {
     pub(crate) web: bool,
 
     /// Do not start the control endpoint (the instance then cannot be managed)
-    #[arg(long, conflicts_with_all = ["web", "bind", "path_prefix", "allow_iframe", "allowed_hosts"])]
+    #[arg(long, conflicts_with_all = ["web", "bind", "allow_iframe", "allowed_hosts"])]
     pub(crate) no_control: bool,
 
     #[command(flatten)]
@@ -216,7 +207,7 @@ pub(crate) struct RunArgs {
 /// How to reach a running instance.
 #[derive(Debug, Clone, Default, Args)]
 pub(crate) struct ConnectArgs {
-    /// Control the instance at this URL instead of the local one (e.g. `https://host/prefix/`)
+    /// Control the instance at this URL instead of the local one (e.g. `https://seedbox.example.org/`)
     #[arg(long, env = "ROAL_URL", value_name = "URL")]
     pub(crate) url: Option<String>,
 

@@ -15,7 +15,7 @@ export const CLOSE_THROTTLED = 4429;
 /** Minimum delay before reconnecting after {@link CLOSE_THROTTLED} (the server's window is 60 s). */
 export const THROTTLED_RETRY_MS = 30_000;
 
-/** Resolves an API path relative to the page, so any server-side path prefix just works. */
+/** Resolves an API path relative to the page: ROAL may be mounted under a sub-path. */
 function apiUrl(path: string): URL {
   return new URL(`api/v1${path}`, document.baseURI);
 }

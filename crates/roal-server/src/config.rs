@@ -1,4 +1,4 @@
-//! Server configuration: listening address, secret token, path prefix and limits.
+//! Server configuration: listening address, secret token, allowed hosts and limits.
 
 use std::fmt;
 use std::net::SocketAddr;
@@ -18,8 +18,6 @@ pub struct ServerConfig {
     pub bind: SocketAddr,
     /// The secret every API request (and the WebSocket auth frame) must present.
     pub token: SecretToken,
-    /// Optional obfuscation prefix: everything outside it gets a bare 404.
-    pub path_prefix: Option<PathPrefix>,
     /// Serve the embedded web UI. When `false`, only the API is served.
     pub serve_ui: bool,
     /// Allow the UI to be embedded in frames of other origins (JOAL's `joal.iframe.enabled`).
@@ -58,13 +56,11 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
-    /// A configuration with production defaults: UI served, no prefix, frames denied, 10 MiB
-    /// uploads.
+    /// A configuration with production defaults: UI served, frames denied, 10 MiB uploads.
     pub fn new(bind: SocketAddr, token: SecretToken) -> Self {
         Self {
             bind,
             token,
-            path_prefix: None,
             serve_ui: true,
             allow_iframe: false,
             max_upload_bytes: 10 * 1024 * 1024,
@@ -276,66 +272,6 @@ impl FromStr for SecretToken {
     }
 }
 
-/// An obfuscation path prefix such as `/s3cr3t` (JOAL's `joal.ui.path.prefix`): the UI is then
-/// served at `/s3cr3t/` and the API at `/s3cr3t/api/v1`, and any other path gets a bare 404.
-#[derive(Clone, PartialEq, Eq)]
-pub struct PathPrefix(Arc<str>);
-
-/// Why a string is not an acceptable [`PathPrefix`].
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[error(
-    "the path prefix must be a single path segment of 1 to {} characters among A-Z, a-z, 0-9, `-` and `_`",
-    PathPrefix::MAX_LEN
-)]
-pub struct InvalidPathPrefix;
-
-impl PathPrefix {
-    /// Longest accepted prefix (without the leading `/`).
-    pub const MAX_LEN: usize = 128;
-
-    /// Parses `name` or `/name`, where `name` is 1 to [`Self::MAX_LEN`] characters among
-    /// `A-Z a-z 0-9 - _` (a trailing `/` is tolerated).
-    pub fn new(prefix: &str) -> Result<Self, InvalidPathPrefix> {
-        let name = prefix.strip_prefix('/').unwrap_or(prefix);
-        let name = name.strip_suffix('/').unwrap_or(name);
-        let valid = !name.is_empty()
-            && name.len() <= Self::MAX_LEN
-            && name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-        if valid {
-            Ok(Self(Arc::from(format!("/{name}"))))
-        } else {
-            Err(InvalidPathPrefix)
-        }
-    }
-
-    /// The prefix with its leading slash, e.g. `/s3cr3t`.
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-
-    /// The prefix without its leading slash, e.g. `s3cr3t`.
-    pub fn name(&self) -> &str {
-        &self.0[1..]
-    }
-}
-
-impl fmt::Debug for PathPrefix {
-    // The prefix is a weak secret too: keep it out of debug output.
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("PathPrefix(<redacted>)")
-    }
-}
-
-impl FromStr for PathPrefix {
-    type Err = InvalidPathPrefix;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::new(s)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,15 +338,5 @@ mod tests {
         assert_eq!(split_authority("[::1]:8080"), Some(("::1", Some(8080))));
         assert_eq!(split_authority("h:1"), Some(("h", Some(1))));
         assert_eq!(split_authority("h:"), None);
-    }
-
-    #[test]
-    fn prefixes_are_single_segments() {
-        assert_eq!(PathPrefix::new("abc").unwrap().as_str(), "/abc");
-        assert_eq!(PathPrefix::new("/a-b_C9/").unwrap().as_str(), "/a-b_C9");
-        assert_eq!(PathPrefix::new("/abc").unwrap().name(), "abc");
-        for bad in ["", "/", "a/b", "a b", "../x", "é", &"x".repeat(129)] {
-            assert!(PathPrefix::new(bad).is_err(), "{bad}");
-        }
     }
 }

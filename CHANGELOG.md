@@ -5,6 +5,14 @@ All notable changes to ROAL are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Removed
+
+- The path prefix of the web server (`--path-prefix`, `ROAL_PATH_PREFIX`): the web UI is always at
+  `/` and the API at `/api/v1`. The token is what protects them; the prefix only hid the login
+  page. A reverse proxy can still mount ROAL under a sub-path.
+
 ## [0.4.1] - 2026-12-12
 
 ### Added

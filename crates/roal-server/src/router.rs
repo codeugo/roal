@@ -60,7 +60,7 @@ impl AppState {
     }
 }
 
-/// Builds the application, as seen after the path prefix has been stripped.
+/// Builds the application.
 pub(crate) fn build(
     config: &ServerConfig,
     engine: EngineHandle,
@@ -150,7 +150,7 @@ async fn api_layer(State(timeout): State<Duration>, request: Request, next: Next
     response
 }
 
-/// Headers added to every response served under the prefix.
+/// Headers added to every response of the application.
 struct SecurityHeaders(Vec<(HeaderName, HeaderValue)>);
 
 impl SecurityHeaders {

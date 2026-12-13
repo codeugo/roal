@@ -1,4 +1,4 @@
-//! Listening, connection handling, path-prefix filtering and graceful shutdown.
+//! Listening, connection handling, host filtering and graceful shutdown.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -9,8 +9,7 @@ use std::time::Duration;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
-use axum::http::uri::PathAndQuery;
-use axum::http::{HeaderValue, Request, Response, StatusCode, Uri, header};
+use axum::http::{Request, Response, StatusCode, header};
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use roal_core::EngineHandle;
@@ -20,7 +19,7 @@ use tokio::task::JoinHandle;
 use tower::ServiceExt as _;
 
 use crate::auth::{Authenticator, bearer, client_key};
-use crate::config::{AllowedHost, PathPrefix, ServerConfig, split_authority};
+use crate::config::{AllowedHost, ServerConfig, split_authority};
 use crate::error::ServerError;
 use crate::router;
 
@@ -60,7 +59,6 @@ impl Server {
             listener,
             app,
             routing: Arc::new(Routing {
-                prefix: config.path_prefix.clone(),
                 hosts: HostPolicy::new(config.bind, &config.allowed_hosts),
                 auth,
             }),
@@ -74,7 +72,6 @@ impl Server {
         tracing::debug!(%local_addr, "HTTP server listening");
         Ok(RunningServer {
             local_addr,
-            path_prefix: config.path_prefix,
             shutdown: ShutdownHandle(Arc::new(shutdown_tx)),
             task,
             drain: drain_rx,
@@ -88,7 +85,6 @@ impl Server {
 #[derive(Debug)]
 pub struct RunningServer {
     local_addr: SocketAddr,
-    path_prefix: Option<PathPrefix>,
     shutdown: ShutdownHandle,
     task: JoinHandle<()>,
     drain: mpsc::Receiver<()>,
@@ -101,12 +97,7 @@ impl RunningServer {
         self.local_addr
     }
 
-    /// The configured path prefix.
-    pub fn path_prefix(&self) -> Option<&PathPrefix> {
-        self.path_prefix.as_ref()
-    }
-
-    /// The URL of the UI root, e.g. `http://127.0.0.1:8080/prefix/`, always ending with `/`.
+    /// The URL of the UI root, e.g. `http://127.0.0.1:8080/`.
     ///
     /// Unspecified bind addresses (`0.0.0.0`, `::`) are replaced by the matching loopback
     /// address, so the URL is usable from this machine.
@@ -118,8 +109,7 @@ impl RunningServer {
                 SocketAddr::V6(_) => std::net::Ipv6Addr::LOCALHOST.into(),
             });
         }
-        let prefix = self.path_prefix.as_ref().map_or("", PathPrefix::as_str);
-        format!("http://{addr}{prefix}/")
+        format!("http://{addr}/")
     }
 
     /// A handle that can trigger the shutdown from elsewhere.
@@ -176,7 +166,6 @@ struct Acceptor {
 
 /// What a request must match before it reaches the application.
 struct Routing {
-    prefix: Option<PathPrefix>,
     hosts: HostPolicy,
     auth: Arc<Authenticator>,
 }
@@ -347,8 +336,7 @@ impl Acceptor {
     }
 }
 
-/// Routes one request: enforces the allowed hosts and the path prefix, then hands it to the
-/// application.
+/// Routes one request: enforces the allowed hosts, then hands it to the application.
 async fn dispatch(
     app: Router,
     routing: Arc<Routing>,
@@ -360,16 +348,6 @@ async fn dispatch(
     if !routing.hosts.allows(authority(&request)) {
         tracing::debug!(%remote, "request for a host that is not allowed");
         return Ok(bare_not_found());
-    }
-    if let Some(prefix) = &routing.prefix {
-        match strip_prefix(prefix, request.uri()) {
-            Prefixed::Inside(uri) => *request.uri_mut() = uri,
-            Prefixed::Root(location) => return Ok(redirect(&location)),
-            Prefixed::Outside => {
-                tracing::debug!(%remote, "request outside the path prefix");
-                return Ok(bare_not_found());
-            }
-        }
     }
     request.extensions_mut().insert(ConnectInfo(remote));
     request.extensions_mut().insert(slot);
@@ -391,44 +369,7 @@ fn authority<B>(request: &Request<B>) -> Option<&str> {
     }
 }
 
-enum Prefixed {
-    /// Under the prefix: the request URI with the prefix removed.
-    Inside(Uri),
-    /// Exactly the prefix: redirect to this (relative) location, which adds the trailing slash.
-    Root(String),
-    /// Anything else.
-    Outside,
-}
-
-fn strip_prefix(prefix: &PathPrefix, uri: &Uri) -> Prefixed {
-    let Some(rest) = uri.path().strip_prefix(prefix.as_str()) else {
-        return Prefixed::Outside;
-    };
-    let query = uri.query().map(|q| format!("?{q}")).unwrap_or_default();
-    if rest.is_empty() {
-        // Relative to `/prefix`, `prefix/` resolves to `/prefix/` (and still works when a
-        // reverse proxy mounts ROAL under a sub-path).
-        return Prefixed::Root(format!("{}/{query}", prefix.name()));
-    }
-    if !rest.starts_with('/') {
-        return Prefixed::Outside;
-    }
-    match PathAndQuery::try_from(format!("{rest}{query}")) {
-        Ok(path_and_query) => Prefixed::Inside(Uri::from(path_and_query)),
-        Err(_) => Prefixed::Outside,
-    }
-}
-
-fn redirect(location: &str) -> Response<Body> {
-    let mut response = Response::new(Body::empty());
-    *response.status_mut() = StatusCode::PERMANENT_REDIRECT;
-    if let Ok(location) = HeaderValue::try_from(location) {
-        response.headers_mut().insert(header::LOCATION, location);
-    }
-    response
-}
-
-/// A 404 without body nor any header revealing what is behind the prefix.
+/// A 404 without body nor any header revealing what is served.
 fn bare_not_found() -> Response<Body> {
     let mut response = Response::new(Body::empty());
     *response.status_mut() = StatusCode::NOT_FOUND;
@@ -438,30 +379,6 @@ fn bare_not_found() -> Response<Body> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn strip(uri: &str) -> Result<String, Option<String>> {
-        let prefix = PathPrefix::new("s3cret").unwrap();
-        match strip_prefix(&prefix, &uri.parse().unwrap()) {
-            Prefixed::Inside(uri) => Ok(uri.to_string()),
-            Prefixed::Root(location) => Err(Some(location)),
-            Prefixed::Outside => Err(None),
-        }
-    }
-
-    #[test]
-    fn prefix_filtering() {
-        assert_eq!(strip("/s3cret/"), Ok("/".to_owned()));
-        assert_eq!(
-            strip("/s3cret/api/v1/state?x=1"),
-            Ok("/api/v1/state?x=1".to_owned())
-        );
-        assert_eq!(strip("/s3cret"), Err(Some("s3cret/".to_owned())));
-        assert_eq!(strip("/s3cret?a=b"), Err(Some("s3cret/?a=b".to_owned())));
-        assert_eq!(strip("/s3cretx/"), Err(None));
-        assert_eq!(strip("/"), Err(None));
-        assert_eq!(strip("/api/v1/state"), Err(None));
-        assert_eq!(strip("/S3CRET/"), Err(None));
-    }
 
     #[test]
     fn host_policy() {

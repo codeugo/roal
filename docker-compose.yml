@@ -9,8 +9,6 @@
 #   ROAL_TOKEN          required: API / web UI token, 16+ random characters
 #                       (e.g. `openssl rand -hex 32`)
 #   ROAL_PEER_PORT      required: port announced to trackers, published below
-#   ROAL_PATH_PREFIX    optional secret path segment: the UI is then at http://host:8080/<prefix>/
-#                       and every other path answers a bare 404 (uncomment it below)
 #   ROAL_ALLOWED_HOSTS  optional, comma-separated host names of your reverse proxy (e.g.
 #                       roal.example.org): requests for any other name get a bare 404, which
 #                       protects against DNS rebinding (uncomment it below)
@@ -19,7 +17,7 @@
 #   ROAL_LOG_FORMAT     `text` (default) or `json`
 # An empty value is an error, not "unset": leave optional variables commented out instead.
 #
-# Open the UI at http://localhost:8080/<prefix>/#token=<token> (the fragment signs the browser in).
+# Open the UI at http://localhost:8080/#token=<token> (the fragment signs the browser in).
 
 services:
   roal:
@@ -29,7 +27,6 @@ services:
     environment:
       ROAL_TOKEN: ${ROAL_TOKEN:?set ROAL_TOKEN in .env (see .env.example)}
       ROAL_PEER_PORT: ${ROAL_PEER_PORT:?set ROAL_PEER_PORT in .env (see .env.example)}
-      # ROAL_PATH_PREFIX: ${ROAL_PATH_PREFIX:?set ROAL_PATH_PREFIX in .env}
       # ROAL_ALLOWED_HOSTS: ${ROAL_ALLOWED_HOSTS:?set ROAL_ALLOWED_HOSTS in .env}
     # Alternative to ROAL_TOKEN that keeps the token out of `docker inspect`: a Compose secret
     # read through ROAL_TOKEN_FILE (remove ROAL_TOKEN above).

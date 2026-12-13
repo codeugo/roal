@@ -38,7 +38,6 @@ fn roal(dir: &Path, args: &[&str]) -> Command {
         "ROAL_TOKEN",
         "ROAL_URL",
         "ROAL_LOG",
-        "ROAL_PATH_PREFIX",
         "ROAL_TOKEN_FILE",
         "ROAL_ALLOWED_HOSTS",
         "ROAL_PEER_PORT",

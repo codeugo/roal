@@ -100,9 +100,9 @@ STOPSIGNAL SIGTERM
 
 ENTRYPOINT ["/usr/local/bin/roal"]
 # Web UI on all interfaces of the container. The token comes from ROAL_TOKEN or
-# ROAL_TOKEN_FILE (a random one is generated and printed at startup otherwise), the optional
-# path prefix from ROAL_PATH_PREFIX, the peer port from ROAL_PEER_PORT, the accepted host
-# names from ROAL_ALLOWED_HOSTS (any by default, since the bind address is not loopback).
+# ROAL_TOKEN_FILE (a random one is generated and printed at startup otherwise), the peer port
+# from ROAL_PEER_PORT, the accepted host names from ROAL_ALLOWED_HOSTS (any by default, since
+# the bind address is not loopback).
 CMD ["serve", "--bind", "0.0.0.0:8080"]
 
 ARG VERSION=dev

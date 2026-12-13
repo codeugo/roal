@@ -105,7 +105,8 @@ impl ApiClient {
             .trim_end_matches(']')
             .to_owned();
         let port = authority.port_u16().unwrap_or(if tls { 443 } else { 80 });
-        // Accept the UI root as well as a URL pointing at the API root.
+        // Accept the UI root as well as a URL pointing at the API root; the path is the
+        // sub-path a reverse proxy may mount ROAL under.
         let mut base_path = uri.path().to_owned();
         for suffix in ["/api/v1/", "/api/v1"] {
             if let Some(stripped) = base_path.strip_suffix(suffix) {
@@ -468,9 +469,9 @@ mod tests {
 
     #[test]
     fn parses_instance_urls() {
-        let c = ApiClient::new("http://127.0.0.1:8080/s3cret/", String::new()).unwrap();
+        let c = ApiClient::new("http://127.0.0.1:8080/roal/", String::new()).unwrap();
         assert_eq!((c.host.as_str(), c.port), ("127.0.0.1", 8080));
-        assert_eq!(c.base_path, "/s3cret/");
+        assert_eq!(c.base_path, "/roal/");
         let c = ApiClient::new("http://[::1]:9000/p/api/v1", String::new()).unwrap();
         assert_eq!(
             (c.host.as_str(), c.port, c.authority.as_str()),

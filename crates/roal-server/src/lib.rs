@@ -17,22 +17,21 @@
 //!
 //! ## Routes
 //!
-//! Everything lives under an optional [`PathPrefix`]; requests outside it get a bare 404 and the
-//! prefix itself redirects to `{prefix}/`. Requests for a host name that is not allowed (see
-//! [`ServerConfig::allowed_hosts`]) get the same bare 404.
+//! Requests for a host name that is not allowed (see [`ServerConfig::allowed_hosts`]) get a bare
+//! 404.
 //!
 //! | Route | Auth | |
 //! |---|---|---|
-//! | `GET {prefix}/…` | no | the web UI (unless [`ServerConfig::serve_ui`] is `false`) |
-//! | `GET {prefix}/api/v1/health` | no | `{"status":"ok"}` |
-//! | `GET {prefix}/api/v1/state` | bearer | `Snapshot` |
-//! | `POST {prefix}/api/v1/seeding/start`, `/seeding/stop` | bearer | 204 |
-//! | `GET`, `PUT {prefix}/api/v1/config` | bearer | `Config` |
-//! | `GET {prefix}/api/v1/clients` | bearer | available profile names |
-//! | `GET {prefix}/api/v1/torrents` | bearer | `[Torrent]` |
-//! | `POST {prefix}/api/v1/torrents` | bearer | multipart `file` parts → 201 `[Torrent]` |
-//! | `DELETE {prefix}/api/v1/torrents/{infoHash}` | bearer | 204 |
-//! | `GET {prefix}/api/v1/events` | in-band | WebSocket event stream (see below) |
+//! | `GET /…` | no | the web UI (unless [`ServerConfig::serve_ui`] is `false`) |
+//! | `GET /api/v1/health` | no | `{"status":"ok"}` |
+//! | `GET /api/v1/state` | bearer | `Snapshot` |
+//! | `POST /api/v1/seeding/start`, `/seeding/stop` | bearer | 204 |
+//! | `GET`, `PUT /api/v1/config` | bearer | `Config` |
+//! | `GET /api/v1/clients` | bearer | available profile names |
+//! | `GET /api/v1/torrents` | bearer | `[Torrent]` |
+//! | `POST /api/v1/torrents` | bearer | multipart `file` parts → 201 `[Torrent]` |
+//! | `DELETE /api/v1/torrents/{infoHash}` | bearer | 204 |
+//! | `GET /api/v1/events` | in-band | WebSocket event stream (see below) |
 //!
 //! Errors are `{"error":{"code":"...","message":"..."}}`; codes are those of
 //! [`roal_core::ErrorCode`] plus `unauthorized`, `too_many_requests` (429 with `Retry-After`:
@@ -58,10 +57,7 @@ mod server;
 mod ui;
 mod ws;
 
-pub use config::{
-    AllowedHost, InvalidAllowedHost, InvalidPathPrefix, InvalidToken, PathPrefix, SecretToken,
-    ServerConfig,
-};
+pub use config::{AllowedHost, InvalidAllowedHost, InvalidToken, SecretToken, ServerConfig};
 pub use error::ServerError;
 pub use server::{RunningServer, Server, ShutdownHandle};
 

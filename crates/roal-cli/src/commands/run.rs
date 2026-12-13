@@ -145,7 +145,6 @@ async fn start_server(
         SocketAddr::from((Ipv4Addr::LOCALHOST, port))
     });
     let mut config = ServerConfig::new(bind, token.clone());
-    config.path_prefix.clone_from(&serve.path_prefix);
     config.serve_ui = args.web;
     config.allow_iframe = serve.allow_iframe;
     config.allowed_hosts.clone_from(&serve.allowed_hosts);
@@ -186,9 +185,6 @@ async fn start_server(
             addr = %server.local_addr(),
             "ROAL is reachable from the network over plain HTTP: put it behind a TLS-terminating reverse proxy"
         );
-        if serve.path_prefix.is_none() {
-            tracing::warn!("no --path-prefix: anyone who finds the port sees a ROAL login page");
-        }
         if serve.allowed_hosts.is_empty() {
             tracing::info!(
                 "any host name is accepted; --allowed-host <NAME> restricts them to the names you use (protection against DNS rebinding)"
