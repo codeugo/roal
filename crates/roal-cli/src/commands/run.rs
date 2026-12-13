@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use roal_core::model::{AnnounceEvent, Event};
-use roal_core::{Engine, EngineHandle, EngineOptions, Error, InfoHash, Timestamp};
+use roal_core::{DataDir, Engine, EngineHandle, EngineOptions, Error, InfoHash, Timestamp};
 use roal_server::{RunningServer, SecretToken, Server, ServerConfig};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -135,10 +135,10 @@ async fn start_server(
     engine: &EngineHandle,
 ) -> anyhow::Result<(RunningServer, InstanceFile)> {
     let serve = &args.serve;
-    let generated = token.is_none();
+    let stored = token.is_none();
     let token = match token {
         Some(token) => token,
-        None => SecretToken::generate().context("cannot generate a token")?,
+        None => stored_token(&ctx.data_dir)?,
     };
     let bind = serve.bind.unwrap_or_else(|| {
         let port = if args.web { DEFAULT_WEB_PORT } else { 0 };
@@ -171,7 +171,7 @@ async fn start_server(
 
     let exposed = !bind.ip().is_loopback();
     if args.web {
-        banner(ctx, &server, &token, generated, exposed);
+        banner(ctx, &server, &token, stored, exposed);
         if !roal_server::UI_EMBEDDED {
             tracing::warn!(
                 "this binary was built without the web UI: a placeholder page is served (build web/ and rebuild)"
@@ -190,7 +190,7 @@ async fn start_server(
                 "any host name is accepted; --allowed-host <NAME> restricts them to the names you use (protection against DNS rebinding)"
             );
         }
-        if !generated && token.expose().len() < WEAK_TOKEN_LEN {
+        if !stored && token.expose().len() < WEAK_TOKEN_LEN {
             tracing::warn!(
                 "the token is short ({} characters): prefer at least {WEAK_TOKEN_LEN}, or omit --token to get a random one",
                 token.expose().len()
@@ -200,9 +200,25 @@ async fn start_server(
     Ok((server, instance_file))
 }
 
+/// The token of a run that is not given one: the one kept in `<data-dir>/token`, generated on
+/// first use (or when the file is unusable), so that browsers stay signed in across restarts.
+fn stored_token(data_dir: &DataDir) -> anyhow::Result<SecretToken> {
+    let path = data_dir.token_file();
+    let kept = read_token_file(&path)
+        .ok()
+        .and_then(|text| SecretToken::new(&text).ok());
+    if let Some(token) = kept {
+        return Ok(token);
+    }
+    let token = SecretToken::generate().context("cannot generate a token")?;
+    roal_core::files::write_private_atomically(&path, format!("{}\n", token.expose()).as_bytes())
+        .with_context(|| format!("cannot write {}", path.display()))?;
+    Ok(token)
+}
+
 /// The startup message of `--web`, printed once on stderr (the token is deliberately not
 /// logged through `tracing`).
-fn banner(ctx: &Ctx, server: &RunningServer, token: &SecretToken, generated: bool, exposed: bool) {
+fn banner(ctx: &Ctx, server: &RunningServer, token: &SecretToken, stored: bool, exposed: bool) {
     let paint = |text: &str, s| ctx.err.paint(text, s);
     let url = server.local_url();
     let mut lines = vec![
@@ -213,7 +229,7 @@ fn banner(ctx: &Ctx, server: &RunningServer, token: &SecretToken, generated: boo
             paint(env!("CARGO_PKG_VERSION"), style::DIM)
         ),
     ];
-    if generated {
+    if stored {
         lines.push(format!(
             "  Web UI   {}",
             paint(
@@ -225,7 +241,7 @@ fn banner(ctx: &Ctx, server: &RunningServer, token: &SecretToken, generated: boo
             "  Token    {}  {}",
             token.expose(),
             paint(
-                "(generated for this run; pass --token to choose one)",
+                "(kept in the data directory; pass --token to choose one)",
                 style::DIM
             )
         ));

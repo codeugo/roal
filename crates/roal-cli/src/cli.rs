@@ -144,7 +144,7 @@ pub(crate) struct ServeArgs {
     #[arg(long, value_name = "ADDR[:PORT]", value_parser = parse_bind)]
     pub(crate) bind: Option<SocketAddr>,
 
-    /// API token [default: a random 256-bit token, printed at startup]
+    /// API token [default: a random 256-bit token, generated once and kept in the data directory]
     ///
     /// Visible to other local users in the process list: prefer `ROAL_TOKEN` or --token-file.
     #[arg(long, env = "ROAL_TOKEN", hide_env_values = true, value_name = "TOKEN")]

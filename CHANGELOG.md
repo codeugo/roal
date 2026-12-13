@@ -7,6 +7,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `roal run` and `roal serve` without `--token` no longer generate a new token at every start:
+  the token is generated once and kept in `<data-dir>/token` (owner-only on Unix), so browsers
+  stay signed in across restarts. Delete the file to get a new one.
+- The example `docker-compose.yml` needs no `.env` file any more: a named volume for the data,
+  the generated token, and every other setting optional. `.env.example` is gone.
+
 ### Removed
 
 - The path prefix of the web server (`--path-prefix`, `ROAL_PATH_PREFIX`): the web UI is always at

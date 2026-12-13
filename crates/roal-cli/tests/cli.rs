@@ -540,6 +540,41 @@ impl Drop for Instance {
     }
 }
 
+/// Without `--token`, the token is generated once and kept in the data directory.
+#[test]
+fn generated_token_is_kept_across_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let token_of_a_run = || {
+        let instance = Instance::start(&data, &["--paused"]);
+        let info: Value =
+            serde_json::from_slice(&std::fs::read(data.join("instance.json")).unwrap()).unwrap();
+        instance.stop(&data);
+        info["token"].as_str().unwrap().to_owned()
+    };
+
+    let first = token_of_a_run();
+    assert_eq!(first.len(), 64);
+    let stored = std::fs::read_to_string(data.join("token")).unwrap();
+    assert_eq!(stored.trim(), first);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let mode = std::fs::metadata(data.join("token"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+    assert_eq!(token_of_a_run(), first);
+
+    // An unusable file is replaced by a new token.
+    std::fs::write(data.join("token"), "not a token\n").unwrap();
+    let replaced = token_of_a_run();
+    assert_eq!(replaced.len(), 64);
+    assert_ne!(replaced, first);
+}
+
 #[test]
 fn live_instance_is_managed_through_its_control_endpoint() {
     let dir = tempfile::tempdir().unwrap();

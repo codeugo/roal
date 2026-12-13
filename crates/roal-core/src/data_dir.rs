@@ -123,6 +123,11 @@ impl DataDir {
         self.root.join("instance.json")
     }
 
+    /// `<root>/token`, the API token `roal run` generates when it is not given one.
+    pub fn token_file(&self) -> PathBuf {
+        self.root.join("token")
+    }
+
     /// `<root>/instance.lock`, the file locked by the running engine.
     pub fn lock_file(&self) -> PathBuf {
         self.root.join("instance.lock")
