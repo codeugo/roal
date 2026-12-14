@@ -138,16 +138,25 @@ fn start(
     Ok(())
 }
 
-/// Makes the toolkit draw every window in `theme`, at start-up and when the setting changes.
-/// On macOS, wxWidgets takes "the system theme" as the appearance in use at the time of the
-/// call: going back to it from Light or Dark only shows at the next start.
+/// Makes the toolkit draw every window in `theme` until the app quits; called before any
+/// window exists. The system theme is the one in use right now: it is asked for as light or
+/// dark, not as "the system's", which wxWidgets would follow when the system changes while the
+/// toolbar keeps the glyphs and the background it was built with.
 fn apply_theme(theme: Theme) {
-    let appearance = match theme {
-        Theme::System => Appearance::System,
-        Theme::Light => Appearance::Light,
-        Theme::Dark => Appearance::Dark,
+    let dark = match theme {
+        Theme::Light => false,
+        Theme::Dark => true,
+        Theme::System => {
+            // On Windows the toolkit only knows the system theme once it follows it.
+            let _ = set_appearance(Appearance::System);
+            wxdragon::appearance::is_system_dark_mode()
+        }
     };
-    let result = set_appearance(appearance);
+    let result = set_appearance(if dark {
+        Appearance::Dark
+    } else {
+        Appearance::Light
+    });
     if result != AppearanceResult::Ok {
         tracing::warn!(?theme, ?result, "cannot apply the theme");
     }

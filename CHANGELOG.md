@@ -5,6 +5,16 @@ All notable changes to ROAL are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Desktop app: the theme is decided when ROAL starts and kept until it quits. The Theme setting
+  applies the next time ROAL starts, like the language (0.5.1 applied it at once), and the system
+  theme is the one in use at start-up: a change of the system theme while ROAL runs shows at the
+  next start, where 0.5.1 followed it by making the toolbar again. The web UI still applies its
+  Theme setting at once.
+
 ## [0.5.1] - 2026-12-14
 
 ### Added

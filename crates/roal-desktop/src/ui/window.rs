@@ -70,8 +70,6 @@ pub(crate) struct MainWindow {
     /// The torrent list.
     pub(crate) list: ListCtrl,
     toolbar: Option<ToolBar>,
-    /// The colour the toolbar was built in (see [`icons::glyph_colour`]).
-    glyph_colour: String,
     status: StatusBar,
     commands: Option<Commands>,
     /// The rows in the list control, to only rewrite the cells that changed.
@@ -95,8 +93,7 @@ impl MainWindow {
             frame.set_icon(&icon);
         }
         frame.set_menu_bar(menu_bar());
-        let glyph_colour = icons::glyph_colour();
-        let toolbar = build_toolbar(&frame, &glyph_colour);
+        let toolbar = build_toolbar(&frame);
         let list = build_list(&frame);
         let status = build_status_bar(&frame);
         // The dot images are bitmaps of a fixed size in physical pixels: the idle handler
@@ -109,33 +106,10 @@ impl MainWindow {
             frame,
             list,
             toolbar,
-            glyph_colour,
             status,
             commands: None,
             shown: Vec::new(),
             lang,
-        }
-    }
-
-    /// Makes the toolbar again when the theme changed, the system's or the one chosen in the
-    /// settings: its glyphs and, on Windows, its background are fixed when it is built, and
-    /// wxdragon cannot change them. Called periodically. The old toolbar goes in one call and
-    /// the new one comes in the next: wxdragon destroys a window once the current event is
-    /// over, and the frame only takes a toolbar when it has none.
-    pub(crate) fn follow_theme(&mut self) {
-        let glyph_colour = icons::glyph_colour();
-        if glyph_colour == self.glyph_colour {
-            return;
-        }
-        if let Some(old) = self.toolbar.take() {
-            old.destroy();
-            return;
-        }
-        self.toolbar = build_toolbar(&self.frame, &glyph_colour);
-        if self.toolbar.is_some() {
-            self.glyph_colour = glyph_colour;
-            // Every tool of the new toolbar is enabled.
-            self.commands = None;
         }
     }
 
@@ -447,7 +421,7 @@ fn menu_bar() -> MenuBar {
 /// In dark mode the toolbar also takes the menu bar's colour (wxWidgets gives it the slightly
 /// lighter button face colour), so that the two share one flat surface as in the system's own
 /// windows; in light mode both already use the system colours.
-fn build_toolbar(frame: &Frame, glyph_colour: &str) -> Option<ToolBar> {
+fn build_toolbar(frame: &Frame) -> Option<ToolBar> {
     let s = tr();
     let icons_only = ToolBarStyle::Default | ToolBarStyle::Flat | ToolBarStyle::NoDivider;
     // On macOS the frame's toolbar is the system one, merged with the title bar: it shows the
@@ -465,33 +439,33 @@ fn build_toolbar(frame: &Frame, glyph_colour: &str) -> Option<ToolBar> {
     toolbar.add_tool_bundle(
         ids::START,
         s.tool_start,
-        &icons::toolbar_glyph(icons::glyph::START, glyph_colour),
+        &icons::toolbar_glyph(icons::glyph::START),
         s.tip_start,
     );
     toolbar.add_tool_bundle(
         ids::STOP,
         s.tool_stop,
-        &icons::toolbar_glyph(icons::glyph::STOP, glyph_colour),
+        &icons::toolbar_glyph(icons::glyph::STOP),
         s.tip_stop,
     );
     toolbar.add_separator();
     toolbar.add_tool_bundle(
         ids::ADD,
         s.tool_add,
-        &icons::toolbar_glyph(icons::glyph::ADD, glyph_colour),
+        &icons::toolbar_glyph(icons::glyph::ADD),
         s.tip_add,
     );
     toolbar.add_tool_bundle(
         ids::REMOVE,
         s.tool_remove,
-        &icons::toolbar_glyph(icons::glyph::REMOVE, glyph_colour),
+        &icons::toolbar_glyph(icons::glyph::REMOVE),
         s.tip_remove,
     );
     toolbar.add_separator();
     toolbar.add_tool_bundle(
         ids::SETTINGS,
         s.tool_settings,
-        &icons::toolbar_glyph(icons::glyph::SETTINGS, glyph_colour),
+        &icons::toolbar_glyph(icons::glyph::SETTINGS),
         s.tip_settings,
     );
     toolbar.realize();

@@ -273,8 +273,8 @@ fn network_group(dialog: Dialog, form: &Form, gap: i32) -> Option<(StaticBoxSize
     Some((group, proxy))
 }
 
-/// The UI language, with a hint below (it applies at the next start), the theme (applied on OK)
-/// and the desktop options.
+/// The UI language and the theme, with a hint below (they apply at the next start), and the
+/// desktop options.
 fn application_group(
     dialog: Dialog,
     form: &Form,
@@ -303,8 +303,7 @@ fn application_group(
         language.set_selection(u32::try_from(index).unwrap_or_default());
     }
     grid.add(&language, 0, CENTRED, 0);
-    hint_row(parent, &grid, s.language_hint);
-    // Further from the hint than the hint is from its control.
+    // As far from the language as the rows of the Seeding group are from each other.
     let spaced = CENTRED | SizerFlag::Top;
     grid.add(&label(parent, s.theme), 0, spaced, gap / 2);
     let theme = Choice::builder(&parent)
@@ -319,6 +318,7 @@ fn application_group(
         theme.set_selection(u32::try_from(index).unwrap_or_default());
     }
     grid.add(&theme, 0, spaced, gap / 2);
+    hint_row(parent, &grid, s.restart_hint);
     group.add_sizer(&grid, 0, SizerFlag::Expand | SizerFlag::All, gap);
 
     let check = |text: &str, value: bool| {
