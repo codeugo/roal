@@ -78,6 +78,7 @@ fn start(
     let (sender, messages) = mpsc::channel();
     let pump_scheduled = Arc::new(AtomicBool::new(false));
     let sink = sink(sender, Arc::clone(&pump_scheduled));
+    let leaving = Arc::new(AtomicBool::new(false));
     let bridge = Bridge::start(&runtime, data_dir.clone(), Arc::clone(&sink)).map_err(|error| {
         tracing::error!(%error, "the engine could not start");
         match error {
@@ -112,6 +113,7 @@ fn start(
         data_dir,
         messages,
         pump_scheduled,
+        leaving: Arc::clone(&leaving),
         lang,
     });
 
@@ -130,7 +132,10 @@ fn start(
 
     if let Some(server) = server {
         let forward = Arc::clone(&sink);
-        if let Err(error) = server.serve(move |request| forward(Message::SecondLaunch(request))) {
+        let result = server.serve(leaving, move |request| {
+            forward(Message::SecondLaunch(request));
+        });
+        if let Err(error) = result {
             tracing::warn!(%error, "cannot serve second launches");
         }
     }

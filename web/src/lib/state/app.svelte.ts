@@ -231,7 +231,11 @@ class AppStore {
     let added = 0;
     for (const r of results) {
       if (r.ok) {
-        this.#onMessage({ type: 'torrentAdded', torrent: r.torrent });
+        // The reply shows the torrent as it was when added: it must not replace a row the
+        // stream has brought up to date since (the other files were still being sent).
+        if (!this.ui.torrents.some((t) => t.infoHash === r.torrent.infoHash)) {
+          this.#onMessage({ type: 'torrentAdded', torrent: r.torrent });
+        }
         added++;
       } else {
         if (r.error.unauthorized) {

@@ -5,6 +5,20 @@ All notable changes to ROAL are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Stopping or quitting no longer cuts short the `stopped` announce of a torrent paused or removed
+  a moment before: ROAL waits for it like for the others, within the same deadline.
+- A torrent whose file cannot be archived or deleted (a read-only torrents directory, for
+  instance) no longer comes back at the next scan of the directory, where it announced `started`
+  then `stopped` again each time. It stays out until its file is gone or ROAL restarts.
+- Desktop app: a launch made while ROAL is quitting (a `.torrent` opened, or ROAL started again
+  right after Quit) is no longer lost: it waits for the quit to finish, then starts.
+- Web UI: adding several torrents at once no longer blanks the peers and the last announce of
+  the first ones until their next announce.
+
 ## [0.5.2] - 2026-12-14
 
 ### Changed

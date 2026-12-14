@@ -7,10 +7,12 @@
 //! ```
 //!
 //! The running instance listens on `127.0.0.1:<port>`. A second launch connects, sends one JSON
-//! line `{"token", "cwd", "args"}` and waits for `ok`. The token (random, in a file only the
-//! user can read) keeps other local users and web pages from driving the app; the lock makes
-//! the election race-free; a crashed instance releases its lock with its process, and its stale
-//! endpoint file is simply overwritten by the next one.
+//! line `{"token", "cwd", "args"}` and waits for `ok`. An instance that is quitting answers
+//! `bye` instead and drops the request: the second launch waits for the lock and becomes the
+//! instance. The token (random, in a file only the user can read) keeps other local users and
+//! web pages from driving the app; the lock makes the election race-free; a crashed instance
+//! releases its lock with its process, and its stale endpoint file is simply overwritten by the
+//! next one.
 //!
 //! Plain `std` networking keeps this independent of the UI toolkit and testable.
 
@@ -18,6 +20,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -32,6 +36,9 @@ const MAX_REQUEST: u64 = 1024 * 1024;
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a second launch waits for the first one to publish its endpoint.
 const CONNECT_PATIENCE: Duration = Duration::from_secs(5);
+/// How long a second launch waits for a quitting instance to exit (its engine stops within a
+/// bounded time, well below this).
+const QUIT_PATIENCE: Duration = Duration::from_secs(30);
 
 /// What a second launch sends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +62,15 @@ struct Endpoint {
     token: String,
 }
 
+/// What the running instance answered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reply {
+    /// It took the request.
+    Taken,
+    /// It is quitting and dropped the request.
+    Quitting,
+}
+
 /// The outcome of [`acquire`].
 #[derive(Debug)]
 pub(crate) enum Acquired {
@@ -74,7 +90,8 @@ pub(crate) struct Server {
     _lock: File,
 }
 
-/// Becomes the instance, or forwards `request` to the running one.
+/// Becomes the instance, or forwards `request` to the running one. When that one is quitting,
+/// waits for it to exit and becomes the instance.
 pub(crate) fn acquire(dir: &Path, request: &Request) -> io::Result<Acquired> {
     roal_core::files::create_private_dir_all(dir)?;
     let lock = OpenOptions::new()
@@ -86,10 +103,34 @@ pub(crate) fn acquire(dir: &Path, request: &Request) -> io::Result<Acquired> {
     match lock.try_lock() {
         Ok(()) => serve_from(dir, lock).map(Acquired::Primary),
         Err(std::fs::TryLockError::WouldBlock) => {
-            forward(dir, request)?;
-            Ok(Acquired::Forwarded)
+            if forward(dir, request)? == Reply::Taken {
+                return Ok(Acquired::Forwarded);
+            }
+            tracing::info!("the running instance is quitting: waiting for it to exit");
+            wait_for_lock(&lock, QUIT_PATIENCE)?;
+            serve_from(dir, lock).map(Acquired::Primary)
         }
         Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
+
+/// Takes `lock` as soon as its holder lets go of it, waiting at most `patience`.
+fn wait_for_lock(lock: &File, patience: Duration) -> io::Result<()> {
+    let deadline = Instant::now() + patience;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(std::fs::TryLockError::Error(error)) => return Err(error),
+            Err(std::fs::TryLockError::WouldBlock) if Instant::now() >= deadline => {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "the running instance is still quitting",
+                ));
+            }
+            Err(std::fs::TryLockError::WouldBlock) => {
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        }
     }
 }
 
@@ -111,13 +152,13 @@ fn serve_from(dir: &Path, lock: File) -> io::Result<Server> {
     })
 }
 
-fn forward(dir: &Path, request: &Request) -> io::Result<()> {
+fn forward(dir: &Path, request: &Request) -> io::Result<Reply> {
     let deadline = Instant::now() + CONNECT_PATIENCE;
     loop {
         // The first instance may still be starting (lock taken, endpoint not written yet), or
         // the endpoint may be a stale one being replaced: retry for a little while.
         match try_forward(dir, request) {
-            Ok(()) => return Ok(()),
+            Ok(reply) => return Ok(reply),
             Err(error) if Instant::now() >= deadline => return Err(error),
             Err(error) => {
                 tracing::debug!(%error, "the running instance is not reachable yet");
@@ -127,7 +168,7 @@ fn forward(dir: &Path, request: &Request) -> io::Result<()> {
     }
 }
 
-fn try_forward(dir: &Path, request: &Request) -> io::Result<()> {
+fn try_forward(dir: &Path, request: &Request) -> io::Result<Reply> {
     let endpoint: Endpoint = serde_json::from_slice(&std::fs::read(dir.join(ENDPOINT_FILE))?)
         .map_err(io::Error::other)?;
     let address = SocketAddr::from((Ipv4Addr::LOCALHOST, endpoint.port));
@@ -143,25 +184,30 @@ fn try_forward(dir: &Path, request: &Request) -> io::Result<()> {
     stream.write_all(&line)?;
     let mut reply = String::new();
     BufReader::new(stream).take(16).read_line(&mut reply)?;
-    if reply.trim() == "ok" {
-        Ok(())
-    } else {
-        Err(io::Error::new(
+    match reply.trim() {
+        "ok" => Ok(Reply::Taken),
+        "bye" => Ok(Reply::Quitting),
+        _ => Err(io::Error::new(
             io::ErrorKind::PermissionDenied,
             "the running instance refused the request",
-        ))
+        )),
     }
 }
 
 impl Server {
     /// Serves second launches on a background thread, calling `on_request` for each valid one
-    /// (from that thread).
-    pub(crate) fn serve(self, on_request: impl Fn(Request) + Send + 'static) -> io::Result<()> {
+    /// (from that thread). Once `quitting` is set, they are told to wait for this instance to
+    /// exit instead.
+    pub(crate) fn serve(
+        self,
+        quitting: Arc<AtomicBool>,
+        on_request: impl Fn(Request) + Send + 'static,
+    ) -> io::Result<()> {
         std::thread::Builder::new()
             .name("single-instance".into())
             .spawn(move || {
                 for stream in self.listener.incoming() {
-                    match stream.and_then(|stream| self.handle(&stream)) {
+                    match stream.and_then(|stream| self.handle(&stream, &quitting)) {
                         Ok(Some(request)) => on_request(request),
                         Ok(None) => {}
                         Err(error) => tracing::debug!(%error, "bad single-instance connection"),
@@ -171,7 +217,7 @@ impl Server {
             .map(drop)
     }
 
-    fn handle(&self, stream: &TcpStream) -> io::Result<Option<Request>> {
+    fn handle(&self, stream: &TcpStream, quitting: &AtomicBool) -> io::Result<Option<Request>> {
         stream.set_read_timeout(Some(IO_TIMEOUT))?;
         stream.set_write_timeout(Some(IO_TIMEOUT))?;
         let mut line = Vec::new();
@@ -181,10 +227,15 @@ impl Server {
         let accepted = serde_json::from_slice::<Envelope>(&line)
             .ok()
             .filter(|envelope| constant_time_eq(envelope.token.as_bytes(), self.token.as_bytes()));
-        let reply: &[u8] = if accepted.is_some() { b"ok\n" } else { b"no\n" };
+        let request = accepted.map(|envelope| envelope.request);
+        let (reply, request): (&[u8], _) = match request {
+            None => (b"no\n", None),
+            Some(_) if quitting.load(Ordering::Acquire) => (b"bye\n", None),
+            Some(request) => (b"ok\n", Some(request)),
+        };
         let mut writer = stream;
         writer.write_all(reply)?;
-        Ok(accepted.map(|envelope| envelope.request))
+        Ok(request)
     }
 }
 
@@ -227,8 +278,11 @@ mod tests {
             panic!("the first launch must become the instance");
         };
         let (tx, rx) = mpsc::channel();
+        let quitting = Arc::new(AtomicBool::new(false));
         server
-            .serve(move |request| tx.send(request).unwrap())
+            .serve(Arc::clone(&quitting), move |request| {
+                tx.send(request).unwrap();
+            })
             .unwrap();
 
         for arg in ["a.torrent", "--quit"] {
@@ -241,6 +295,39 @@ mod tests {
                 request(arg)
             );
         }
+
+        // Quitting: the request is dropped and the second launch is told so.
+        quitting.store(true, Ordering::Release);
+        assert_eq!(
+            forward(dir.path(), &request("late.torrent")).unwrap(),
+            Reply::Quitting
+        );
+        assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    }
+
+    #[test]
+    fn a_second_launch_takes_the_lock_once_the_instance_has_exited() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || {
+            OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(dir.path().join(LOCK_FILE))
+                .unwrap()
+        };
+        let (held, waiting) = (open(), open());
+        held.try_lock().unwrap();
+        let error = wait_for_lock(&waiting, Duration::from_millis(200)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+
+        let exit = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            drop(held);
+        });
+        wait_for_lock(&waiting, Duration::from_secs(10)).unwrap();
+        exit.join().unwrap();
     }
 
     #[test]
@@ -252,7 +339,7 @@ mod tests {
         let port = server.listener.local_addr().unwrap().port();
         let (tx, rx) = mpsc::channel();
         server
-            .serve(move |request| tx.send(request).unwrap())
+            .serve(Arc::default(), move |request| tx.send(request).unwrap())
             .unwrap();
 
         let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();

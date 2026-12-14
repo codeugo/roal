@@ -458,6 +458,43 @@ async fn swarm_without_leechers_is_dropped_unless_kept() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn torrent_that_cannot_be_archived_stays_out() {
+    let mut h = Harness::with(
+        &[("stuck", 1000, TRACKER)],
+        |c| c.keep_torrent_with_zero_leechers = false,
+        Box::new(|_| ok(10, 0, 1800)),
+        |s| s.options.rescan_interval = Duration::from_secs(30),
+    )
+    .await;
+    let hash = h.hashes[0];
+    // A file where the archive directory should be: nothing can be moved there.
+    std::fs::remove_dir(h.data.archive_dir()).unwrap();
+    std::fs::write(h.data.archive_dir(), b"").unwrap();
+    h.handle.start().await.unwrap();
+    settle().await;
+    assert_eq!(removed(&h.drain()), [(hash, RemovalReason::NoLeechers)]);
+    let file = h.data.torrents_dir().join("stuck.torrent");
+    assert!(file.exists());
+
+    // The scans that still find the file do not bring it back (it used to announce `started`
+    // then `stopped` at every scan).
+    tokio::time::sleep(Duration::from_secs(95)).await;
+    settle().await;
+    assert!(h.torrent(hash).await.is_none());
+    assert_eq!(h.tracker.sent(hash), [Started, Stopped]);
+
+    // Once the file has gone, the torrent can be added again.
+    let bytes = std::fs::read(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    settle().await;
+    std::fs::write(&file, bytes).unwrap();
+    tokio::time::sleep(Duration::from_secs(30)).await;
+    settle().await;
+    assert_eq!(h.tracker.sent(hash), [Started, Stopped, Started, Stopped]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn failing_trackers_rotate_back_off_and_give_up() {
     let mut h = Harness::new(
         &[(
@@ -1079,6 +1116,25 @@ async fn readded_torrent_starts_after_its_previous_stopped_landed() {
 // ---------------------------------------------------------------------------------------------
 
 static IPV6_LOOKUPS: AtomicU16 = AtomicU16::new(0);
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_waits_for_the_stopped_of_a_torrent_paused_just_before() {
+    let h = Harness::with(
+        &[("paused", 1000, TRACKER)],
+        |_| {},
+        Box::new(|_| ok(3, 3, 1800)),
+        |s| s.delay = delay_for(Stopped, 5),
+    )
+    .await;
+    let hash = h.hashes[0];
+    h.handle.start().await.unwrap();
+    settle().await;
+    h.handle.pause_torrent(hash).await.unwrap();
+    // No torrent is active any more: the shutdown used to return at once, cutting the
+    // `stopped` short.
+    h.handle.clone().shutdown().await.unwrap();
+    assert_eq!(h.tracker.landed(hash), [Started, Stopped]);
+}
 
 /// A new address at every lookup: `2001:4860::<lookup number>`.
 #[allow(clippy::unnecessary_wraps)] // the signature of `Backend::local_ipv6`

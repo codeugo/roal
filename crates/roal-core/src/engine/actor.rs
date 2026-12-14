@@ -360,6 +360,9 @@ pub(crate) struct Actor {
     state: State,
     available_clients: Vec<String>,
     torrents: BTreeMap<InfoHash, Entry>,
+    /// Removed torrents whose file could not be archived or deleted: scans leave them out for as
+    /// long as the file is there, or they would come back, and announce, at every scan.
+    left_behind: HashSet<InfoHash>,
     session: Option<Session>,
     stopping: Option<PendingStop>,
     shutdown_waiters: Vec<oneshot::Sender<Result<()>>>,
@@ -455,6 +458,7 @@ impl Actor {
             config,
             state,
             torrents: BTreeMap::new(),
+            left_behind: HashSet::new(),
             session: None,
             stopping: None,
             shutdown_waiters: Vec::new(),
@@ -757,6 +761,13 @@ impl Actor {
         let mut set = JoinSet::new();
         let mut count = 0;
         let wall = Timestamp::now();
+        // The `stopped` of torrents paused or removed a moment ago may still be on its way: the
+        // stop waits for those as well.
+        let mut earlier: Vec<Lane> = self
+            .lanes
+            .extract_if(|_, lane| lane.announce.is_none())
+            .map(|(_, lane)| lane)
+            .collect();
         let mut updated = Vec::new();
         for (hash, entry) in &mut self.torrents {
             if !entry.s.active {
@@ -811,12 +822,18 @@ impl Actor {
         tracing::info!(count, "stopping: sending stopped announces");
         let internal = self.internal.clone();
         tokio::spawn(async move {
-            if tokio::time::timeout(timeout, async { while set.join_next().await.is_some() {} })
-                .await
-                .is_err()
-            {
+            let stopped = async {
+                while set.join_next().await.is_some() {}
+                for lane in &mut earlier {
+                    let _ = (&mut lane.done).await;
+                }
+            };
+            if tokio::time::timeout(timeout, stopped).await.is_err() {
                 tracing::warn!("some stopped announces did not complete in time");
                 set.abort_all();
+                for lane in &earlier {
+                    lane.abort.abort();
+                }
             }
             let _ = internal.send(Internal::StopDone);
         });
@@ -1034,6 +1051,9 @@ impl Actor {
                 library::archive(&self.data_dir.torrents_dir(), &entry.path).map(|_| ())
             }
         };
+        if disposed.is_err() {
+            self.left_behind.insert(hash);
+        }
         tracing::info!(torrent = %Escaped(entry.meta.name()), ?reason, "torrent removed");
         if entry.paused {
             self.save_state();
@@ -1699,6 +1719,7 @@ impl Actor {
         for hash in gone {
             self.remove_logged(hash, RemovalReason::FileRemoved, now);
         }
+        self.left_behind.retain(|hash| found.contains_key(hash));
         let mut added = false;
         for (hash, (path, metainfo)) in found.drain() {
             match self.torrents.get_mut(&hash) {
@@ -1707,6 +1728,7 @@ impl Actor {
                         entry.path = path;
                     }
                 }
+                None if self.left_behind.contains(&hash) => {}
                 // A file archived after the scan read the directory must not come back.
                 None if path.exists() => {
                     self.insert(path, metainfo);

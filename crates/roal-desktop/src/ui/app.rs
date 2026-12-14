@@ -106,6 +106,8 @@ pub(crate) struct Parts {
     pub(crate) messages: mpsc::Receiver<Message>,
     /// Set while a pump is scheduled (see `ui::sink`).
     pub(crate) pump_scheduled: Arc<AtomicBool>,
+    /// Set when the quit starts, for the single-instance server (see `instance::Server::serve`).
+    pub(crate) leaving: Arc<AtomicBool>,
     /// The UI language.
     pub(crate) lang: Lang,
 }
@@ -124,6 +126,7 @@ pub(crate) struct Controller {
     data_dir: DataDir,
     messages: mpsc::Receiver<Message>,
     pump_scheduled: Arc<AtomicBool>,
+    leaving: Arc<AtomicBool>,
     timer: Timer<Frame>,
     lang: Lang,
     /// A start or stop is in flight.
@@ -163,6 +166,7 @@ pub(crate) fn install(parts: Parts) {
         data_dir: parts.data_dir,
         messages: parts.messages,
         pump_scheduled: parts.pump_scheduled,
+        leaving: parts.leaving,
         timer,
         lang: parts.lang,
         busy: false,
@@ -809,6 +813,8 @@ impl Controller {
         }
         tracing::info!("quit requested");
         self.quitting = true;
+        // From now on a second launch waits for this instance to exit, then starts.
+        self.leaving.store(true, Ordering::Release);
         self.save_geometry();
         self.window.frame.show(false);
         self.bridge.send(Command::Shutdown);
