@@ -1,7 +1,7 @@
 {
   "name": "roal-web",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "description": "ROAL web UI (embedded and served by roal-server)",
   "license": "Apache-2.0",
   "type": "module",
