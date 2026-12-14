@@ -8,6 +8,7 @@ use wxdragon::prelude::*;
 
 use crate::clients;
 use crate::i18n::{Lang, tr};
+use crate::settings::Theme;
 use crate::settings_form::{self, Form};
 
 /// Gap between controls (device-independent pixels).
@@ -36,6 +37,7 @@ struct Seeding {
 struct Application {
     language: Choice,
     languages: Vec<Option<Lang>>,
+    theme: Choice,
     launch_at_login: CheckBox,
     start_minimized: CheckBox,
     seed_on_launch: CheckBox,
@@ -65,6 +67,12 @@ impl Controls {
             .and_then(|index| application.languages.get(usize::try_from(index).ok()?))
             .copied()
             .flatten();
+        let theme = application
+            .theme
+            .get_selection()
+            .and_then(|index| Theme::ALL.get(usize::try_from(index).ok()?))
+            .copied()
+            .unwrap_or_default();
         Form {
             min_rate: seeding.min_rate.value(),
             max_rate: seeding.max_rate.value(),
@@ -78,6 +86,7 @@ impl Controls {
             start_minimized: application.start_minimized.is_checked(),
             seed_on_launch: application.seed_on_launch.is_checked(),
             language,
+            theme,
         }
     }
 }
@@ -264,7 +273,8 @@ fn network_group(dialog: Dialog, form: &Form, gap: i32) -> Option<(StaticBoxSize
     Some((group, proxy))
 }
 
-/// The UI language, with a hint below (it applies at the next start), and the desktop options.
+/// The UI language, with a hint below (it applies at the next start), the theme (applied on OK)
+/// and the desktop options.
 fn application_group(
     dialog: Dialog,
     form: &Form,
@@ -294,6 +304,21 @@ fn application_group(
     }
     grid.add(&language, 0, CENTRED, 0);
     hint_row(parent, &grid, s.language_hint);
+    // Further from the hint than the hint is from its control.
+    let spaced = CENTRED | SizerFlag::Top;
+    grid.add(&label(parent, s.theme), 0, spaced, gap / 2);
+    let theme = Choice::builder(&parent)
+        .with_choices(
+            Theme::ALL
+                .iter()
+                .map(|&theme| settings_form::theme_label(theme, s).to_owned())
+                .collect(),
+        )
+        .build();
+    if let Some(index) = Theme::ALL.iter().position(|&theme| theme == form.theme) {
+        theme.set_selection(u32::try_from(index).unwrap_or_default());
+    }
+    grid.add(&theme, 0, spaced, gap / 2);
     group.add_sizer(&grid, 0, SizerFlag::Expand | SizerFlag::All, gap);
 
     let check = |text: &str, value: bool| {
@@ -307,6 +332,7 @@ fn application_group(
     let application = Application {
         language,
         languages,
+        theme,
         launch_at_login: check(s.launch_at_login, form.launch_at_login),
         start_minimized: check(s.start_minimized, form.start_minimized),
         seed_on_launch: check(s.seed_on_launch, form.seed_on_launch),

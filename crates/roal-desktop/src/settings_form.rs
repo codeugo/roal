@@ -6,6 +6,7 @@ use roal_core::Config;
 
 use crate::clients;
 use crate::i18n::{Lang, Strings};
+use crate::settings::Theme;
 
 /// Largest rate offered, in kB/s (1 GB/s).
 pub(crate) const MAX_RATE: i32 = 1_000_000;
@@ -49,6 +50,8 @@ pub(crate) struct Form {
     pub(crate) seed_on_launch: bool,
     /// UI language, `None` for the system language.
     pub(crate) language: Option<Lang>,
+    /// Light or dark windows, or as the system.
+    pub(crate) theme: Theme,
 }
 
 impl Form {
@@ -59,6 +62,7 @@ impl Form {
         start_minimized: bool,
         seed_on_launch: bool,
         language: Option<Lang>,
+        theme: Theme,
     ) -> Self {
         let unlimited = config.upload_ratio_target < 0.0;
         Self {
@@ -80,6 +84,7 @@ impl Form {
             start_minimized,
             seed_on_launch,
             language,
+            theme,
         }
     }
 
@@ -134,6 +139,15 @@ pub(crate) fn language_label(choice: Option<Lang>, s: &Strings) -> &'static str 
     choice.map_or(s.system_language, Lang::native_name)
 }
 
+/// How a theme is listed.
+pub(crate) const fn theme_label(theme: Theme, s: &Strings) -> &'static str {
+    match theme {
+        Theme::System => s.theme_system,
+        Theme::Light => s.theme_light,
+        Theme::Dark => s.theme_dark,
+    }
+}
+
 fn clamp_rate(rate: u64) -> i32 {
     i32::try_from(rate).unwrap_or(MAX_RATE).min(MAX_RATE)
 }
@@ -152,10 +166,11 @@ mod tests {
         let mut config = config();
         config.upload_ratio_target = 3.5;
         config.proxy = Some("socks5://127.0.0.1:1080".into());
-        let form = Form::new(&config, true, false, true, Some(Lang::Ru));
+        let form = Form::new(&config, true, false, true, Some(Lang::Ru), Theme::Dark);
         assert!(!form.unlimited);
         assert!(form.launch_at_login && form.seed_on_launch && !form.start_minimized);
         assert_eq!(form.language, Some(Lang::Ru));
+        assert_eq!(form.theme, Theme::Dark);
         assert_eq!(form.to_config(strings(Lang::En)), Ok(config));
     }
 
@@ -196,7 +211,7 @@ mod tests {
 
     #[test]
     fn unlimited_ratio_is_minus_one() {
-        let form = Form::new(&config(), false, false, false, None);
+        let form = Form::new(&config(), false, false, false, None, Theme::System);
         assert!(form.unlimited);
         assert!((form.ratio - DEFAULT_RATIO).abs() < f64::EPSILON);
         let back = form.to_config(strings(Lang::En)).unwrap();
@@ -217,20 +232,20 @@ mod tests {
         let form = Form {
             min_rate: 200,
             max_rate: 100,
-            ..Form::new(&config(), false, false, false, None)
+            ..Form::new(&config(), false, false, false, None, Theme::System)
         };
         assert_eq!(form.to_config(fr), Err(fr.err_min_above_max.to_owned()));
 
         let form = Form {
             proxy: "ftp://example".into(),
-            ..Form::new(&config(), false, false, false, None)
+            ..Form::new(&config(), false, false, false, None, Theme::System)
         };
         let error = form.to_config(fr).unwrap_err();
         assert!(error.starts_with(fr.err_proxy), "{error}");
 
         let blank = Form {
             proxy: "   ".into(),
-            ..Form::new(&config(), false, false, false, None)
+            ..Form::new(&config(), false, false, false, None, Theme::System)
         };
         assert_eq!(blank.to_config(fr).unwrap().proxy, None);
     }
@@ -240,7 +255,7 @@ mod tests {
         let mut config = config();
         config.max_upload_rate = u64::MAX / 1000;
         config.simultaneous_seed = u32::MAX;
-        let form = Form::new(&config, false, false, false, None);
+        let form = Form::new(&config, false, false, false, None, Theme::System);
         assert_eq!(form.max_rate, MAX_RATE);
         assert_eq!(form.seeds, MAX_SEEDS);
     }

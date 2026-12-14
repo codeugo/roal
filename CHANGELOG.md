@@ -5,6 +5,23 @@ All notable changes to ROAL are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- A Theme setting in Settings, in the desktop app (Application group) and the web UI: the
+  system's theme (the browser's in the web UI), the default, or Light or Dark. It applies as soon
+  as Settings is confirmed (on macOS, going back to the system theme applies the next time ROAL
+  starts). The desktop app stores it in `desktop.json` as `"theme": "dark"` (absent for the
+  system theme; an unknown value falls back to it); the web UI keeps it in the browser, like the
+  language.
+
+### Fixed
+
+- Desktop app: the toolbar follows a change of theme while ROAL runs. Its icons kept the colour
+  of the theme ROAL started in, and on Windows its background stayed dark after a change from
+  dark to light.
+
 ## [0.5.0] - 2026-12-14
 
 ### Changed

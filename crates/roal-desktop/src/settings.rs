@@ -88,6 +88,33 @@ impl StoredSort {
     }
 }
 
+/// The colours of the windows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Theme {
+    /// Light.
+    Light,
+    /// Dark.
+    Dark,
+    /// The theme of the system; also what an unknown value (of a later version) reads as.
+    #[default]
+    #[serde(other)]
+    System,
+}
+
+impl Theme {
+    /// Every theme, in the order of the settings.
+    pub(crate) const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    #[allow(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "the signature serde's skip_serializing_if calls"
+    )]
+    fn is_system(&self) -> bool {
+        *self == Self::System
+    }
+}
+
 /// What `desktop.json` holds. Unknown or missing keys fall back to their defaults.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -107,6 +134,9 @@ pub(crate) struct StoredSettings {
     /// [`Lang::code`] of the UI language; absent for the system language.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) language: Option<String>,
+    /// Light or dark windows; absent for the theme of the system.
+    #[serde(skip_serializing_if = "Theme::is_system")]
+    pub(crate) theme: Theme,
 }
 
 impl StoredSettings {
@@ -207,12 +237,14 @@ mod tests {
                     descending: true,
                 });
                 s.set_lang(Some(Lang::Ru));
+                s.theme = Theme::Dark;
             })
             .unwrap();
         let loaded = SettingsStore::load(dir.path());
         assert_eq!(loaded.get(), store.get());
         assert!(loaded.get().start_minimized);
         assert_eq!(loaded.get().lang(), Some(Lang::Ru));
+        assert_eq!(loaded.get().theme, Theme::Dark);
 
         let json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(dir.path().join(FILE_NAME)).unwrap()).unwrap();
@@ -222,7 +254,8 @@ mod tests {
                 "startMinimized": true, "seedOnLaunch": false, "closeHintShown": true,
                 "window": { "x": 10, "y": 20, "width": 900, "height": 600, "maximized": false },
                 "sort": { "column": "speed", "descending": true },
-                "language": "ru"
+                "language": "ru",
+                "theme": "dark"
             })
         );
         assert!(!dir.path().join("desktop.json.tmp").exists());
@@ -252,6 +285,30 @@ mod tests {
         assert_eq!(store.get().lang(), None);
         let json = std::fs::read_to_string(dir.path().join(FILE_NAME)).unwrap();
         assert!(!json.contains("language"), "{json}");
+    }
+
+    #[test]
+    fn the_system_theme_is_not_stored_and_unknown_themes_fall_back_to_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        let mut store = SettingsStore::load(dir.path());
+        store.update(|s| s.theme = Theme::Light).unwrap();
+        let json = std::fs::read_to_string(&path).unwrap();
+        assert!(json.contains(r#""theme": "light""#), "{json}");
+        store.update(|s| s.theme = Theme::System).unwrap();
+        let json = std::fs::read_to_string(&path).unwrap();
+        assert!(!json.contains("theme"), "{json}");
+
+        for (json, theme) in [
+            (r#"{"seedOnLaunch": true}"#, Theme::System),
+            (r#"{"seedOnLaunch": true, "theme": "dark"}"#, Theme::Dark),
+            (r#"{"seedOnLaunch": true, "theme": "sepia"}"#, Theme::System),
+        ] {
+            std::fs::write(&path, json).unwrap();
+            let loaded = SettingsStore::load(dir.path());
+            assert!(loaded.get().seed_on_launch, "{json}");
+            assert_eq!(loaded.get().theme, theme, "{json}");
+        }
     }
 
     #[test]

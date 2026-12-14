@@ -28,7 +28,7 @@ use crate::i18n::{self, tr};
 use crate::instance;
 use crate::lifecycle;
 use crate::model::Model;
-use crate::settings::SettingsStore;
+use crate::settings::{SettingsStore, Theme};
 
 /// Runs the app until it quits, on the data directory and its desktop settings (absent when
 /// the system has no data directory). `server` serves second launches (absent when the
@@ -60,7 +60,11 @@ fn start(
 ) -> Result<(), (String, String)> {
     let s = tr();
     let lang = i18n::lang();
-    let _ = set_appearance(Appearance::System);
+    apply_theme(
+        data.as_ref()
+            .map(|(_, settings)| settings.get().theme)
+            .unwrap_or_default(),
+    );
     wx.set_app_display_name("ROAL");
     #[cfg(windows)]
     dialogs::enable_toasts();
@@ -132,6 +136,21 @@ fn start(
     }
     app::with_controller(|controller| controller.start(args));
     Ok(())
+}
+
+/// Makes the toolkit draw every window in `theme`, at start-up and when the setting changes.
+/// On macOS, wxWidgets takes "the system theme" as the appearance in use at the time of the
+/// call: going back to it from Light or Dark only shows at the next start.
+fn apply_theme(theme: Theme) {
+    let appearance = match theme {
+        Theme::System => Appearance::System,
+        Theme::Light => Appearance::Light,
+        Theme::Dark => Appearance::Dark,
+    };
+    let result = set_appearance(appearance);
+    if result != AppearanceResult::Ok {
+        tracing::warn!(?theme, ?result, "cannot apply the theme");
+    }
 }
 
 /// The channel end used by the engine side: queues the message and schedules one pump on the

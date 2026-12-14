@@ -5,6 +5,7 @@
   import { sameConfig, toForm, validateConfig, type ConfigErrors, type ConfigForm } from '../validation';
   import { i18n, LOCALES, t, type LocaleChoice } from '../i18n/index.svelte';
   import { okFirst } from '../platform';
+  import { theme, type ThemeChoice } from '../theme.svelte';
 
   interface Props {
     open: boolean;
@@ -16,6 +17,7 @@
   let dialog = $state<HTMLDialogElement>();
   let form = $state<ConfigForm | null>(null);
   let language = $state<LocaleChoice>('auto');
+  let scheme = $state<ThemeChoice>('auto');
   let errors = $state<ConfigErrors>({});
   let serverError = $state<string | null>(null);
   let saving = $state(false);
@@ -32,6 +34,7 @@
       const config = app.ui.config;
       form = config ? toForm(config) : null;
       language = i18n.choice;
+      scheme = theme.choice;
       errors = {};
       serverError = null;
       saving = false;
@@ -57,6 +60,7 @@
       return;
     }
     if (language !== i18n.choice) i18n.set(language);
+    if (scheme !== theme.choice) theme.set(scheme);
     if (app.ui.config && sameConfig(config, app.ui.config)) {
       onClose();
       return;
@@ -229,6 +233,15 @@
         <select id="s-lang" bind:value={language}>
           <option value="auto">{t('settings.languageAuto')}</option>
           {#each LOCALES as l (l.code)}<option value={l.code} lang={l.code}>{l.label}</option>{/each}
+        </select>
+      </div>
+
+      <label for="s-theme">{t('settings.theme')}</label>
+      <div>
+        <select id="s-theme" bind:value={scheme}>
+          <option value="auto">{t('settings.themeAuto')}</option>
+          <option value="light">{t('settings.themeLight')}</option>
+          <option value="dark">{t('settings.themeDark')}</option>
         </select>
       </div>
     </div>

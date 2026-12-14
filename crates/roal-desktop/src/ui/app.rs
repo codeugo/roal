@@ -442,6 +442,7 @@ fn open_settings(frame: &Frame) {
             stored.start_minimized,
             stored.seed_on_launch,
             stored.lang(),
+            stored.theme,
         );
         Some((
             form,
@@ -540,6 +541,7 @@ impl Controller {
     /// The periodic tick.
     fn tick(&mut self) -> Vec<Deferred> {
         let deferred = self.drain();
+        self.window.follow_theme();
         let commands = self.commands();
         self.window.set_commands(commands);
         deferred
@@ -864,7 +866,7 @@ impl Controller {
     }
 
     /// Stores the desktop options of the Settings dialog (the language applies at the next
-    /// start); returns the warnings to show.
+    /// start, the theme now); returns the warnings to show.
     fn apply_desktop_options(
         &mut self,
         form: &Form,
@@ -872,9 +874,13 @@ impl Controller {
     ) -> Vec<(String, String)> {
         let s = tr();
         let mut warnings = Vec::new();
+        if form.theme != self.settings.get().theme {
+            super::apply_theme(form.theme);
+        }
         if let Err(error) = self.settings.update(|stored| {
             stored.start_minimized = form.start_minimized;
             stored.seed_on_launch = form.seed_on_launch;
+            stored.theme = form.theme;
             // Left as it is when unchanged: a language of a later version, which this one shows
             // as the system language, is kept.
             if stored.lang() != form.language {

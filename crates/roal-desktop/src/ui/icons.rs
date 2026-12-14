@@ -1,7 +1,7 @@
 //! Images: the brand icons (window, tray, About box), decoded from the PNGs generated from
 //! `assets/`, the monochrome toolbar glyphs, drawn from small SVGs in the system text
-//! colour so that they follow light and dark mode like the rest of the native chrome, and the
-//! status dots of the torrent list.
+//! colour so that they follow light and dark mode like the rest of the native chrome (the
+//! window draws them again when that colour changes), and the status dots of the torrent list.
 
 use wxdragon::prelude::*;
 
@@ -29,12 +29,17 @@ pub(crate) mod glyph {
 /// Size of the toolbar glyphs (device-independent pixels; the bundle scales with the DPI).
 const GLYPH_SIZE: i32 = 20;
 
-/// A toolbar glyph in the current system text colour.
-pub(crate) fn toolbar_glyph(svg: &str) -> BitmapBundle {
+/// The colour of the toolbar glyphs, as `#rrggbb`: the system text colour, which changes with
+/// the theme.
+pub(crate) fn glyph_colour() -> String {
     let colour = SystemSettings::get_colour(SystemColour::WindowText);
-    let hex = format!("#{:02x}{:02x}{:02x}", colour.r, colour.g, colour.b);
+    format!("#{:02x}{:02x}{:02x}", colour.r, colour.g, colour.b)
+}
+
+/// A toolbar glyph in `colour` (see [`glyph_colour`]).
+pub(crate) fn toolbar_glyph(svg: &str, colour: &str) -> BitmapBundle {
     BitmapBundle::from_svg_text(
-        &svg.replace("currentColor", &hex),
+        &svg.replace("currentColor", colour),
         Size::new(GLYPH_SIZE, GLYPH_SIZE),
     )
     .unwrap_or_default()
