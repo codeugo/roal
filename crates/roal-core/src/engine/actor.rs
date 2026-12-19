@@ -10,7 +10,7 @@ use rand::SeedableRng;
 use rand::rngs::StdRng;
 use rand::seq::SliceRandom;
 use tokio::sync::{Semaphore, broadcast, mpsc, oneshot};
-use tokio::task::{AbortHandle, JoinHandle, JoinSet};
+use tokio::task::{AbortHandle, JoinHandle};
 use tokio::time::{Instant, sleep_until};
 
 use super::{AnnouncerFactory, Backend, Command, EngineOptions, net};
@@ -150,12 +150,8 @@ struct StopJob {
 }
 
 impl StopJob {
-    fn len(&self) -> usize {
-        usize::from(self.acknowledged.is_some()) + usize::from(self.unconfirmed.is_some())
-    }
-
     fn is_empty(&self) -> bool {
-        self.len() == 0
+        self.acknowledged.is_none() && self.unconfirmed.is_none()
     }
 
     /// Waits for the previous task of the lane (at most `wait`, then cancels it), then sends the
@@ -767,87 +763,40 @@ impl Actor {
         Ok(())
     }
 
+    /// Ends the session: every active torrent sends its `stopped`, and the stop completes once
+    /// every task of the lanes has ended, or at [`STOP_TIMEOUT`].
     fn begin_stop(&mut self) {
         let now = Instant::now();
-        let Some(mut session) = self.session.take() else {
+        let active: Vec<InfoHash> = self
+            .torrents
+            .iter()
+            .filter(|(_, e)| e.s.active)
+            .map(|(h, _)| *h)
+            .collect();
+        for hash in active {
+            self.deactivate(hash, now, true);
+        }
+        let Some(session) = self.session.take() else {
             return;
         };
         self.last_total_uploaded = session.total_uploaded;
-        // Announces still in flight get half of the deadline, the `stopped` the rest.
-        let wait = STOP_TIMEOUT / 2;
-        let mut set = JoinSet::new();
-        let mut count = 0;
-        let wall = Timestamp::now();
-        // The `stopped` of torrents paused or removed a moment ago may still be on its way: the
-        // stop waits for those as well.
-        let mut earlier: Vec<Lane> = self
-            .lanes
-            .extract_if(|_, lane| lane.announce.is_none())
-            .map(|(_, lane)| lane)
-            .collect();
-        let mut updated = Vec::new();
-        for (hash, entry) in &mut self.torrents {
-            if !entry.s.active {
-                continue;
-            }
-            let previous = self.lanes.remove(hash);
-            let job = prepare_stop(
-                &mut session,
-                entry,
-                *hash,
-                now,
-                &mut self.rng,
-                self.port,
-                previous,
-            );
-            entry.s.active = false;
-            entry.s.speed = BytesPerSecond::ZERO;
-            entry.s.next_announce = None;
-            updated.push(entry.dto(now, wall));
-            if job.is_empty() {
-                if let Some(previous) = job.previous {
-                    self.lanes.insert(*hash, previous);
-                }
-                continue;
-            }
-            count += job.len();
-            self.lane_ids += 1;
-            let (id, info_hash) = (self.lane_ids, *hash);
-            let (done, done_rx) = oneshot::channel();
-            let announcer = Arc::clone(&session.announcer);
-            let internal = self.internal.clone();
-            let abort = set.spawn(async move {
-                // Dropped when the job ends, which releases the next task of the lane.
-                let _done = done;
-                job.run(announcer, &internal, wait, None).await;
-                let _ = internal.send(Internal::LaneIdle { info_hash, id });
-            });
-            self.lanes.insert(
-                info_hash,
-                Lane {
-                    id,
-                    done: done_rx,
-                    abort,
-                    announce: None,
-                },
-            );
-        }
-        for torrent in updated {
-            self.emit(Event::TorrentUpdated { torrent });
-        }
-        tracing::info!(count, "stopping: sending stopped announces");
+        // Besides the `stopped` just queued, those of torrents paused or removed a moment ago may
+        // still be on their way: the stop waits for every lane.
+        let mut lanes: Vec<Lane> = self.lanes.drain().map(|(_, lane)| lane).collect();
+        tracing::info!(
+            torrents = lanes.len(),
+            "stopping: waiting for the stopped announces"
+        );
         let internal = self.internal.clone();
         tokio::spawn(async move {
             let stopped = async {
-                while set.join_next().await.is_some() {}
-                for lane in &mut earlier {
+                for lane in &mut lanes {
                     let _ = (&mut lane.done).await;
                 }
             };
             if tokio::time::timeout(STOP_TIMEOUT, stopped).await.is_err() {
                 tracing::warn!("some stopped announces did not complete in time");
-                set.abort_all();
-                for lane in &earlier {
+                for lane in &lanes {
                     lane.abort.abort();
                 }
             }
@@ -1055,7 +1004,7 @@ impl Actor {
                 self.port,
                 previous,
             );
-            self.spawn_stop_job(hash, job);
+            self.spawn_stop_job(hash, job, false);
         }
         let disposed = match reason {
             RemovalReason::FileRemoved => Ok(()),
@@ -1107,7 +1056,7 @@ impl Actor {
         let action = if paused { "paused" } else { "resumed" };
         tracing::info!(torrent = %Escaped(entry.meta.name()), "torrent {action}");
         if entry.s.active {
-            self.deactivate(hash, now);
+            self.deactivate(hash, now, false);
         } else {
             let torrent = entry.dto(now, Timestamp::now());
             self.emit(Event::TorrentUpdated { torrent });
@@ -1189,13 +1138,14 @@ impl Actor {
         active.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
         let excess = active.len() - limit;
         for (_, _, hash) in active.into_iter().take(excess) {
-            self.deactivate(hash, now);
+            self.deactivate(hash, now, false);
         }
     }
 
     /// Takes an active torrent out of the session (its slot is free once this returns): it
-    /// sends its `stopped` and stays in the list, inactive.
-    fn deactivate(&mut self, hash: InfoHash, now: Instant) {
+    /// sends its `stopped` and stays in the list, inactive. `seeding_stops`: see
+    /// [`Actor::spawn_stop_job`].
+    fn deactivate(&mut self, hash: InfoHash, now: Instant, seeding_stops: bool) {
         let (Some(session), Some(entry)) = (self.session.as_mut(), self.torrents.get_mut(&hash))
         else {
             return;
@@ -1215,12 +1165,15 @@ impl Actor {
         entry.s.next_announce = None;
         let torrent = entry.dto(now, Timestamp::now());
         self.emit(Event::TorrentUpdated { torrent });
-        self.spawn_stop_job(hash, job);
+        self.spawn_stop_job(hash, job, seeding_stops);
     }
 
-    /// Runs the `stopped` announce(s) of a torrent deactivated during a session, as the new last
-    /// task of its lane.
-    fn spawn_stop_job(&mut self, info_hash: InfoHash, job: StopJob) {
+    /// Runs the `stopped` announce(s) of a torrent leaving the session, as the new last task of
+    /// its lane. They wait for the announce in flight up to [`STOP_TIMEOUT`], then for a slot
+    /// among the concurrent announces. When the whole session stops (`seeding_stops`), the
+    /// `stopped` of every torrent must fit in that deadline: the announce in flight gets half of
+    /// it, and they are all sent at once.
+    fn spawn_stop_job(&mut self, info_hash: InfoHash, job: StopJob, seeding_stops: bool) {
         if job.is_empty() {
             if let Some(previous) = job.previous {
                 self.lanes.insert(info_hash, previous);
@@ -1231,7 +1184,11 @@ impl Actor {
             return;
         };
         let announcer = Arc::clone(&session.announcer);
-        let semaphore = Arc::clone(&session.semaphore);
+        let (wait, semaphore) = if seeding_stops {
+            (STOP_TIMEOUT / 2, None)
+        } else {
+            (STOP_TIMEOUT, Some(Arc::clone(&session.semaphore)))
+        };
         let internal = self.internal.clone();
         self.lane_ids += 1;
         let id = self.lane_ids;
@@ -1239,8 +1196,7 @@ impl Actor {
         let task = tokio::spawn(async move {
             // Dropped when the job ends, which releases the next task of the lane.
             let _done = done;
-            job.run(announcer, &internal, STOP_TIMEOUT, Some(semaphore))
-                .await;
+            job.run(announcer, &internal, wait, semaphore).await;
             let _ = internal.send(Internal::LaneIdle { info_hash, id });
         });
         self.lanes.insert(
