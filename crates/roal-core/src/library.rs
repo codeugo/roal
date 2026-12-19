@@ -142,16 +142,20 @@ pub(crate) fn scan(
     for (path, stamp) in paths {
         let cached = match cache.files.remove(&path) {
             Some(cached) if cached.stamp == stamp => cached,
-            _ => match parse_file(&path, stamp) {
+            previous => match parse_file(&path, stamp) {
                 Ok(parsed) => CachedFile {
                     stamp,
                     parsed,
                     seen_since: now,
                 },
-                // Not cached: the next scan reads it again.
+                // What the file held before still stands: a torrent it described is not taken
+                // for removed. Its old stamp makes the next scan read it again.
                 Err(e) => {
                     tracing::warn!(path = %path.display(), error = %e, "cannot read torrent file");
-                    continue;
+                    let Some(previous) = previous else {
+                        continue;
+                    };
+                    previous
                 }
             },
         };
@@ -549,6 +553,34 @@ mod tests {
         drop(lock);
         let (_, outcome) = scan(dir.path(), cache, Duration::ZERO);
         assert_eq!(outcome.unwrap().torrents.len(), 1);
+    }
+
+    /// A known torrent whose file changes and cannot be read at that moment is kept as it was,
+    /// not taken for removed, and the file is read again at the next scan.
+    #[cfg(windows)]
+    #[test]
+    fn known_torrents_survive_a_moment_unreadable() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("t.torrent");
+        std::fs::write(&path, torrent_bytes("a", 100, &[])).unwrap();
+        let (cache, outcome) = scan(dir.path(), ScanCache::default(), Duration::ZERO);
+        let before = outcome.unwrap().torrents[0].metainfo.info_hash();
+
+        std::fs::write(&path, torrent_bytes("b", 2000, &[])).unwrap();
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let (cache, outcome) = scan(dir.path(), cache, Duration::ZERO);
+        let outcome = outcome.unwrap();
+        assert_eq!(outcome.torrents.len(), 1);
+        assert_eq!(outcome.torrents[0].metainfo.info_hash(), before);
+
+        drop(lock);
+        let (_, outcome) = scan(dir.path(), cache, Duration::ZERO);
+        assert_ne!(outcome.unwrap().torrents[0].metainfo.info_hash(), before);
     }
 
     #[test]
