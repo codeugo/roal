@@ -5,6 +5,47 @@ All notable changes to ROAL are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.4] - 2026-12-19
+
+A simplification pass over the whole code base: code nothing used is gone, logic written twice
+is written once, and errors that were silently dropped are reported. The HTTP API, the files of
+the data directory and the web UI are unchanged.
+
+### Fixed
+
+- A `.torrent` file that cannot be read for a moment (locked by another program or an
+  antivirus, for instance) is no longer moved to `archived/` as invalid with a misleading
+  "missing or invalid field" message, nor, when it changed, taken for removed (which announced
+  `stopped` and forgot that it was paused): the error is logged and the file is read again at
+  the next scan.
+- A client profile in `<data-dir>/clients` that exists but cannot be read is now reported as an
+  error, instead of being silently replaced by the bundled profile of the same name.
+- When seeding stops, a torrent whose previous `stopped` announce is still on its way sends its
+  new one after it, as a pause already did; the two could race before. The 10-second deadline
+  is unchanged.
+- Desktop app: the commands that depend on the selection (Remove, Pause, Resume) follow it at
+  once, instead of up to a quarter of a second later.
+- CLI: an error cause that its parent's message already contains is no longer printed twice.
+
+### Changed
+
+- CLI: an invalid `--token` or `ROAL_TOKEN` (spaces, control characters) is refused with exit
+  status 2: by `roal run` and `roal serve` when they start, and by the other commands when they
+  use it with `--url`. Before, the request went out without a token and came back as a 401.
+- CLI: exit statuses follow the HTTP status of an API error: a 400, 404, 409 or 413 exits with
+  2 even without an error body (from a reverse proxy, for instance), and a 401 or 429 without a
+  body gets its hint.
+- Successful announces are logged by the engine, so the desktop app's log now has them too.
+- Desktop app: `ROAL_LOG` takes the same syntax as the CLI's; an invalid value is reported in the
+  log, `RUST_LOG` is no longer read, and a log file that cannot be written says why.
+- Desktop app on Windows, in dark mode: the toolbar keeps the toolkit's own colour (slightly
+  lighter than the menu bar) instead of being repainted. On macOS and Linux the status bar takes
+  the toolkit's standard style (size grip, shortened fields with the full text as tooltip).
+- Saving the configuration over a `config.json` that cannot be read or parsed logs a warning
+  that its unknown keys are lost (they were dropped without a word).
+- Client profile messages: a negative or too large number reads as a malformed profile, and
+  "must not be null or empty" reads "must not be empty".
+
 ## [0.5.3] - 2026-12-14
 
 ### Fixed
@@ -245,6 +286,7 @@ compatible with its data directory, configuration and client profiles.
 - The desktop app has been tested by hand on Windows only; its macOS and Linux packages are built
   by CI but not yet tried on real machines.
 
+[0.5.4]: https://github.com/codeugo/roal/compare/v0.5.3...v0.5.4
 [0.5.3]: https://github.com/codeugo/roal/compare/v0.5.2...v0.5.3
 [0.5.2]: https://github.com/codeugo/roal/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/codeugo/roal/compare/v0.5.0...v0.5.1

@@ -1991,7 +1991,7 @@ dependencies = [
 
 [[package]]
 name = "roal-cli"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "anstyle",
  "anyhow",
@@ -2020,7 +2020,7 @@ dependencies = [
 
 [[package]]
 name = "roal-core"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "directories",
  "flate2",
@@ -2044,7 +2044,7 @@ dependencies = [
 
 [[package]]
 name = "roal-desktop"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "auto-launch",
  "directories",
@@ -2067,7 +2067,7 @@ dependencies = [
 
 [[package]]
 name = "roal-server"
-version = "0.5.3"
+version = "0.5.4"
 dependencies = [
  "axum",
  "flate2",

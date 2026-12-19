@@ -8,7 +8,7 @@ members = ["crates/*"]
 default-members = ["crates/roal-core", "crates/roal-server", "crates/roal-cli"]
 
 [workspace.package]
-version = "0.5.3"
+version = "0.5.4"
 edition = "2024"
 # 1.89: the single-engine-per-data-directory lock uses `File::try_lock`.
 rust-version = "1.89"
