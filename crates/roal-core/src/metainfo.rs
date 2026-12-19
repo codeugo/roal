@@ -197,45 +197,37 @@ fn total_size(info: &Dict<'_>) -> Result<u64, MetainfoError> {
 
 fn trackers<'a>(root: &Dict<'a>) -> Vec<Vec<String>> {
     let mut seen: HashSet<&'a str> = HashSet::new();
-    let mut tiers: Vec<Vec<String>> = Vec::new();
     // Real clients use a handful of trackers and ignore the rest of absurd lists: so does this,
-    // which also bounds the work of every later pass over the trackers. Returns `false` once the
-    // limit is reached.
-    let mut push = |url: &'a str, tier: &mut Vec<String>| -> bool {
-        let url = url.trim();
-        if seen.len() >= MAX_TRACKERS {
-            return false;
-        }
-        if !url.is_empty() && url.len() <= MAX_TRACKER_URL_LEN && seen.insert(url) {
-            tier.push(url.to_owned());
-        }
-        true
+    // which also bounds the work of every later pass over the trackers.
+    let mut tier = |urls: &[Value<'a>]| -> Vec<String> {
+        urls.iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|url| {
+                !url.is_empty()
+                    && url.len() <= MAX_TRACKER_URL_LEN
+                    && seen.len() < MAX_TRACKERS
+                    && seen.insert(url)
+            })
+            .map(str::to_owned)
+            .collect()
     };
-    if let Some(list) = root.get(b"announce-list").and_then(Value::as_list) {
-        'tiers: for tier_value in list {
-            let mut tier = Vec::new();
-            for url in tier_value.as_list().unwrap_or_default() {
-                if let Some(url) = url.as_str()
-                    && !push(url, &mut tier)
-                {
-                    if !tier.is_empty() {
-                        tiers.push(tier);
-                    }
-                    break 'tiers;
-                }
-            }
-            if !tier.is_empty() {
-                tiers.push(tier);
-            }
-        }
-    }
+    let announce_list = root
+        .get(b"announce-list")
+        .and_then(Value::as_list)
+        .unwrap_or_default();
+    let mut tiers: Vec<Vec<String>> = announce_list
+        .iter()
+        .map(|urls| tier(urls.as_list().unwrap_or_default()))
+        .filter(|tier| !tier.is_empty())
+        .collect();
+    // Without (usable) `announce-list`, `announce` is the one tier.
     if tiers.is_empty()
-        && let Some(url) = root.get(b"announce").and_then(Value::as_str)
+        && let Some(url) = root.get(b"announce")
     {
-        let mut tier = Vec::new();
-        push(url, &mut tier);
-        if !tier.is_empty() {
-            tiers.push(tier);
+        let announce = tier(std::slice::from_ref(url));
+        if !announce.is_empty() {
+            tiers.push(announce);
         }
     }
     tiers
