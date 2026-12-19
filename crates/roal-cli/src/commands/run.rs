@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use roal_core::model::{AnnounceEvent, Event};
-use roal_core::{DataDir, Engine, EngineHandle, EngineOptions, Error, InfoHash, Timestamp};
+use roal_core::{DataDir, EngineHandle, EngineOptions, Error, InfoHash, Timestamp};
 use roal_server::{RunningServer, SecretToken, Server, ServerConfig};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -47,7 +47,7 @@ pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
     // The engine takes the data directory's lock (one engine per directory, whatever the
     // front-end: another `roal run`, the desktop app...) before touching anything. It also
     // removes a stale instance.json.
-    let engine = match Engine::spawn(data.clone(), options).await {
+    let engine = match EngineHandle::spawn(data.clone(), options).await {
         Ok(engine) => engine,
         Err(Error::Conflict(_)) => {
             // Without instance.json, the owner has no control endpoint: most likely the desktop

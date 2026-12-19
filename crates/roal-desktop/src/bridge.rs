@@ -17,7 +17,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use roal_core::model::{Event, Snapshot};
-use roal_core::{DataDir, Engine, EngineHandle, EngineOptions, InfoHash};
+use roal_core::{DataDir, EngineHandle, EngineOptions, InfoHash};
 use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
 
 use crate::i18n::tr;
@@ -158,7 +158,7 @@ impl Bridge {
     ) -> Result<Self, roal_core::Error> {
         let spawned = runtime.block_on(
             Duration::from_secs(60),
-            Engine::spawn(data_dir, EngineOptions::default()),
+            EngineHandle::spawn(data_dir, EngineOptions::default()),
         );
         let engine = spawned.unwrap_or(Err(roal_core::Error::EngineStopped))?;
         let lifecycle = Arc::new(Lifecycle::default());

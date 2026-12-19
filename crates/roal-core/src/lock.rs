@@ -13,9 +13,9 @@ use crate::error::{Error, Result};
 
 /// Exclusive ownership of a data directory, released when dropped.
 ///
-/// [`Engine::spawn`](crate::Engine::spawn) takes it for the lifetime of the engine, so two
-/// engines (a `roal run` daemon and the desktop app, say) can never announce from the same
-/// data directory. Front-ends only need it to check for a running engine before touching files
+/// [`EngineHandle::spawn`](crate::EngineHandle::spawn) takes it for the lifetime of the engine,
+/// so two engines (a `roal run` daemon and the desktop app, say) can never announce from the
+/// same data directory. Front-ends only need it to check for a running engine before touching files
 /// an engine owns (see [`DataDir::is_locked`]).
 #[derive(Debug)]
 pub struct InstanceLock {

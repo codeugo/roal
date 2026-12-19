@@ -186,7 +186,7 @@ impl Harness {
             }),
             local_ipv6: setup.local_ipv6,
         };
-        let handle = Engine::spawn_with(data.clone(), setup.options.clone(), backend.clone())
+        let handle = EngineHandle::spawn_with(data.clone(), setup.options.clone(), backend.clone())
             .await
             .unwrap();
         let events = handle.subscribe();
@@ -205,7 +205,7 @@ impl Harness {
     /// Shuts the engine down, then starts a new one on the same data directory and tracker.
     async fn restart(&mut self) {
         self.handle.clone().shutdown().await.unwrap();
-        self.handle = Engine::spawn_with(
+        self.handle = EngineHandle::spawn_with(
             self.data.clone(),
             self.options.clone(),
             self.backend.clone(),
@@ -1192,7 +1192,7 @@ async fn bare_engine(data: &DataDir, listen_port: Option<u16>) -> Result<EngineH
         watch_filesystem: false,
         ..EngineOptions::default()
     };
-    Engine::spawn_with(data.clone(), options, backend).await
+    EngineHandle::spawn_with(data.clone(), options, backend).await
 }
 
 fn saved_port(data: &DataDir) -> Option<u16> {

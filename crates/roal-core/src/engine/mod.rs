@@ -25,8 +25,8 @@ use crate::tracker::{Announcer, TrackerClient, TrackerError, TransportSettings};
 use crate::types::InfoHash;
 use crate::url::ProxyUrl;
 
-/// Tunables of an [`Engine`]. `EngineOptions::default()` is what production uses; tests shorten
-/// the timings.
+/// Tunables of an engine ([`EngineHandle::spawn`]). `EngineOptions::default()` is what
+/// production uses; tests shorten the timings.
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct EngineOptions {
@@ -139,11 +139,15 @@ pub(crate) enum Command {
     Shutdown(oneshot::Sender<Result<()>>),
 }
 
-/// Entry point: spawns the engine actor.
-#[derive(Debug)]
-pub struct Engine;
+/// A cheap, cloneable handle to a running engine.
+#[derive(Debug, Clone)]
+pub struct EngineHandle {
+    commands: mpsc::Sender<Command>,
+    events: broadcast::Sender<Event>,
+    torrents_dir: Arc<Path>,
+}
 
-impl Engine {
+impl EngineHandle {
     /// Takes the data directory's lock ([`InstanceLock`]), prepares the directory
     /// ([`DataDir::ensure`]), loads the configuration, scans the torrents directory, binds the
     /// peer port and spawns the engine. Seeding does not start until [`EngineHandle::start`].
@@ -155,7 +159,7 @@ impl Engine {
     /// Must be called within a Tokio runtime.
     ///
     /// [`InstanceLock`]: crate::InstanceLock
-    pub async fn spawn(data_dir: DataDir, options: EngineOptions) -> Result<EngineHandle> {
+    pub async fn spawn(data_dir: DataDir, options: EngineOptions) -> Result<Self> {
         let backend = real_backend(&options);
         Self::spawn_with(data_dir, options, backend).await
     }
@@ -164,28 +168,18 @@ impl Engine {
         data_dir: DataDir,
         options: EngineOptions,
         backend: Backend,
-    ) -> Result<EngineHandle> {
+    ) -> Result<Self> {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let (commands, receiver) = mpsc::channel(64);
         let torrents_dir: Arc<Path> = Arc::from(data_dir.torrents_dir());
         actor::Actor::spawn(data_dir, options, backend, events.clone(), receiver).await?;
-        Ok(EngineHandle {
+        Ok(Self {
             commands,
             events,
             torrents_dir,
         })
     }
-}
 
-/// A cheap, cloneable handle to a running engine.
-#[derive(Debug, Clone)]
-pub struct EngineHandle {
-    commands: mpsc::Sender<Command>,
-    events: broadcast::Sender<Event>,
-    torrents_dir: Arc<Path>,
-}
-
-impl EngineHandle {
     async fn request<T>(&self, make: impl FnOnce(oneshot::Sender<T>) -> Command) -> Result<T> {
         let (tx, rx) = oneshot::channel();
         self.commands

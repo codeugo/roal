@@ -8,7 +8,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use roal_core::model::{AnnounceEvent, AnnounceOutcome, Event, RemovalReason};
-use roal_core::{Config, DataDir, Engine, EngineOptions, HeaderEnvironment, InfoHash, Metainfo};
+use roal_core::{
+    Config, DataDir, EngineHandle, EngineOptions, HeaderEnvironment, InfoHash, Metainfo,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::broadcast;
@@ -207,7 +209,7 @@ async fn full_engine_against_mock_trackers() {
     options.rescan_interval = Duration::from_secs(600);
     options.udp_timeout = Duration::from_millis(500);
     options.rng_seed = Some(1);
-    let engine = Engine::spawn(data.clone(), options).await.unwrap();
+    let engine = EngineHandle::spawn(data.clone(), options).await.unwrap();
     let mut events = engine.subscribe();
 
     // Start: both torrents announce `started`, then share the global speed evenly.
@@ -389,7 +391,7 @@ async fn config_changed_on_disk_is_applied_live() {
     let mut options = EngineOptions::default();
     options.ip_discovery = false;
     options.listen_port = Some(0);
-    let engine = Engine::spawn(data.clone(), options).await.unwrap();
+    let engine = EngineHandle::spawn(data.clone(), options).await.unwrap();
     let mut events = engine.subscribe();
     let initial = engine.snapshot().await.unwrap().config;
 

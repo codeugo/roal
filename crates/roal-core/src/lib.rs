@@ -4,8 +4,9 @@
 //! files, emulates a real client's tracker traffic (HTTP(S) byte-for-byte, and UDP), and reports
 //! a plausible upload without transferring any data.
 //!
-//! Start with [`DataDir`] and [`Engine::spawn`]; observe through [`EngineHandle::subscribe`] and
-//! [`EngineHandle::snapshot`]. The JSON model shared with front-ends lives in [`model`].
+//! Start with [`DataDir`] and [`EngineHandle::spawn`]; observe through
+//! [`EngineHandle::subscribe`] and [`EngineHandle::snapshot`]. The JSON model shared with
+//! front-ends lives in [`model`].
 //! Offline helpers (configuration, torrent parsing, profiles) work without an engine.
 
 #![forbid(unsafe_code)]
@@ -30,7 +31,7 @@ mod url;
 
 pub use config::Config;
 pub use data_dir::{DATA_DIR_ENV, DataDir, PORTABLE_MARKER};
-pub use engine::{Engine, EngineHandle, EngineOptions};
+pub use engine::{EngineHandle, EngineOptions};
 pub use error::{Error, ErrorCode, Result};
 pub use library::{LocalTorrent, list_torrents};
 pub use lock::InstanceLock;

@@ -12,7 +12,7 @@ use http_body_util::{BodyExt as _, Full};
 use hyper::body::Bytes;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Request, StatusCode};
-use roal_core::{DataDir, Engine, EngineHandle, EngineOptions, Metainfo};
+use roal_core::{DataDir, EngineHandle, EngineOptions, Metainfo};
 use roal_server::{RunningServer, SecretToken, Server, ServerConfig};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
@@ -56,7 +56,7 @@ impl Harness {
         options.ip_discovery = false;
         options.listen_port = Some(0);
         options.stats_interval = Duration::from_millis(200);
-        let engine = Engine::spawn(data.clone(), options).await.unwrap();
+        let engine = EngineHandle::spawn(data.clone(), options).await.unwrap();
         let mut config = ServerConfig::new(
             "127.0.0.1:0".parse().unwrap(),
             SecretToken::new(TOKEN).unwrap(),
@@ -751,7 +751,7 @@ async fn any_host_is_served_when_bound_elsewhere_without_a_list() {
     let mut options = EngineOptions::default();
     options.ip_discovery = false;
     options.listen_port = Some(0);
-    let engine = Engine::spawn(DataDir::new(dir.path()), options)
+    let engine = EngineHandle::spawn(DataDir::new(dir.path()), options)
         .await
         .unwrap();
     // Not a loopback address, yet only reachable from this machine.

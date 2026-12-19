@@ -2,9 +2,9 @@
 //! use to reach its control endpoint.
 //!
 //! Whether an instance is running is decided by the engine's own lock on the data directory
-//! ([`roal_core::InstanceLock`], taken by `Engine::spawn`): it is released by the kernel when
-//! the process dies, so a stale `instance.json` left by a crash is recognised as such (nobody
-//! holds the lock) and replaced or ignored.
+//! ([`roal_core::InstanceLock`], taken by `EngineHandle::spawn`): it is released by the kernel
+//! when the process dies, so a stale `instance.json` left by a crash is recognised as such
+//! (nobody holds the lock) and replaced or ignored.
 
 use std::fs::OpenOptions;
 use std::io::{self, Write as _};
