@@ -117,13 +117,14 @@ pub(crate) fn report(error: &anyhow::Error, painter: Painter) {
         Escaped(&error.to_string())
     ));
     let mut hint = None;
-    for cause in error.chain().skip(1) {
+    for (parent, cause) in error.chain().zip(error.chain().skip(1)) {
         // Messages that embed their source already (`a: b`) would print it twice.
-        if !error.to_string().contains(&cause.to_string()) {
+        let cause = cause.to_string();
+        if !parent.to_string().contains(&cause) {
             output::eprintln(&format!(
                 "  {} {}",
                 painter.paint("caused by:", style::DIM),
-                Escaped(&cause.to_string())
+                Escaped(&cause)
             ));
         }
     }
