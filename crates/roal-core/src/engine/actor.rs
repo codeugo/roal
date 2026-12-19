@@ -1366,11 +1366,23 @@ impl Actor {
     }
 
     /// Adds an announce to the log of its torrent, if still in the list (the oldest beyond
-    /// [`ANNOUNCE_LOG_LEN`] is dropped).
+    /// [`ANNOUNCE_LOG_LEN`] is dropped), and traces a success (failures are traced with their
+    /// consequences).
     fn log_announce(&mut self, meta: &AnnounceMeta, result: &Outcome, exchange: Exchange) {
         let Some(entry) = self.torrents.get_mut(&meta.info_hash) else {
             return;
         };
+        if let Ok(response) = result {
+            tracing::info!(
+                torrent = %Escaped(entry.meta.name()),
+                event = ?meta.event,
+                uploaded = meta.uploaded,
+                seeders = response.complete,
+                leechers = response.incomplete,
+                interval = response.interval,
+                "announced"
+            );
+        }
         if entry.log.len() == ANNOUNCE_LOG_LEN {
             entry.log.pop_front();
         }

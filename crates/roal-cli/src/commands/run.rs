@@ -1,14 +1,13 @@
 //! `roal run` / `roal serve`: the engine in the foreground, with the control endpoint and,
 //! optionally, the web UI.
 
-use std::collections::HashMap;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Context as _;
-use roal_core::model::{AnnounceEvent, Event};
-use roal_core::{DataDir, EngineHandle, EngineOptions, Error, InfoHash, Timestamp};
+use roal_core::model::Event;
+use roal_core::{DataDir, EngineHandle, EngineOptions, Error, Timestamp};
 use roal_server::{RunningServer, SecretToken, Server, ServerConfig};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -262,10 +261,9 @@ async fn force_exit_on_second_signal(instance_file: Option<PathBuf>) {
 }
 
 /// Logs what a headless user wants to see, complementing the engine's own logs (session start,
-/// removals, failures and notices): successful announces, additions, configuration changes,
-/// session stop, and a periodic summary.
+/// announces, removals and notices): additions, configuration changes, session stop, and a
+/// periodic summary.
 async fn log_events(mut events: tokio::sync::broadcast::Receiver<Event>) {
-    let mut announces: HashMap<InfoHash, (Timestamp, AnnounceEvent, bool)> = HashMap::new();
     let mut next_summary = tokio::time::Instant::now() + SUMMARY_INTERVAL;
     loop {
         let event = match events.recv().await {
@@ -298,30 +296,6 @@ async fn log_events(mut events: tokio::sync::broadcast::Receiver<Event>) {
                 size = %output::bytes(torrent.size),
                 "torrent added"
             ),
-            Event::TorrentUpdated { torrent } => {
-                let Some(last) = &torrent.last_announce else {
-                    continue;
-                };
-                let key = (last.at, last.event, last.ok);
-                if announces.insert(torrent.info_hash, key) == Some(key) {
-                    continue;
-                }
-                // Failures are logged by the engine itself.
-                if last.ok {
-                    tracing::info!(
-                        torrent = %Escaped(&torrent.name),
-                        event = ?last.event,
-                        uploaded = %output::bytes(torrent.uploaded),
-                        seeders = torrent.seeders,
-                        leechers = torrent.leechers,
-                        interval = torrent.interval,
-                        "announced"
-                    );
-                }
-            }
-            Event::TorrentRemoved { info_hash, .. } => {
-                announces.remove(&info_hash);
-            }
             Event::Stats {
                 global_speed,
                 total_uploaded,
@@ -339,7 +313,10 @@ async fn log_events(mut events: tokio::sync::broadcast::Receiver<Event>) {
                 }
             }
             // Logged by the engine when they happen.
-            Event::SeedingStarted { .. } | Event::Notice { .. } => {}
+            Event::SeedingStarted { .. }
+            | Event::TorrentUpdated { .. }
+            | Event::TorrentRemoved { .. }
+            | Event::Notice { .. } => {}
         }
     }
 }
