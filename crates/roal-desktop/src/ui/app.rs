@@ -22,9 +22,9 @@ use crate::autostart::Autostart;
 use crate::bridge::{Bridge, Command, Message, Runtime};
 use crate::cli::LaunchArgs;
 use crate::format;
-use crate::i18n::{Lang, tr};
+use crate::i18n::{lang, tr};
 use crate::instance;
-use crate::model::{Change, Model, Row};
+use crate::model::{Change, Column, Model, Row};
 use crate::settings::SettingsStore;
 use crate::settings_form::Form;
 
@@ -92,8 +92,8 @@ pub(crate) struct Parts {
     pub(crate) wx: App,
     /// The window.
     pub(crate) window: MainWindow,
-    /// Shared with the list's cell callback.
-    pub(crate) model: Rc<RefCell<Model>>,
+    /// The model, empty, sorted as saved.
+    pub(crate) model: Model,
     /// `desktop.json`.
     pub(crate) settings: SettingsStore,
     /// The engine.
@@ -108,8 +108,6 @@ pub(crate) struct Parts {
     pub(crate) pump_scheduled: Arc<AtomicBool>,
     /// Set when the quit starts, for the single-instance server (see `instance::Server::serve`).
     pub(crate) leaving: Arc<AtomicBool>,
-    /// The UI language.
-    pub(crate) lang: Lang,
 }
 
 /// The controller.
@@ -118,7 +116,7 @@ pub(crate) struct Controller {
     wx: App,
     window: MainWindow,
     tray: Option<Tray>,
-    model: Rc<RefCell<Model>>,
+    model: Model,
     settings: SettingsStore,
     autostart: Autostart,
     bridge: Bridge,
@@ -128,7 +126,6 @@ pub(crate) struct Controller {
     pump_scheduled: Arc<AtomicBool>,
     leaving: Arc<AtomicBool>,
     timer: Timer<Frame>,
-    lang: Lang,
     /// A start or stop is in flight.
     busy: bool,
     /// Quit requested.
@@ -168,7 +165,6 @@ pub(crate) fn install(parts: Parts) {
         pump_scheduled: parts.pump_scheduled,
         leaving: parts.leaving,
         timer,
-        lang: parts.lang,
         busy: false,
         quitting: false,
         exit_pending: false,
@@ -437,8 +433,7 @@ fn open_settings(frame: &Frame) {
     let Some((form, clients, config, engine, runtime)) = CONTROLLER.with(|cell| {
         let guard = cell.try_borrow().ok()?;
         let c = guard.as_ref()?;
-        let model = c.model.borrow();
-        let config = model.summary.config.clone()?;
+        let config = c.model.summary.config.clone()?;
         let stored = c.settings.get();
         let form = Form::new(
             &config,
@@ -450,7 +445,7 @@ fn open_settings(frame: &Frame) {
         );
         Some((
             form,
-            model.summary.available_clients.clone(),
+            c.model.summary.available_clients.clone(),
             config,
             c.bridge.engine().clone(),
             Rc::clone(&c.runtime),
@@ -512,7 +507,7 @@ fn open_announce_log(frame: &Frame, info_hash: InfoHash, name: &str) {
 impl Controller {
     /// Applies a menu, toolbar or tray command.
     fn command(&mut self, id: Id) -> Vec<Deferred> {
-        let seeding = self.model.borrow().summary.seeding;
+        let seeding = self.model.summary.seeding;
         if self.quitting && id != ids::QUIT {
             return Vec::new();
         }
@@ -558,10 +553,7 @@ impl Controller {
         };
         // The selection, by identity, before rows move.
         let selection = self.selected_torrents();
-        let focus = self
-            .window
-            .focused_row()
-            .and_then(|row| self.model.borrow().torrents.get(row).map(|r| r.info_hash));
+        let focus = self.focused_torrent();
 
         let mut deferred = Vec::new();
         let mut change = Change::None;
@@ -570,12 +562,12 @@ impl Controller {
         while let Some(current) = message {
             match current {
                 Message::Snapshot(snapshot) => {
-                    let effects = self.model.borrow_mut().reset(&snapshot);
+                    let effects = self.model.reset(&snapshot);
                     change = change.merge(effects.list);
                     summary = true;
                 }
                 Message::Event(event) => {
-                    let effects = self.model.borrow_mut().apply(&event);
+                    let effects = self.model.apply(&event);
                     change = change.merge(effects.list);
                     summary |= effects.summary;
                     if let Some((level, text)) = effects.notice {
@@ -597,10 +589,8 @@ impl Controller {
             message = self.messages.try_recv().ok();
         }
 
-        {
-            let model = self.model.borrow();
-            self.window.render_list(&change, &model, &selection, focus);
-        }
+        self.window
+            .render_list(&change, &self.model, &selection, focus);
         if summary || change == Change::Layout {
             self.refresh_chrome();
         }
@@ -610,19 +600,11 @@ impl Controller {
     /// Redraws the status bar, the commands and the tray.
     fn refresh_chrome(&mut self) {
         let s = tr();
-        {
-            let model = self.model.borrow();
-            self.window.render_status(&model, self.lang);
-        }
+        self.window.render_status(&self.model);
         let commands = self.commands();
         self.window.set_commands(commands);
-        let (seeding, speed) = {
-            let model = self.model.borrow();
-            (
-                model.summary.seeding,
-                format::speed(model.summary.global_speed, self.lang),
-            )
-        };
+        let seeding = self.model.summary.seeding;
+        let speed = format::speed(self.model.summary.global_speed, lang());
         let tooltip = if self.quitting {
             format!("ROAL — {}", s.tray_quitting)
         } else {
@@ -636,7 +618,7 @@ impl Controller {
     }
 
     fn commands(&self) -> Commands {
-        let seeding = self.model.borrow().summary.seeding;
+        let seeding = self.model.summary.seeding;
         let idle = !self.busy && !self.quitting;
         Commands {
             start: idle && !seeding,
@@ -647,26 +629,27 @@ impl Controller {
     }
 
     /// The rows of the selected torrents.
-    fn selection<'m>(&self, model: &'m Model) -> Vec<&'m Row> {
+    fn selection(&self) -> Vec<&Row> {
         self.window
             .selected_rows()
             .into_iter()
-            .filter_map(|row| model.torrents.get(row))
+            .filter_map(|row| self.model.torrents.get(row))
             .collect()
     }
 
     fn selected_torrents(&self) -> Vec<InfoHash> {
-        let model = self.model.borrow();
-        self.selection(&model)
-            .into_iter()
-            .map(|r| r.info_hash)
-            .collect()
+        self.selection().into_iter().map(|r| r.info_hash).collect()
+    }
+
+    /// The torrent of the focused row.
+    fn focused_torrent(&self) -> Option<InfoHash> {
+        let row = self.window.focused_row()?;
+        self.model.torrents.get(row).map(|r| r.info_hash)
     }
 
     fn confirm_remove(&self) -> Vec<Deferred> {
-        let model = self.model.borrow();
         let torrents: Vec<(InfoHash, String)> = self
-            .selection(&model)
+            .selection()
             .into_iter()
             .map(|r| (r.info_hash, r.name.clone()))
             .collect();
@@ -679,9 +662,8 @@ impl Controller {
 
     /// Pauses or resumes the selected torrents that are not in that state already.
     fn set_paused(&self, paused: bool) {
-        let model = self.model.borrow();
         let torrents: Vec<InfoHash> = self
-            .selection(&model)
+            .selection()
             .into_iter()
             .filter(|r| r.paused != paused)
             .map(|r| r.info_hash)
@@ -697,8 +679,7 @@ impl Controller {
 
     /// The announce log of the selected torrent, if exactly one is.
     fn announce_log(&self) -> Vec<Deferred> {
-        let model = self.model.borrow();
-        match self.selection(&model)[..] {
+        match self.selection()[..] {
             [row] => vec![Deferred::AnnounceLog {
                 info_hash: row.info_hash,
                 name: row.name.clone(),
@@ -714,20 +695,15 @@ impl Controller {
     }
 
     fn sort_by(&mut self, column: i32) -> Vec<Deferred> {
-        let Some(column) = crate::model::Column::from_index(column) else {
+        let Some(column) = Column::from_index(column) else {
             return Vec::new();
         };
         let selection = self.selected_torrents();
-        let focus = self
-            .window
-            .focused_row()
-            .and_then(|row| self.model.borrow().torrents.get(row).map(|r| r.info_hash));
-        let sort = self.model.borrow().torrents.sort().clicked(column);
-        let change = self.model.borrow_mut().torrents.set_sort(sort);
-        {
-            let model = self.model.borrow();
-            self.window.render_list(&change, &model, &selection, focus);
-        }
+        let focus = self.focused_torrent();
+        let sort = self.model.torrents.sort().clicked(column);
+        let change = self.model.torrents.set_sort(sort);
+        self.window
+            .render_list(&change, &self.model, &selection, focus);
         if let Err(error) = self.settings.update(|s| s.sort = Some(sort.into())) {
             tracing::warn!(%error, "cannot save the sort order");
         }
@@ -739,8 +715,7 @@ impl Controller {
         if self.quitting {
             return Vec::new();
         }
-        let model = self.model.borrow();
-        let selection = self.selection(&model);
+        let selection = self.selection();
         vec![Deferred::ContextMenu {
             can_pause: selection.iter().any(|r| !r.paused),
             can_resume: selection.iter().any(|r| r.paused),
@@ -917,7 +892,7 @@ impl Controller {
 
     /// The start-up actions: show or stay in the tray, add the launch files, seed.
     pub(crate) fn start(&mut self, args: &LaunchArgs) {
-        let stored = self.settings.get().clone();
+        let stored = self.settings.get();
         self.window.restore_geometry(stored.window);
         if stored.start_minimized && self.tray.is_some() {
             tracing::info!("starting minimised to the tray");

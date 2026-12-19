@@ -14,7 +14,7 @@ use wxdragon::prelude::*;
 
 use crate::clients;
 use crate::format;
-use crate::i18n::{Lang, tr};
+use crate::i18n::{lang, tr};
 use crate::model::{Change, Column, Dot, Model};
 use crate::settings::WindowGeometry;
 
@@ -74,12 +74,11 @@ pub(crate) struct MainWindow {
     commands: Option<Commands>,
     /// The rows in the list control, to only rewrite the cells that changed.
     shown: Vec<Shown>,
-    lang: Lang,
 }
 
 impl MainWindow {
     /// Builds the (hidden, empty) window.
-    pub(crate) fn build(lang: Lang) -> Self {
+    pub(crate) fn build() -> Self {
         let frame = Frame::builder().with_title("ROAL").build();
         frame.set_client_size(Size::new(
             frame.from_dip_int(DEFAULT_SIZE.0),
@@ -109,7 +108,6 @@ impl MainWindow {
             status,
             commands: None,
             shown: Vec::new(),
-            lang,
         }
     }
 
@@ -142,8 +140,8 @@ impl MainWindow {
 
     /// Rewrites the status bar: speed (or "Not seeding") · uploaded this session · emulated
     /// client · torrent count.
-    pub(crate) fn render_status(&self, model: &Model, lang: Lang) {
-        let s = tr();
+    pub(crate) fn render_status(&self, model: &Model) {
+        let (s, lang) = (tr(), lang());
         let summary = &model.summary;
         let speed = if summary.seeding {
             crate::i18n::Strings::upload_speed(&format::speed(summary.global_speed, lang))
@@ -236,7 +234,7 @@ impl MainWindow {
         };
         let item = to_item(row);
         for (index, column) in Column::ALL.into_iter().enumerate() {
-            let text = model.torrents.cell(row, column, self.lang);
+            let text = model.torrents.cell(row, column, lang());
             if shown.cells[index] != text {
                 self.list
                     .set_item_text_by_column(item, to_column(index), &text);

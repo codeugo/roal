@@ -300,19 +300,14 @@ impl TorrentList {
         self.sort
     }
 
-    /// The text of a cell (empty for an index out of range).
+    /// The text of a cell.
     pub(crate) fn cell(&self, index: usize, column: Column, lang: Lang) -> String {
-        self.rows
-            .get(index)
-            .map(|row| row.cell(column, self.seeding, lang))
-            .unwrap_or_default()
+        self.rows[index].cell(column, self.seeding, lang)
     }
 
-    /// The status dot of a row (idle for an index out of range).
+    /// The status dot of a row.
     pub(crate) fn dot(&self, index: usize) -> Dot {
-        self.rows
-            .get(index)
-            .map_or(Dot::Idle, |row| row.dot(self.seeding))
+        self.rows[index].dot(self.seeding)
     }
 
     /// Replaces every row.
@@ -713,7 +708,6 @@ mod tests {
         assert_eq!(list.remove(&hash(2)), Change::Layout);
         assert_eq!(list.position(&hash(1)), Some(0));
         assert_eq!(list.remove(&hash(9)), Change::None);
-        assert_eq!(list.cell(5, Column::Name, Lang::En), "");
     }
 
     #[test]
@@ -763,7 +757,6 @@ mod tests {
         assert_eq!(list.dot(1), Dot::Seeding);
         assert_eq!(list.dot(2), Dot::Idle);
         assert_eq!(list.dot(3), Dot::Idle);
-        assert_eq!(list.dot(9), Dot::Idle);
         list.set_seeding(false);
         assert_eq!(list.dot(1), Dot::Idle);
     }

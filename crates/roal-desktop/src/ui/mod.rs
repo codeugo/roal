@@ -13,7 +13,6 @@ mod settings_dialog;
 mod tray;
 mod window;
 
-use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -99,8 +98,8 @@ fn start(
         .as_ref()
         .map(crate::settings::StoredSort::to_sort)
         .unwrap_or_default();
-    let model = Rc::new(RefCell::new(Model::new(sort)));
-    let window = window::MainWindow::build(lang);
+    let model = Model::new(sort);
+    let window = window::MainWindow::build();
     wx.set_top_window(&window.frame);
 
     app::install(app::Parts {
@@ -114,7 +113,6 @@ fn start(
         messages,
         pump_scheduled,
         leaving: Arc::clone(&leaving),
-        lang,
     });
 
     // macOS: files opened from the Finder, Dock clicks, logout.
