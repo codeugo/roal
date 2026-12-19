@@ -150,19 +150,28 @@ async fn api_layer(State(timeout): State<Duration>, request: Request, next: Next
     response
 }
 
+/// The content security policy. No inline scripts or styles anywhere: the UI's CSS is in files,
+/// and the few positions it sets from JavaScript go through the CSSOM (`element.style`), which
+/// CSP does not block.
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
+                   img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; \
+                   form-action 'self'";
+/// [`CSP`] when the UI may not be embedded in frames.
+const CSP_NO_FRAMES: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
+                             img-src 'self' data:; connect-src 'self'; object-src 'none'; \
+                             base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
+
 /// Headers added to every response of the application.
 struct SecurityHeaders(Vec<(HeaderName, HeaderValue)>);
 
 impl SecurityHeaders {
     fn new(allow_iframe: bool) -> Self {
-        // No inline scripts or styles anywhere: the UI's CSS is in files, and the few positions it
-        // sets from JavaScript go through the CSSOM (`element.style`), which CSP does not block.
-        let mut csp = String::from(
-            "default-src 'self'; script-src 'self'; style-src 'self'; \
-             img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; \
-             form-action 'self'",
-        );
+        let csp = if allow_iframe { CSP } else { CSP_NO_FRAMES };
         let mut headers = vec![
+            (
+                header::CONTENT_SECURITY_POLICY,
+                HeaderValue::from_static(csp),
+            ),
             (
                 header::X_CONTENT_TYPE_OPTIONS,
                 HeaderValue::from_static("nosniff"),
@@ -181,12 +190,7 @@ impl SecurityHeaders {
             ),
         ];
         if !allow_iframe {
-            csp.push_str("; frame-ancestors 'none'");
             headers.push((header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY")));
-        }
-        // The policy is ASCII by construction.
-        if let Ok(value) = HeaderValue::try_from(csp) {
-            headers.push((header::CONTENT_SECURITY_POLICY, value));
         }
         Self(headers)
     }
@@ -429,4 +433,14 @@ async fn get_announces(
         .announce_log(torrent_hash(&info_hash)?)
         .await?;
     Ok(Json(log))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_policies_are_the_same_but_for_frames() {
+        assert_eq!(CSP_NO_FRAMES, format!("{CSP}; frame-ancestors 'none'"));
+    }
 }
