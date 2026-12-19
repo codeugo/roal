@@ -24,8 +24,8 @@ struct FileStamp {
 struct CachedFile {
     stamp: FileStamp,
     parsed: Result<Metainfo, MetainfoError>,
-    /// When the file was first seen invalid with this stamp.
-    invalid_since: Option<Instant>,
+    /// When the file was first seen with this stamp: an invalid file settles from then on.
+    seen_since: Instant,
 }
 
 /// Parse cache carried from one scan to the next (moved into the blocking scan task and back).
@@ -143,8 +143,8 @@ pub(crate) fn scan(
             _ => match parse_file(&path, stamp) {
                 Ok(parsed) => CachedFile {
                     stamp,
-                    invalid_since: parsed.is_err().then_some(now),
                     parsed,
+                    seen_since: now,
                 },
                 // Not cached: the next scan reads it again.
                 Err(e) => {
@@ -165,8 +165,7 @@ pub(crate) fn scan(
                 }
             }
             Err(error) => {
-                let since = cached.invalid_since.unwrap_or(now);
-                if now.duration_since(since) >= settle {
+                if now.duration_since(cached.seen_since) >= settle {
                     let name = path
                         .file_name()
                         .map(|n| n.to_string_lossy().into_owned())
