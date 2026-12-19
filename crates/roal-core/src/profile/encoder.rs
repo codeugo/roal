@@ -32,7 +32,9 @@ impl Casing {
 /// A byte is copied verbatim when its ISO-8859-1 character matches the profile's
 /// `encodingExclusionPattern` (as a whole-string match, like Java's `Pattern.matches`); otherwise
 /// it becomes `%xx`, with hex digits in `encodedHexCase` (JOAL formats lowercase, then applies the
-/// casing, so `none` means lowercase). The decision is precomputed into a 256-entry table.
+/// casing, so `none` means lowercase). Controls, space and non-ASCII bytes are always encoded:
+/// they can never appear raw on a request line. The decision is precomputed into a 256-entry
+/// table.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct UrlEncoder {
     keep: [bool; 256],
@@ -44,8 +46,7 @@ impl fmt::Debug for UrlEncoder {
         let kept = self.keep.iter().filter(|k| **k).count();
         f.debug_struct("UrlEncoder")
             .field("kept_bytes", &kept)
-            .field("upper", &(self.hex[10] == b'A'))
-            .finish()
+            .finish_non_exhaustive()
     }
 }
 
@@ -54,7 +55,7 @@ impl UrlEncoder {
         let hir = pattern::parse(exclusion_pattern)?;
         let mut keep = [false; 256];
         for (byte, slot) in (0_u8..=255).zip(keep.iter_mut()) {
-            *slot = pattern::matches_single_char(&hir, char::from(byte));
+            *slot = byte.is_ascii_graphic() && pattern::matches_single_char(&hir, char::from(byte));
         }
         let hex = match casing {
             Casing::Upper => b"0123456789ABCDEF",
@@ -63,17 +64,11 @@ impl UrlEncoder {
         Ok(Self { keep, hex })
     }
 
-    /// Whether `byte` is emitted verbatim.
-    pub(crate) fn keeps(&self, byte: u8) -> bool {
-        self.keep[usize::from(byte)]
-    }
-
     /// Appends the encoding of `bytes` to `out`.
     pub(crate) fn encode_into(&self, bytes: &[u8], out: &mut String) {
         out.reserve(bytes.len() * 3);
         for &b in bytes {
-            // Controls, space and non-ASCII bytes can never appear raw on a request line.
-            if self.keeps(b) && b.is_ascii_graphic() {
+            if self.keep[usize::from(b)] {
                 out.push(char::from(b));
             } else {
                 out.push('%');
