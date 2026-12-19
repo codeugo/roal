@@ -1290,11 +1290,9 @@ impl Actor {
         else {
             return;
         };
-        if entry.trackers.is_empty() {
-            entry.s.next_announce = None;
-            return;
-        }
-        let tracker = entry.s.tracker % entry.trackers.len();
+        // Only torrents with a tracker are activated, and the tracker index stays below their
+        // count (the list only changes at the start of a session, before any activation).
+        let tracker = entry.s.tracker;
         let event = if entry.s.started_on == Some(tracker) {
             AnnounceEvent::None
         } else {
@@ -1458,10 +1456,8 @@ impl Actor {
             }
             Err(error) => {
                 entry.s.failures += 1;
-                tracing::warn!(torrent = %Escaped(entry.meta.name()), tracker = %entry.trackers.get(meta.tracker).map(ToString::to_string).unwrap_or_default(), %error, failures = entry.s.failures, "announce failed");
-                if !entry.trackers.is_empty() {
-                    entry.s.tracker = (meta.tracker + 1) % entry.trackers.len();
-                }
+                tracing::warn!(torrent = %Escaped(entry.meta.name()), tracker = %entry.trackers[meta.tracker], %error, failures = entry.s.failures, "announce failed");
+                entry.s.tracker = (meta.tracker + 1) % entry.trackers.len();
                 if entry.s.failures >= MAX_CONSECUTIVE_FAILURES {
                     self.remove_logged(meta.info_hash, RemovalReason::TooManyFailures, now);
                     return;
