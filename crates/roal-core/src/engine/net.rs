@@ -47,10 +47,10 @@ pub(crate) async fn bind_peer_port(
     rng: &mut impl Rng,
 ) -> Result<PeerPort> {
     if let Some(port) = requested {
-        let listener = bind_tcp(port)
-            .await
-            .map_err(|e| Error::io(format!("cannot bind peer port {port}"), e))?;
-        let port = listener.local_addr().map_or(port, |a| a.port());
+        let error = |e| Error::io(format!("cannot bind peer port {port}"), e);
+        let listener = bind_tcp(port).await.map_err(error)?;
+        // The port actually bound (`requested` may be 0).
+        let port = listener.local_addr().map_err(error)?.port();
         return Ok(with_udp(port, listener));
     }
     if let Some(port) = saved.filter(|&port| port != 0) {
@@ -61,12 +61,10 @@ pub(crate) async fn bind_peer_port(
             }
         }
     }
-    let span = u32::from(PORT_RANGE.end() - PORT_RANGE.start()) + 1;
-    let offset = rng.random_range(0..span);
+    let (first, last) = (*PORT_RANGE.start(), *PORT_RANGE.end());
+    let start = rng.random_range(PORT_RANGE);
     for need_udp in [true, false] {
-        for i in 0..span {
-            // Always < span <= 16383, so it fits in a u16.
-            let port = PORT_RANGE.start() + u16::try_from((offset + i) % span).unwrap_or(0);
+        for port in (start..=last).chain(first..start) {
             let Ok(listener) = bind_tcp(port).await else {
                 continue;
             };
