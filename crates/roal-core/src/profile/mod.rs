@@ -341,7 +341,7 @@ fn latin1_bytes(text: &str, field: &str) -> Result<Vec<u8>, ProfileError> {
 impl RawPeerIdGenerator {
     fn validate(self) -> Result<PeerIdSpec, ProfileError> {
         let refresh = self.refresh.validate()?;
-        let algorithm = match self.algorithm {
+        let (algorithm, unsafe_bytes) = match self.algorithm {
             RawPeerIdAlgorithm::Regex { pattern } => {
                 let pattern =
                     Pattern::compile(&pattern).map_err(|source| ProfileError::Pattern {
@@ -358,12 +358,7 @@ impl RawPeerIdGenerator {
                 let unsafe_bytes = (0_u8..=255)
                     .zip(pattern.possible_bytes())
                     .any(|(byte, possible)| possible && !is_query_safe(byte));
-                if !self.should_url_encode && unsafe_bytes {
-                    return Err(ProfileError::Invalid(
-                        "peer id can contain bytes that are unsafe in a URL, but shouldUrlEncode is false".into(),
-                    ));
-                }
-                PeerIdAlgorithm::Regex(pattern)
+                (PeerIdAlgorithm::Regex(pattern), unsafe_bytes)
             }
             RawPeerIdAlgorithm::RandomPoolWithChecksum {
                 prefix,
@@ -374,12 +369,12 @@ impl RawPeerIdGenerator {
                 let pool = latin1_bytes(&characters_pool, "peer id charactersPool")?;
                 if prefix.trim().is_empty() {
                     return Err(ProfileError::Invalid(
-                        "peerId algorithm prefix must not be null or empty".into(),
+                        "peerId algorithm prefix must not be empty".into(),
                     ));
                 }
                 if characters_pool.trim().is_empty() {
                     return Err(ProfileError::Invalid(
-                        "peerId algorithm charactersPool must not be null or empty".into(),
+                        "peerId algorithm charactersPool must not be empty".into(),
                     ));
                 }
                 // JOAL accepts any prefix but only a prefix of at most 19 characters generates
@@ -399,18 +394,20 @@ impl RawPeerIdGenerator {
                     .iter()
                     .chain(&pool[..usize::from(base)])
                     .any(|&b| !is_query_safe(b));
-                if !self.should_url_encode && unsafe_bytes {
-                    return Err(ProfileError::Invalid(
-                        "peer id can contain bytes that are unsafe in a URL, but shouldUrlEncode is false".into(),
-                    ));
-                }
-                PeerIdAlgorithm::RandomPool {
+                let algorithm = PeerIdAlgorithm::RandomPool {
                     prefix: prefix_bytes,
                     pool,
                     base,
-                }
+                };
+                (algorithm, unsafe_bytes)
             }
         };
+        if !self.should_url_encode && unsafe_bytes {
+            return Err(ProfileError::Invalid(
+                "peer id can contain bytes that are unsafe in a URL, but shouldUrlEncode is false"
+                    .into(),
+            ));
+        }
         Ok(PeerIdSpec {
             algorithm,
             refresh,
