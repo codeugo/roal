@@ -18,6 +18,7 @@ use axum::extract::ws::{CloseFrame, Message, Utf8Bytes, WebSocket, WebSocketUpgr
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use roal_core::ErrorCode;
 use roal_core::model::{Event, Snapshot};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
@@ -106,7 +107,7 @@ pub(crate) async fn events(
 fn too_many_streams() -> Response {
     ApiError::new(
         StatusCode::SERVICE_UNAVAILABLE,
-        "internal",
+        ErrorCode::Internal.as_str(),
         "too many event streams are open",
     )
     .into_response()

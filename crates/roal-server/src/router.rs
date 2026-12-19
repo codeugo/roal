@@ -15,7 +15,7 @@ use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{delete, get, post};
 use roal_core::model::{AnnounceRecord, Config, Snapshot, Torrent};
 use roal_core::text::Escaped;
-use roal_core::{EngineHandle, InfoHash, ParsedTorrent};
+use roal_core::{EngineHandle, ErrorCode, InfoHash, ParsedTorrent};
 use serde::Serialize;
 use tokio::sync::{Semaphore, mpsc, watch};
 
@@ -139,7 +139,7 @@ async fn api_layer(State(timeout): State<Duration>, request: Request, next: Next
         Ok(response) => response,
         Err(_) => ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,
-            "internal",
+            ErrorCode::Internal.as_str(),
             "the request timed out",
         )
         .into_response(),
@@ -242,7 +242,7 @@ async fn put_config(
     let body = body.map_err(|rejection| match rejection.status() {
         StatusCode::PAYLOAD_TOO_LARGE => ApiError::new(
             StatusCode::PAYLOAD_TOO_LARGE,
-            "payload_too_large",
+            ErrorCode::PayloadTooLarge.as_str(),
             rejection.body_text(),
         ),
         _ => ApiError::bad_request(rejection.body_text()),
@@ -250,7 +250,7 @@ async fn put_config(
     let text = std::str::from_utf8(&body).map_err(|_| {
         ApiError::new(
             StatusCode::BAD_REQUEST,
-            "invalid_config",
+            ErrorCode::InvalidConfig.as_str(),
             "the body is not UTF-8 JSON",
         )
     })?;
@@ -281,7 +281,7 @@ async fn add_torrents(
     let mut multipart = multipart.map_err(|rejection| {
         ApiError::new(
             StatusCode::BAD_REQUEST,
-            "invalid_torrent",
+            ErrorCode::InvalidTorrent.as_str(),
             format!(
                 "expected a multipart/form-data body: {}",
                 rejection.body_text()
@@ -294,7 +294,7 @@ async fn add_torrents(
         } else {
             ApiError::new(
                 StatusCode::BAD_REQUEST,
-                "invalid_torrent",
+                ErrorCode::InvalidTorrent.as_str(),
                 format!("malformed multipart body: {}", error.body_text()),
             )
         }
@@ -316,7 +316,7 @@ async fn add_torrents(
     if files.is_empty() {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
-            "invalid_torrent",
+            ErrorCode::InvalidTorrent.as_str(),
             "no `file` part in the request",
         ));
     }
@@ -328,7 +328,7 @@ async fn add_torrents(
             tracing::error!(%error, "torrent parsing task failed");
             ApiError::new(
                 StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
+                ErrorCode::Internal.as_str(),
                 "internal error",
             )
         })??;
@@ -337,7 +337,7 @@ async fn add_torrents(
         if state.engine().contains(info_hash).await? {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
-                "conflict",
+                ErrorCode::Conflict.as_str(),
                 format!("{name}: torrent {info_hash} is already present"),
             ));
         }
@@ -359,7 +359,7 @@ fn parse_batch(files: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, ParsedTorre
         let torrent = ParsedTorrent::parse(bytes).map_err(|error| {
             ApiError::new(
                 StatusCode::BAD_REQUEST,
-                "invalid_torrent",
+                ErrorCode::InvalidTorrent.as_str(),
                 format!("{}: {error}", Escaped(&name)),
             )
         })?;
@@ -367,7 +367,7 @@ fn parse_batch(files: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, ParsedTorre
         if let Some(first) = seen.insert(info_hash, name.clone()) {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
-                "conflict",
+                ErrorCode::Conflict.as_str(),
                 format!(
                     "{} and {} are the same torrent ({info_hash})",
                     Escaped(&first),
