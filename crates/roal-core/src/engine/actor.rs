@@ -1772,7 +1772,7 @@ fn prepare_stop(
             profile: Arc::clone(&session.profile),
             info_hash: hash,
             peer_id,
-            key,
+            key: key.clone(),
             event: AnnounceEvent::Stopped,
             uploaded: bandwidth::reported_upload(uploaded),
             downloaded: 0,

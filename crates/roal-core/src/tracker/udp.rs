@@ -17,6 +17,7 @@ use tokio::task::JoinHandle;
 use tokio::time::Instant;
 
 use super::{AnnounceRequest, AnnounceResponse, TrackerError};
+use crate::profile::Key;
 
 const PROTOCOL_ID: u64 = 0x0417_2710_1980;
 const ACTION_CONNECT: u32 = 0;
@@ -315,7 +316,7 @@ fn encode_announce(
     out.extend_from_slice(&request.uploaded.to_be_bytes());
     out.extend_from_slice(&request.event.udp_code().to_be_bytes());
     out.extend_from_slice(&0_u32.to_be_bytes()); // IP address: default (the sender's)
-    out.extend_from_slice(&request.key.map_or(0, |k| k.udp_value()).to_be_bytes());
+    out.extend_from_slice(&request.key.as_ref().map_or(0, Key::udp_value).to_be_bytes());
     let numwant = i32::try_from(request.profile.numwant_for(request.event)).unwrap_or(i32::MAX);
     out.extend_from_slice(&numwant.to_be_bytes());
     out.extend_from_slice(&request.port.to_be_bytes());

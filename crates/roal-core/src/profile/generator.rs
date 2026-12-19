@@ -21,28 +21,19 @@ pub(crate) const MAX_KEY_LENGTH: usize = 255;
 /// `TORRENT_PERSISTENT` entries unused for this long are forgotten (JOAL: 120 minutes).
 const PERSISTENT_EVICTION: Duration = Duration::from_secs(120 * 60);
 
-/// A tracker `key`: a short byte string (in practice ASCII hex), stored inline.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct Key {
-    len: u8,
-    bytes: [u8; MAX_KEY_LENGTH],
-}
+/// A tracker `key`: a short byte string (in practice ASCII hex).
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Key(Vec<u8>);
 
 impl Key {
-    /// Builds a key, truncating to [`MAX_KEY_LENGTH`] bytes.
+    /// Builds a key from its bytes.
+    #[cfg(test)]
     pub(crate) fn from_slice(bytes: &[u8]) -> Self {
-        let len = bytes.len().min(MAX_KEY_LENGTH);
-        let mut buf = [0_u8; MAX_KEY_LENGTH];
-        buf[..len].copy_from_slice(&bytes[..len]);
-        // len <= MAX_KEY_LENGTH (255) always fits in a u8.
-        Self {
-            len: u8::try_from(len).unwrap_or(u8::MAX),
-            bytes: buf,
-        }
+        Self(bytes.to_vec())
     }
 
     pub(crate) fn as_bytes(&self) -> &[u8] {
-        &self.bytes[..usize::from(self.len)]
+        &self.0
     }
 
     /// The 32-bit key of the UDP announce (BEP 15): the key itself when it is up to eight hex
@@ -50,10 +41,8 @@ impl Key {
     pub(crate) fn udp_value(&self) -> u32 {
         let bytes = self.as_bytes();
         if (1..=8).contains(&bytes.len()) && bytes.iter().all(u8::is_ascii_hexdigit) {
-            // At most 8 hex digits: always fits in a u32.
-            if let Ok(value) = u32::from_str_radix(std::str::from_utf8(bytes).unwrap_or("0"), 16) {
-                return value;
-            }
+            let digits = std::str::from_utf8(bytes).expect("hex digits are ASCII");
+            return u32::from_str_radix(digits, 16).expect("at most 8 hex digits fit in a u32");
         }
         bytes.iter().fold(0x811c_9dc5_u32, |hash, &b| {
             (hash ^ u32::from(b)).wrapping_mul(0x0100_0193)
@@ -92,39 +81,31 @@ impl PeerIdAlgorithm {
                 id[..n].copy_from_slice(&out[..n]);
                 PeerId::new(id)
             }
-            Self::RandomPool { prefix, .. } => {
+            Self::RandomPool { prefix, pool, base } => {
                 let mut random = [0_u8; PEER_ID_LENGTH];
                 let random_len = PEER_ID_LENGTH - prefix.len() - 1;
                 rng.fill(&mut random[..random_len]);
-                self.random_pool_from(&random[..random_len])
+                random_pool_peer_id(prefix, pool, *base, &random[..random_len])
             }
         }
     }
+}
 
-    /// The `RANDOM_POOL_WITH_CHECKSUM` construction from explicit random bytes.
-    pub(crate) fn random_pool_from(&self, random: &[u8]) -> PeerId {
-        let Self::RandomPool { prefix, pool, base } = self else {
-            return PeerId::new([0; PEER_ID_LENGTH]);
-        };
-        let base = u32::from(*base);
-        let mut id = [0_u8; PEER_ID_LENGTH];
-        id[..prefix.len()].copy_from_slice(prefix);
-        let suffix = &mut id[prefix.len()..];
-        let (body, checksum) = suffix.split_at_mut(suffix.len() - 1);
-        let mut total = 0_u32;
-        for (slot, &byte) in body.iter_mut().zip(random) {
-            let value = u32::from(byte) % base;
-            total += value;
-            *slot = pool[value as usize];
-        }
-        let remainder = total % base;
-        checksum[0] = pool[if remainder == 0 {
-            0
-        } else {
-            (base - remainder) as usize
-        }];
-        PeerId::new(id)
+/// The `RANDOM_POOL_WITH_CHECKSUM` construction from explicit random bytes.
+fn random_pool_peer_id(prefix: &[u8], pool: &[u8], base: u8, random: &[u8]) -> PeerId {
+    let base = u32::from(base);
+    let mut id = [0_u8; PEER_ID_LENGTH];
+    id[..prefix.len()].copy_from_slice(prefix);
+    let suffix = &mut id[prefix.len()..];
+    let (body, checksum) = suffix.split_at_mut(suffix.len() - 1);
+    let mut total = 0_u32;
+    for (slot, &byte) in body.iter_mut().zip(random) {
+        let value = u32::from(byte) % base;
+        total += value;
+        *slot = pool[value as usize];
     }
+    checksum[0] = pool[((base - total % base) % base) as usize];
+    PeerId::new(id)
 }
 
 /// How a key is produced (before casing).
@@ -142,37 +123,33 @@ pub(crate) enum KeyAlgorithm {
 
 impl KeyAlgorithm {
     pub(crate) fn generate(&self, rng: &mut impl Rng, casing: Casing) -> Key {
-        const HEX: &[u8; 16] = b"0123456789ABCDEF";
-        let mut buf = [0_u8; MAX_KEY_LENGTH];
-        let mut key = match self {
-            Self::Hash { length } | Self::HashNoLeadingZero { length } => {
-                let length = (*length).min(MAX_KEY_LENGTH);
-                for slot in &mut buf[..length] {
-                    *slot = HEX[rng.random_range(0..16)];
-                }
-                let start = if matches!(self, Self::HashNoLeadingZero { .. }) {
-                    buf[..length]
-                        .iter()
-                        .position(|&b| b != b'0')
-                        .unwrap_or(length)
-                } else {
-                    0
-                };
-                Key::from_slice(&buf[start..length])
+        let mut bytes = match self {
+            Self::Hash { length } => random_hex(rng, *length),
+            Self::HashNoLeadingZero { length } => {
+                let mut hex = random_hex(rng, *length);
+                let zeros = hex.iter().take_while(|&&b| b == b'0').count();
+                hex.drain(..zeros);
+                hex
             }
             Self::Regex(pattern) => {
-                let mut out = Vec::with_capacity(MAX_KEY_LENGTH);
+                let mut out = Vec::new();
                 pattern.generate_into(rng, &mut out);
-                Key::from_slice(&out)
+                out
             }
             Self::DigitRange { lower, upper } => {
                 let value = rng.random_range(*lower..=*upper);
-                Key::from_slice(format!("{value:x}").as_bytes())
+                format!("{value:x}").into_bytes()
             }
         };
-        casing.apply(&mut key.bytes[..usize::from(key.len)]);
-        key
+        casing.apply(&mut bytes);
+        Key(bytes)
     }
+}
+
+/// `length` random uppercase hex digits.
+fn random_hex(rng: &mut impl Rng, length: usize) -> Vec<u8> {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    (0..length).map(|_| HEX[rng.random_range(0..16)]).collect()
 }
 
 /// When a generated value is replaced.
@@ -201,7 +178,7 @@ pub(crate) struct Refresher<T> {
     per_torrent: HashMap<InfoHash, (T, Instant)>,
 }
 
-impl<T: Copy> Refresher<T> {
+impl<T: Clone> Refresher<T> {
     pub(crate) fn new(policy: Refresh) -> Self {
         Self {
             policy,
@@ -218,7 +195,11 @@ impl<T: Copy> Refresher<T> {
         mut generate: impl FnMut() -> T,
     ) -> T {
         match self.policy {
-            Refresh::Never => self.current.get_or_insert_with(|| (generate(), now)).0,
+            Refresh::Never => self
+                .current
+                .get_or_insert_with(|| (generate(), now))
+                .0
+                .clone(),
             Refresh::Always => generate(),
             Refresh::Timed(every) => self.timed(every, now, &mut generate),
             Refresh::TimedOrAfterStarted(every) => {
@@ -236,7 +217,8 @@ impl<T: Copy> Refresher<T> {
                     .per_torrent
                     .entry(info_hash)
                     .or_insert_with(|| (generate(), now))
-                    .0;
+                    .0
+                    .clone();
                 if event == AnnounceEvent::Stopped {
                     self.per_torrent.remove(&info_hash);
                 }
@@ -248,7 +230,7 @@ impl<T: Copy> Refresher<T> {
                     .entry(info_hash)
                     .or_insert_with(|| (generate(), now));
                 entry.1 = now;
-                let value = entry.0;
+                let value = entry.0.clone();
                 self.per_torrent.retain(|_, (_, last_access)| {
                     now.duration_since(*last_access) < PERSISTENT_EVICTION
                 });
@@ -258,11 +240,11 @@ impl<T: Copy> Refresher<T> {
     }
 
     fn timed(&mut self, every: Duration, now: Instant, generate: &mut impl FnMut() -> T) -> T {
-        match self.current {
-            Some((value, at)) if now.duration_since(at) < every => value,
+        match &self.current {
+            Some((value, at)) if now.duration_since(*at) < every => value.clone(),
             _ => {
                 let value = generate();
-                self.current = Some((value, now));
+                self.current = Some((value.clone(), now));
                 value
             }
         }
@@ -333,9 +315,11 @@ mod tests {
 
     #[test]
     fn random_pool_with_checksum_matches_joal_vectors() {
+        let prefix = b"-TR2820-";
+        let pool = b"0123456789abcdefghijklmnopqrstuvwxyz";
         let algo = PeerIdAlgorithm::RandomPool {
-            prefix: b"-TR2820-".to_vec(),
-            pool: b"0123456789abcdefghijklmnopqrstuvwxyz".to_vec(),
+            prefix: prefix.to_vec(),
+            pool: pool.to_vec(),
             base: 36,
         };
         let cases: [(&[u8], &[u8; 20]); 6] = [
@@ -350,7 +334,10 @@ mod tests {
             ),
         ];
         for (random, expected) in cases {
-            assert_eq!(algo.random_pool_from(random).as_bytes(), expected);
+            assert_eq!(
+                random_pool_peer_id(prefix, pool, 36, random).as_bytes(),
+                expected
+            );
         }
         let mut rng = StdRng::seed_from_u64(1);
         let a = algo.generate(&mut rng);
