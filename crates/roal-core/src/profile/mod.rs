@@ -159,12 +159,9 @@ impl ClientProfile {
                 "query string contains {key}, but no keyGenerator was found".into(),
             ));
         }
-        let numwant = u32::try_from(raw.numwant)
-            .ok()
-            .filter(|&n| n >= 1)
-            .ok_or_else(|| ProfileError::Invalid("numwant must be at least 1".into()))?;
-        let numwant_on_stop = u32::try_from(raw.numwant_on_stop)
-            .map_err(|_| ProfileError::Invalid("numwantOnStop must be at least 0".into()))?;
+        if raw.numwant == 0 {
+            return Err(ProfileError::Invalid("numwant must be at least 1".into()));
+        }
         let headers = raw
             .request_headers
             .into_iter()
@@ -177,8 +174,8 @@ impl ClientProfile {
             encoder,
             query,
             headers,
-            numwant,
-            numwant_on_stop,
+            numwant: raw.numwant,
+            numwant_on_stop: raw.numwant_on_stop,
         })
     }
 
@@ -247,8 +244,8 @@ struct RawProfile {
     key_generator: Option<RawKeyGenerator>,
     url_encoder: RawUrlEncoder,
     request_headers: Vec<RawHeader>,
-    numwant: i64,
-    numwant_on_stop: i64,
+    numwant: u32,
+    numwant_on_stop: u32,
 }
 
 #[derive(Deserialize)]
@@ -271,11 +268,11 @@ enum RawRefresh {
     Always,
     #[serde(rename_all = "camelCase")]
     Timed {
-        refresh_every: i64,
+        refresh_every: u64,
     },
     #[serde(rename_all = "camelCase")]
     TimedOrAfterStartedAnnounce {
-        refresh_every: i64,
+        refresh_every: u64,
     },
     TorrentVolatile,
     TorrentPersistent,
@@ -283,12 +280,13 @@ enum RawRefresh {
 
 impl RawRefresh {
     fn validate(&self) -> Result<Refresh, ProfileError> {
-        let seconds = |every: i64| {
-            u64::try_from(every)
-                .ok()
-                .filter(|&s| s >= 1)
-                .map(Duration::from_secs)
-                .ok_or_else(|| ProfileError::Invalid("refreshEvery must be greater than 0".into()))
+        let seconds = |every: u64| {
+            if every == 0 {
+                return Err(ProfileError::Invalid(
+                    "refreshEvery must be greater than 0".into(),
+                ));
+            }
+            Ok(Duration::from_secs(every))
         };
         Ok(match *self {
             Self::Never => Refresh::Never,
@@ -322,7 +320,7 @@ enum RawPeerIdAlgorithm {
     RandomPoolWithChecksum {
         prefix: String,
         characters_pool: String,
-        base: i64,
+        base: u8,
     },
 }
 
@@ -392,14 +390,11 @@ impl RawPeerIdGenerator {
                         PEER_ID_LENGTH - 1
                     )));
                 }
-                let base = u8::try_from(base)
-                    .ok()
-                    .filter(|&b| b >= 1 && usize::from(b) <= pool.len())
-                    .ok_or_else(|| {
-                        ProfileError::Invalid(
-                            "peer id base must be between 1 and the pool size".into(),
-                        )
-                    })?;
+                if base == 0 || usize::from(base) > pool.len() {
+                    return Err(ProfileError::Invalid(
+                        "peer id base must be between 1 and the pool size".into(),
+                    ));
+                }
                 let unsafe_bytes = prefix_bytes
                     .iter()
                     .chain(&pool[..usize::from(base)])
@@ -437,10 +432,10 @@ struct RawKeyGenerator {
 #[serde(tag = "type", rename_all = "SCREAMING_SNAKE_CASE")]
 enum RawKeyAlgorithm {
     Hash {
-        length: i64,
+        length: usize,
     },
     HashNoLeadingZero {
-        length: i64,
+        length: usize,
     },
     Regex {
         pattern: String,
@@ -458,15 +453,13 @@ enum RawKeyAlgorithm {
 impl RawKeyGenerator {
     fn validate(self) -> Result<KeySpec, ProfileError> {
         let refresh = self.refresh.validate()?;
-        let length = |length: i64| {
-            usize::try_from(length)
-                .ok()
-                .filter(|l| (1..=MAX_KEY_LENGTH).contains(l))
-                .ok_or_else(|| {
-                    ProfileError::Invalid(format!(
-                        "key length must be between 1 and {MAX_KEY_LENGTH}"
-                    ))
-                })
+        let length = |length: usize| {
+            if !(1..=MAX_KEY_LENGTH).contains(&length) {
+                return Err(ProfileError::Invalid(format!(
+                    "key length must be between 1 and {MAX_KEY_LENGTH}"
+                )));
+            }
+            Ok(length)
         };
         let algorithm = match self.algorithm {
             RawKeyAlgorithm::Hash { length: l } => KeyAlgorithm::Hash { length: length(l)? },
@@ -737,7 +730,7 @@ mod tests {
         );
         assert!(matches!(
             mutate(r#""numwantOnStop": 0"#, r#""numwantOnStop": -1"#),
-            Err(ProfileError::Invalid(_))
+            Err(ProfileError::Json(_))
         ));
         assert!(
             matches!(mutate("{locale}", "{nope}"), Err(ProfileError::UnknownPlaceholder(p)) if p == "{nope}")
