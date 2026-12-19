@@ -1,6 +1,4 @@
-//! The announce log of a torrent: a report list of its last announces, newest first, and a
-//! Close button. While the dialog is open, the log is read again every second and the list
-//! rewritten when it changed.
+//! The announce log dialog of a torrent, refreshed every second.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -14,14 +12,11 @@ use crate::i18n::{lang, tr};
 
 use super::window::{to_column, to_item};
 
-/// Dialog margin (device-independent pixels).
-const MARGIN: i32 = 12;
-/// Height of the list (device-independent pixels); its width is the sum of the columns'.
-const LIST_HEIGHT: i32 = 360;
-/// How often the log is read again while the dialog is open.
 const REFRESH_MS: i32 = 1000;
+// Sizes in device-independent pixels.
+const MARGIN: i32 = 12;
+const LIST_HEIGHT: i32 = 360;
 
-/// Width of each column (device-independent pixels).
 const fn column_width(column: Column) -> i32 {
     match column {
         Column::Time => 150,
@@ -32,8 +27,7 @@ const fn column_width(column: Column) -> i32 {
     }
 }
 
-/// Shows the announce log of the torrent `name`. `fetch` reads it from the engine; when it
-/// cannot (`None`: the torrent is gone, the engine does not answer), the list is left as is.
+/// When `fetch` returns `None`, the list is left as is.
 pub(crate) fn show(
     parent: &Frame,
     name: &str,
@@ -89,7 +83,6 @@ pub(crate) fn show(
     dialog.destroy();
 }
 
-/// The report list, with its columns.
 fn build_list(dialog: Dialog) -> ListCtrl {
     let s = tr();
     let list = ListCtrl::builder(&dialog)
@@ -111,7 +104,6 @@ fn build_list(dialog: Dialog) -> ListCtrl {
     list
 }
 
-/// Rewrites the list with `log`.
 fn fill(list: ListCtrl, log: &[AnnounceRecord]) {
     let (lang, offset) = (lang(), local_utc_offset());
     list.delete_all_items();
@@ -124,7 +116,6 @@ fn fill(list: ListCtrl, log: &[AnnounceRecord]) {
     }
 }
 
-/// The local time's offset from UTC, now.
 fn local_utc_offset() -> i64 {
     let local = DateTime::now();
     let utc = Timestamp::now();

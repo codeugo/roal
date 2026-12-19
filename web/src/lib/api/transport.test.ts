@@ -4,7 +4,6 @@ import { addEach, ApiError } from './transport';
 import type { ConnectionStatus } from './transport';
 import type { Torrent } from './types';
 
-/** A WebSocket stand-in recording the sockets opened. */
 class FakeSocket {
   static opened: FakeSocket[] = [];
   onopen: (() => void) | null = null;

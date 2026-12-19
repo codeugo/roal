@@ -1,15 +1,4 @@
-//! Embeds the web UI (`web/dist`, built by Vite) into the crate.
-//!
-//! Every file is stored once: gzip-compressed at build time when that pays off (the server
-//! serves the compressed bytes as-is and inflates them only for the rare client that does not
-//! accept gzip), raw otherwise. A generated table maps each path to its content type, a weak
-//! `ETag` and its caching policy; it is `include!`d by `src/ui.rs`.
-//!
-//! This script never runs npm. When `web/dist/index.html` does not exist (a fresh checkout
-//! without Node), a small placeholder page explaining how to build the UI is embedded instead
-//! and a cargo warning is emitted: `cargo build` always succeeds.
-//!
-//! `ROAL_WEB_DIST` overrides the location of the built UI.
+//! Embeds `web/dist` (or `ROAL_WEB_DIST`), or a placeholder when unbuilt; never runs npm.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
@@ -46,8 +35,7 @@ cargo build --release</pre>
 </html>
 "#;
 
-/// Style of the placeholder page, in a file of its own: the Content Security Policy allows no
-/// inline style.
+/// A file of its own: the CSP allows no inline style.
 const PLACEHOLDER_CSS: &str = r#":root{color-scheme:light dark}
 body{margin:0;min-height:100vh;display:grid;place-items:center;background:Canvas;color:CanvasText;
 font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -58,7 +46,6 @@ code{padding:.1rem .3rem}pre{padding:.75rem 1rem;overflow:auto}
 p.muted{color:GrayText}
 "#;
 
-/// Files with this extension are compressed when it saves at least 10 %.
 const COMPRESSIBLE: &[&str] = &[
     "html",
     "js",
@@ -105,14 +92,13 @@ fn content_type(path: &str) -> &'static str {
     }
 }
 
-/// 64-bit FNV-1a: stable across toolchains, good enough to tell file versions apart.
+/// FNV-1a: stable across toolchains, unlike `DefaultHasher`.
 fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &b| {
         (hash ^ u64::from(b)).wrapping_mul(0x0000_0100_0000_01b3)
     })
 }
 
-/// Collects the files under `dir` as (`/`-separated relative path, content), skipping dot files.
 fn collect(root: &Path, dir: &Path, out: &mut Vec<(String, Vec<u8>)>) -> Result<(), BoxError> {
     for entry in fs::read_dir(dir).map_err(|e| format!("cannot read {}: {e}", dir.display()))? {
         let entry = entry?;
@@ -199,7 +185,7 @@ fn main() -> Result<(), BoxError> {
         let stored = compressed.unwrap_or_else(|| bytes.clone());
         let blob = blobs.join(format!("{index}.bin"));
         fs::write(&blob, &stored).map_err(|e| format!("cannot write {}: {e}", blob.display()))?;
-        // Vite fingerprints everything it emits under `assets/`: those never change.
+        // Vite fingerprints everything under `assets/`.
         let immutable = path.starts_with("assets/");
         writeln!(
             table,

@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Smoke test of a ROAL container image (for the platform of the Docker host).
-#
-# Runs the image with its default command and a fresh named volume on /data, then checks: the
-# health endpoint, the embedded web UI, token authentication, that the process runs as the
-# unprivileged user, that /data is writable (a configuration change is persisted), that the
-# image's HEALTHCHECK reports healthy, and a clean exit on `docker stop`.
-#
 # Usage: smoke-test-image.sh <image> [host-port]
 set -euo pipefail
 
@@ -55,8 +48,7 @@ grep -q 'port=51413' <<<"$logs" || fail "ROAL_PEER_PORT was not applied"
 uid=$(docker top "$name" -eo pid,uid | awk 'NR > 1 { print $2 }' | sort -u)
 [ "$uid" = 65532 ] || fail "the process runs as uid '$uid', expected 65532"
 
-# Goes through the running instance (found via /data/instance.json), which rewrites
-# /data/config.json as uid 65532.
+# The running instance rewrites /data/config.json as uid 65532.
 docker exec "$name" roal config set simultaneous-seed=3 >/dev/null || fail "roal config set failed"
 value=$(docker exec "$name" roal config get simultaneous-seed) || fail "roal config get failed"
 [ "$value" = 3 ] || fail "the configuration change was not persisted (got '$value')"

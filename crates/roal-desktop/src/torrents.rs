@@ -1,9 +1,5 @@
-//! Reading `.torrent` files given by path: the file dialog, drag-and-drop onto the window,
-//! launch arguments, second launches and the macOS "open file" event.
-//!
-//! Paths can come from other programs (a second launch, a drop), so reading is restricted to
-//! regular files with a `.torrent` extension, at most [`MAX_TORRENT_FILE_SIZE`] bytes, on a
-//! local drive: this cannot be turned into a general file reader nor into an NTLM leak.
+//! Reading `.torrent` files by path. Paths can come from other programs, so only small regular
+//! `.torrent` files on a local drive are read: no general file reader, no NTLM leak.
 
 use std::fmt;
 use std::path::Path;
@@ -13,25 +9,18 @@ use roal_core::MAX_TORRENT_FILE_SIZE;
 use crate::cli::is_torrent_file_name;
 use crate::i18n::Strings;
 
-/// Why a `.torrent` file could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ReadError {
-    /// The name does not end in `.torrent`.
     NotTorrent,
     /// A network or device path (Windows), or a relative path.
     NetworkPath,
-    /// No such file.
     NotFound,
-    /// A directory or another non-file.
     NotAFile,
-    /// Larger than [`MAX_TORRENT_FILE_SIZE`].
     TooLarge,
-    /// Another I/O error.
     Io(String),
 }
 
 impl ReadError {
-    /// The message shown to the user.
     pub(crate) fn message(&self, s: &Strings) -> String {
         match self {
             Self::NotTorrent => s.err_not_torrent.to_owned(),
@@ -50,8 +39,7 @@ impl fmt::Display for ReadError {
     }
 }
 
-/// Reads `path` after checking that it is a reasonably sized regular `.torrent` file. Returns
-/// the file name (a hint for the engine) and the content.
+/// The file name and the content.
 pub(crate) async fn read_torrent_file(path: &Path) -> Result<(String, Vec<u8>), ReadError> {
     if !is_torrent_file_name(path) {
         return Err(ReadError::NotTorrent);
@@ -82,12 +70,7 @@ pub(crate) async fn read_torrent_file(path: &Path) -> Result<(String, Vec<u8>), 
     Ok((name, bytes))
 }
 
-/// Whether `path` is anything but an absolute path on a drive letter: a network location
-/// (`\\server\share\…`, `\\?\UNC\…`), a device namespace path (`\\.\…`, `\\?\GLOBALROOT\…`) or a
-/// relative path. Merely opening a network path makes Windows connect to the server and
-/// authenticate with the user's credentials (NTLM), which a crafted drop or second launch could
-/// abuse to leak them; relative paths depend on the working directory. (A network share mapped
-/// to a drive letter is not detected: the user mapped it.)
+/// Anything but an absolute drive path: opening a network path on Windows sends NTLM credentials.
 fn is_network_path(path: &Path) -> bool {
     #[cfg(windows)]
     {
@@ -101,13 +84,11 @@ fn is_network_path(path: &Path) -> bool {
     }
     #[cfg(not(windows))]
     {
-        // Network file systems are mounted on Unix: opening a path never connects anywhere by
-        // itself. Relative paths are still refused.
+        // On Unix, opening a path never connects anywhere by itself.
         !path.is_absolute()
     }
 }
 
-/// The file name of `path` for messages (the whole path when it has none).
 pub(crate) fn display_name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
@@ -127,8 +108,6 @@ mod tests {
         assert_eq!(read_torrent_file(&path).await, Err(ReadError::NotTorrent));
     }
 
-    /// Regression: a crafted path like `\\attacker\share\x.torrent` would make Windows send the
-    /// user's NTLM credentials to that server.
     #[tokio::test]
     async fn rejects_network_and_relative_paths() {
         #[cfg(windows)]

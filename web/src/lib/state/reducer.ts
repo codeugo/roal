@@ -1,17 +1,13 @@
-// Pure reduction of the event stream (`snapshot` + `Event`s) into UI state.
-// Everything here is deterministic given (state, message, now) so it can be unit-tested.
-
 import type { ClientInfo, Config, StreamMessage, Torrent, TorrentStats } from '../api/types';
 
 export interface TorrentEntry extends Torrent {
-  /** Epoch ms at which `uploaded` / `speed` were last set from the server. */
+  /** Epoch ms of the last server sample. */
   sampledAt: number;
-  /** Display floor that keeps the interpolated `uploaded` counter from ticking backwards. */
+  /** Keeps the interpolated `uploaded` from ticking backwards. */
   floor: number;
 }
 
 export interface UiState {
-  /** True once a snapshot has been received. */
   synced: boolean;
   version: string;
   seeding: boolean;
@@ -25,7 +21,6 @@ export interface UiState {
   torrents: TorrentEntry[];
 }
 
-/** Interpolation never extrapolates more than this past the last server sample. */
 export const INTERPOLATION_HORIZON_MS = 15_000;
 
 export function initialState(): UiState {
@@ -44,10 +39,7 @@ export function initialState(): UiState {
   };
 }
 
-/**
- * Smooth counter: `base` advanced by `speed` since `sampledAt` (capped by the horizon so a
- * silent stream does not run away), never below `floor`.
- */
+/** Capped by the horizon so a silent stream does not run away. */
 export function interpolate(
   base: number,
   speed: number,
@@ -60,12 +52,7 @@ export function interpolate(
   return Math.max(floor, base + (speed * dt) / 1000);
 }
 
-/**
- * New display floor when a fresh authoritative value arrives. If the server value moved forward
- * but is behind what we extrapolated (normal jitter), we hold the shown value until the real
- * one catches up instead of ticking backwards. A value below the previous authoritative one
- * means the counter was reset (new session) and is taken as is.
- */
+/** Holds the shown value until the server catches up; a lower server value is a reset. */
 export function nextFloor(
   prev: { base: number; speed: number; sampledAt: number; floor: number },
   nextBase: number,
@@ -80,11 +67,7 @@ export function torrentUploadedAt(t: TorrentEntry, now: number): number {
   return interpolate(t.uploaded, t.speed, t.sampledAt, t.floor, now);
 }
 
-/**
- * What is actually being uploaded: the sum of the active torrents' speeds. The engine's
- * `globalSpeed` is the budget drawn in [minUploadRate, maxUploadRate] and split across torrents
- * by swarm weight; it is not used up when no torrent has any weight (e.g. no leechers anywhere).
- */
+/** Not `globalSpeed`: that budget goes unused when no torrent has leechers. */
 export function uploadSpeed(s: Pick<UiState, 'seeding' | 'torrents'>): number {
   if (!s.seeding) return 0;
   let total = 0;
@@ -96,7 +79,6 @@ export function totalUploadedAt(s: UiState, now: number): number {
   return interpolate(s.totalUploaded, uploadSpeed(s), s.totalSampledAt, s.totalFloor, now);
 }
 
-/** The last announce failed (or several in a row did). */
 export function isFailing(t: Torrent): boolean {
   return t.consecutiveFailures > 0 || t.lastAnnounce?.ok === false;
 }
@@ -158,7 +140,7 @@ export function reduce(s: UiState, msg: StreamMessage, now: number): UiState {
     }
 
     case 'seedingStarted':
-      // Starting a session applies pending client / proxy changes.
+      // A new session applies pending client / proxy changes.
       return { ...s, seeding: true, client: msg.client, restartRequired: false };
 
     case 'seedingStopped': {
@@ -207,8 +189,7 @@ export function reduce(s: UiState, msg: StreamMessage, now: number): UiState {
       return applyStats(s, msg.totalUploaded, msg.torrents, now);
 
     default:
-      // `notice` is shown by the store; unknown (newer) event types are ignored so an older UI
-      // keeps working.
+      // Unknown (newer) events are ignored so an older UI keeps working.
       return s;
   }
 }

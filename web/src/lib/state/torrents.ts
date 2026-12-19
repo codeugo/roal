@@ -1,12 +1,5 @@
 import { isFailing, type TorrentEntry } from './reducer';
 
-/**
- * - `failing`: the last announce failed (the Status column shows the tracker's error);
- * - `seeding`: announced right now;
- * - `queued`: seeding is on but this torrent waits for a free slot;
- * - `paused`: paused by the user, whether seeding is on or off;
- * - `stopped`: seeding is off.
- */
 export type TorrentStatus = 'failing' | 'seeding' | 'queued' | 'paused' | 'stopped';
 
 export function torrentStatus(t: TorrentEntry, seeding: boolean): TorrentStatus {
@@ -35,7 +28,7 @@ const STATUS_RANK: Record<TorrentStatus, number> = {
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 
-/** Natural direction for each column when first clicked. */
+/** Direction when a column is first clicked. */
 export const DEFAULT_DIR: Record<SortKey, SortDir> = {
   name: 'asc',
   status: 'asc',
@@ -61,7 +54,7 @@ function nullsLast(a: number | null, b: number | null, dir: number): number {
   return (a - b) * dir;
 }
 
-/** Sorted copy; ties are broken by name then info hash so the order is stable across updates. */
+/** Ties broken by name then info hash, so the order is stable across updates. */
 export function sortTorrents(
   list: readonly TorrentEntry[],
   spec: SortSpec,
@@ -82,7 +75,6 @@ export function sortTorrents(
         return 0;
     }
   };
-  // Decorate once: comparators run O(n log n) times.
   const decorated = list.map((t) => ({ t, k: spec.key === 'name' ? 0 : key(t) }));
   decorated.sort((a, b) => {
     if (spec.key !== 'name') {

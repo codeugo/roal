@@ -1,9 +1,3 @@
-<!--
-  The torrent list: a real <table> (ARIA grid, multi-selectable) behaving like a native report
-  view: sort by header click, click / Ctrl-click / Shift-click selection, keyboard navigation,
-  Ctrl+A, Delete, context menu. Large lists only render the rows near the viewport (fixed row
-  height, spacer rows above and below).
--->
 <script lang="ts">
   import { app } from '../state/app.svelte';
   import { torrentUploadedAt, type TorrentEntry } from '../state/reducer';
@@ -24,9 +18,7 @@
     selection: Selection;
     dropping: boolean;
     onRemove: () => void;
-    /** Pauses (`true`) or resumes (`false`) the selection. */
     onSetPaused: (paused: boolean) => void;
-    /** Opens the announce log of the selected torrent. */
     onShowLog: () => void;
   }
 
@@ -70,7 +62,6 @@
   const rows = $derived(sortTorrents(ui.torrents, sort, ui.seeding));
   const order = $derived(rows.map((r) => r.infoHash));
 
-  // ---- Virtualisation ----
   let wrap = $state<HTMLDivElement>();
   let table = $state<HTMLTableElement>();
   let scrollTop = $state(0);
@@ -90,7 +81,7 @@
     return () => ro.disconnect();
   });
 
-  // Row height follows the font size (zoom, coarse pointers): measured on the first row.
+  // Measured: row height follows the font size (zoom, coarse pointers).
   $effect(() => {
     void rows.length;
     void i18n.locale;
@@ -129,7 +120,6 @@
     scrollTop = wrap.scrollTop;
   }
 
-  // ---- Selection ----
   const cursorIndex = $derived(selection.cursor === null ? -1 : order.indexOf(selection.cursor));
   const cursorRendered = $derived(cursorIndex >= range.start && cursorIndex < range.end);
 
@@ -224,15 +214,12 @@
     scrollToIndex(clamped);
   }
 
-  // ---- Context menu ----
   let menu = $state<HTMLDivElement>();
   let menuX = $state(0);
   let menuY = $state(0);
-  // Like the toolbar's Start / Stop: the entry that does not apply is disabled.
   const selectedRows = $derived(ui.torrents.filter((r) => selection.selected.has(r.infoHash)));
   const canPause = $derived(selectedRows.some((r) => !r.paused));
   const canResume = $derived(selectedRows.some((r) => r.paused));
-  // The log is one torrent's.
   const canShowLog = $derived(selectedRows.length === 1);
 
   function showMenu(x: number, y: number) {
@@ -240,7 +227,6 @@
     menuX = x;
     menuY = y;
     menu.showPopover();
-    // Keep it inside the viewport.
     const r = menu.getBoundingClientRect();
     if (r.right > window.innerWidth) menuX = Math.max(0, window.innerWidth - r.width - 2);
     if (r.bottom > window.innerHeight) menuY = Math.max(0, y - r.height);
@@ -271,14 +257,12 @@
     }
   }
 
-  /** Closes the menu, gives the focus back to the list, then runs `action`. */
   function menuAction(action: () => void) {
     menu?.hidePopover();
     table?.focus({ preventScroll: true });
     action();
   }
 
-  // ---- Cells ----
   function statusText(row: TorrentEntry): string {
     switch (torrentStatus(row, ui.seeding)) {
       case 'failing':

@@ -1,20 +1,5 @@
-//! Single instance: the first desktop app of a user session owns a lock file; later launches
-//! hand their arguments to it and exit.
-//!
-//! ```text
-//! <per-user state dir>/desktop.lock            locked (OS file lock) by the running instance
-//! <per-user state dir>/desktop-endpoint.json   {"port": 50123, "token": "<64 hex chars>"}
-//! ```
-//!
-//! The running instance listens on `127.0.0.1:<port>`. A second launch connects, sends one JSON
-//! line `{"token", "cwd", "args"}` and waits for `ok`. An instance that is quitting answers
-//! `bye` instead and drops the request: the second launch waits for the lock and becomes the
-//! instance. The token (random, in a file only the user can read) keeps other local users and
-//! web pages from driving the app; the lock makes the election race-free; a crashed instance
-//! releases its lock with its process, and its stale endpoint file is simply overwritten by the
-//! next one.
-//!
-//! Plain `std` networking keeps this independent of the UI toolkit and testable.
+//! Single instance: a lock file elects the instance; later launches send it their arguments
+//! over localhost with a token kept in a user-only file.
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -26,26 +11,19 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-/// Lock file name.
 const LOCK_FILE: &str = "desktop.lock";
-/// Endpoint file name.
 const ENDPOINT_FILE: &str = "desktop-endpoint.json";
-/// Largest request accepted (a few thousand paths).
 const MAX_REQUEST: u64 = 1024 * 1024;
-/// Socket timeouts.
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a second launch waits for the first one to publish its endpoint.
 const CONNECT_PATIENCE: Duration = Duration::from_secs(5);
-/// How long a second launch waits for a quitting instance to exit (its engine stops within a
-/// bounded time, well below this).
+/// How long a second launch waits for a quitting instance to exit.
 const QUIT_PATIENCE: Duration = Duration::from_secs(30);
 
 /// What a second launch sends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Request {
-    /// Working directory of the second launch (relative paths are resolved against it).
     pub(crate) cwd: PathBuf,
-    /// Its arguments, program name excluded.
     pub(crate) args: Vec<String>,
 }
 
@@ -62,26 +40,20 @@ struct Endpoint {
     token: String,
 }
 
-/// What the running instance answered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reply {
-    /// It took the request.
     Taken,
     /// It is quitting and dropped the request.
     Quitting,
 }
 
-/// The outcome of [`acquire`].
 #[derive(Debug)]
 pub(crate) enum Acquired {
-    /// This process is the instance: serve second launches with [`Server::serve`].
     Primary(Server),
-    /// Another instance took the request.
     Forwarded,
 }
 
-/// The primary instance's listener. Dropping it removes the endpoint file; the lock is released
-/// when the process exits.
+/// Dropping it removes the endpoint file.
 #[derive(Debug)]
 pub(crate) struct Server {
     listener: TcpListener,
@@ -90,8 +62,7 @@ pub(crate) struct Server {
     _lock: File,
 }
 
-/// Becomes the instance, or forwards `request` to the running one. When that one is quitting,
-/// waits for it to exit and becomes the instance.
+/// Becomes the instance, or forwards `request` to the running one unless it is quitting.
 pub(crate) fn acquire(dir: &Path, request: &Request) -> io::Result<Acquired> {
     roal_core::create_private_dir_all(dir)?;
     let lock = OpenOptions::new()
@@ -114,7 +85,6 @@ pub(crate) fn acquire(dir: &Path, request: &Request) -> io::Result<Acquired> {
     }
 }
 
-/// Takes `lock` as soon as its holder lets go of it, waiting at most `patience`.
 fn wait_for_lock(lock: &File, patience: Duration) -> io::Result<()> {
     let deadline = Instant::now() + patience;
     loop {
@@ -155,8 +125,7 @@ fn serve_from(dir: &Path, lock: File) -> io::Result<Server> {
 fn forward(dir: &Path, request: &Request) -> io::Result<Reply> {
     let deadline = Instant::now() + CONNECT_PATIENCE;
     loop {
-        // The first instance may still be starting (lock taken, endpoint not written yet), or
-        // the endpoint may be a stale one being replaced: retry for a little while.
+        // The endpoint may not be written yet, or be a stale one being replaced.
         match try_forward(dir, request) {
             Ok(reply) => return Ok(reply),
             Err(error) if Instant::now() >= deadline => return Err(error),
@@ -195,9 +164,7 @@ fn try_forward(dir: &Path, request: &Request) -> io::Result<Reply> {
 }
 
 impl Server {
-    /// Serves second launches on a background thread, calling `on_request` for each valid one
-    /// (from that thread). Once `quitting` is set, they are told to wait for this instance to
-    /// exit instead.
+    /// Calls `on_request` from a background thread; once `quitting` is set, requests are refused.
     pub(crate) fn serve(
         self,
         quitting: Arc<AtomicBool>,
@@ -296,7 +263,6 @@ mod tests {
             );
         }
 
-        // Quitting: the request is dropped and the second launch is told so.
         quitting.store(true, Ordering::Release);
         assert_eq!(
             forward(dir.path(), &request("late.torrent")).unwrap(),
@@ -359,7 +325,6 @@ mod tests {
         assert!(dir.path().join(ENDPOINT_FILE).exists());
         drop(acquired);
         assert!(!dir.path().join(ENDPOINT_FILE).exists());
-        // The lock was released with the file handle: the next launch becomes the instance.
         assert!(matches!(
             acquire(dir.path(), &request("again")).unwrap(),
             Acquired::Primary(_)

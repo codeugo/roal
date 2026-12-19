@@ -1,11 +1,4 @@
 //! Shutdown sequencing and the startup failure messages.
-//!
-//! Quit (menu, tray, Ctrl/Cmd+Q, `--quit` from a second launch): the window and tray icon say
-//! "Quitting…", the engine shuts down in the background (sending the `stopped` announces),
-//! bounded by [`SHUTDOWN_TIMEOUT`], then the event loop ends. When the OS ends the user session
-//! (Windows logoff / shutdown, macOS logout), the engine is shut down synchronously instead,
-//! bounded by [`SESSION_END_TIMEOUT`], because the process is killed soon after. [`Phase`]
-//! makes both paths agree: a session end during a quit waits for that quit's shutdown.
 
 use std::time::Duration;
 
@@ -14,38 +7,30 @@ use tokio::sync::watch;
 
 use crate::i18n::Lang;
 
-/// Upper bound on the graceful shutdown (the engine itself bounds its `stopped` announces to
-/// 10 s by default).
 pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Upper bound on the shutdown when the OS ends the user session: Windows reports an app that
-/// takes more than about 5 s to handle `WM_ENDSESSION` as blocking the shutdown.
+/// Windows calls an app slower than about 5 s on `WM_ENDSESSION` a shutdown blocker.
 pub(crate) const SESSION_END_TIMEOUT: Duration = Duration::from_secs(4);
 
-/// Where the app is in its lifetime, as seen by the quit logic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Phase {
-    /// Normal operation.
     #[default]
     Running,
-    /// A quit was requested; the engine is shutting down.
     ShuttingDown,
-    /// The engine is down.
     Done,
 }
 
-/// [`Phase`], shared between the UI thread and the engine runtime.
+/// Shared by the quit and session-end paths so that one waits for the other.
 #[derive(Debug, Default)]
 pub(crate) struct Lifecycle(watch::Sender<Phase>);
 
 impl Lifecycle {
-    /// The current phase.
     #[cfg(test)]
     pub(crate) fn phase(&self) -> Phase {
         *self.0.borrow()
     }
 
-    /// Moves from `Running` to `ShuttingDown`; `false` if a shutdown already started.
+    /// `false` if a shutdown already started.
     pub(crate) fn begin_shutdown(&self) -> bool {
         self.0.send_if_modified(|phase| {
             let begins = *phase == Phase::Running;
@@ -56,12 +41,10 @@ impl Lifecycle {
         })
     }
 
-    /// Marks the shutdown as complete.
     pub(crate) fn finish_shutdown(&self) {
         self.0.send_replace(Phase::Done);
     }
 
-    /// Waits for the shutdown to be complete.
     pub(crate) async fn shutdown_done(&self) {
         self.0
             .subscribe()
@@ -71,9 +54,7 @@ impl Lifecycle {
     }
 }
 
-/// The dialog text when another engine (a `roal run` daemon, typically) holds the data
-/// directory. Names it (process id and URL) when its `instance.json` tells who it is; never shows
-/// the token that file also holds.
+/// Another engine holds the data directory; never shows the token of its `instance.json`.
 pub(crate) fn already_running_message(data_dir: &DataDir, lang: Lang) -> String {
     let owner = InstanceInfo::read(data_dir).map(|info| (info.pid, info.url, info.web_ui));
     let dir = data_dir.root().display();
@@ -154,8 +135,6 @@ pub(crate) fn already_running_message(data_dir: &DataDir, lang: Lang) -> String 
     }
 }
 
-/// The dialog text when the engine cannot start for another reason; configuration errors point
-/// at `config.json`.
 pub(crate) fn engine_failure_message(
     data_dir: &DataDir,
     error: &roal_core::Error,

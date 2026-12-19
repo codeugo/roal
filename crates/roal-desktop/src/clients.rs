@@ -1,19 +1,14 @@
-//! Ordering of the client profiles offered in the settings: grouped by client family
-//! (alphabetically), newest version first within each family.
-//!
-//! Profile names look like `qbittorrent-5.0.0.client`, `bittorrent-7.10.1_43917.client` or
-//! `vuze-5.7.5.0.client`: the family is the part before the first `-`, the version the rest.
+//! Ordering of the client profiles offered in the settings.
 
 use std::cmp::Ordering;
 
-/// `names` ordered for display (see the module documentation).
+/// By family, newest version first within each.
 pub(crate) fn display_order(names: &[String]) -> Vec<String> {
     let mut sorted = names.to_vec();
     sorted.sort_by(|a, b| compare(a, b));
     sorted
 }
 
-/// The label shown for a profile: its file name without the `.client` extension.
 pub(crate) fn label(name: &str) -> &str {
     name.strip_suffix(".client").unwrap_or(name)
 }
@@ -28,7 +23,7 @@ fn compare(a: &str, b: &str) -> Ordering {
         .then_with(|| a.cmp(b))
 }
 
-/// Family and numeric version components (`qbittorrent-4.3.0.1` → `("qbittorrent", [4, 3, 0, 1])`).
+/// `qbittorrent-4.3.0.1` → `("qbittorrent", [4, 3, 0, 1])`.
 fn split(name: &str) -> (&str, Vec<u64>) {
     let stem = label(name);
     let (family, version) = stem.split_once('-').unwrap_or((stem, ""));

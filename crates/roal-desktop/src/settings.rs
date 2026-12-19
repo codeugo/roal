@@ -1,9 +1,4 @@
-//! Desktop-only preferences, stored in `<data-dir>/desktop.json` so that they follow the data
-//! directory (a portable `--data-dir` keeps its own). They are read first at start-up, since
-//! they hold the UI language.
-//!
-//! "Launch at login" is deliberately not stored here: the OS registration (see
-//! [`crate::autostart`]) is the source of truth, read back whenever the settings are shown.
+//! Desktop-only preferences in `<data-dir>/desktop.json`; launch at login lives in the OS only.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -13,40 +8,31 @@ use serde::{Deserialize, Serialize};
 use crate::i18n::Lang;
 use crate::model::Sort;
 
-/// File name of the desktop preferences inside the data directory.
 pub(crate) const FILE_NAME: &str = "desktop.json";
 
-/// Saved size and position of the main window (in logical pixels).
+/// Logical pixels; the size is that of the restored window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct WindowGeometry {
-    /// Left edge.
     pub(crate) x: i32,
-    /// Top edge.
     pub(crate) y: i32,
-    /// Width of the restored (not maximised) window.
     pub(crate) width: i32,
-    /// Height of the restored window.
     pub(crate) height: i32,
-    /// Maximised.
     #[serde(default)]
     pub(crate) maximized: bool,
 }
 
 impl WindowGeometry {
-    /// Smallest size restored (anything smaller was probably a glitch).
     pub(crate) const MIN_WIDTH: i32 = 480;
-    /// See [`Self::MIN_WIDTH`].
     pub(crate) const MIN_HEIGHT: i32 = 300;
 
-    /// Whether the saved rectangle is plausible and intersects one of `screens` (`x, y, w, h`)
-    /// enough to be grabbed: a window saved on a monitor that is gone is not restored there.
+    /// Whether the title bar can be grabbed on one of `screens` (`x, y, w, h`).
     pub(crate) fn is_usable(&self, screens: &[(i32, i32, i32, i32)]) -> bool {
         if self.width < Self::MIN_WIDTH || self.height < Self::MIN_HEIGHT {
             return false;
         }
         screens.iter().any(|&(sx, sy, sw, sh)| {
-            // The title bar (top 40 px) must be at least 100 px wide on that screen.
+            // At least 100 px of the top 40 px.
             let left = self.x.max(sx);
             let right = (self.x + self.width).min(sx + sw);
             let top = self.y.max(sy);
@@ -56,22 +42,18 @@ impl WindowGeometry {
     }
 }
 
-/// The colours of the windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Theme {
-    /// Light.
     Light,
-    /// Dark.
     Dark,
-    /// The theme of the system; also what an unknown value (of a later version) reads as.
+    /// Also what an unknown value of a later version reads as.
     #[default]
     #[serde(other)]
     System,
 }
 
 impl Theme {
-    /// Every theme, in the order of the settings.
     pub(crate) const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
 
     #[allow(
@@ -83,44 +65,35 @@ impl Theme {
     }
 }
 
-/// What `desktop.json` holds. Unknown or missing keys fall back to their defaults.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct StoredSettings {
-    /// Start hidden in the tray instead of opening the window.
     pub(crate) start_minimized: bool,
-    /// Start seeding as soon as the app is launched.
     pub(crate) seed_on_launch: bool,
     /// The "still running in the tray" hint was shown once already.
     pub(crate) close_hint_shown: bool,
-    /// Main window geometry.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) window: Option<WindowGeometry>,
-    /// List sort order.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) sort: Option<Sort>,
-    /// [`Lang::code`] of the UI language; absent for the system language.
+    /// Kept as a string so that a language of a later version survives a save.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) language: Option<String>,
-    /// Light or dark windows; absent for the theme of the system.
     #[serde(skip_serializing_if = "Theme::is_system")]
     pub(crate) theme: Theme,
 }
 
 impl StoredSettings {
-    /// The UI language chosen in the settings; `None` for the system language, which an
-    /// unknown code falls back to.
+    /// `None` for the system language.
     pub(crate) fn lang(&self) -> Option<Lang> {
         self.language.as_deref().and_then(Lang::from_code)
     }
 
-    /// Chooses the UI language; `None` for the system language.
     pub(crate) fn set_lang(&mut self, lang: Option<Lang>) {
         self.language = lang.map(|lang| lang.code().to_owned());
     }
 }
 
-/// The persisted settings and their file. Lives on the UI thread.
 #[derive(Debug)]
 pub(crate) struct SettingsStore {
     path: PathBuf,
@@ -128,9 +101,7 @@ pub(crate) struct SettingsStore {
 }
 
 impl SettingsStore {
-    /// Loads `<data_dir>/desktop.json`. A missing file yields the defaults; an unreadable or
-    /// malformed one is logged and replaced by the defaults (preferences are not worth refusing
-    /// to start over).
+    /// An unreadable or malformed file reads as the defaults.
     pub(crate) fn load(data_dir: &Path) -> Self {
         let path = data_dir.join(FILE_NAME);
         let current = match std::fs::read(&path) {
@@ -147,14 +118,11 @@ impl SettingsStore {
         Self { path, current }
     }
 
-    /// The current settings.
     pub(crate) fn get(&self) -> &StoredSettings {
         &self.current
     }
 
-    /// Applies `change` and writes the file when something changed. The in-memory value is
-    /// updated even when writing fails, so the running app behaves as asked; the error is
-    /// returned for reporting.
+    /// The in-memory value is updated even when writing fails.
     pub(crate) fn update(&mut self, change: impl FnOnce(&mut StoredSettings)) -> io::Result<()> {
         let before = self.current.clone();
         change(&mut self.current);
@@ -165,8 +133,6 @@ impl SettingsStore {
     }
 }
 
-/// Writes `settings` next to `path` then renames it over `path` (owner-only on Unix), so a crash
-/// never leaves a truncated file behind.
 fn write_atomically(path: &Path, settings: &StoredSettings) -> io::Result<()> {
     let mut json = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
     json.push(b'\n');
@@ -299,7 +265,6 @@ mod tests {
             assert_eq!(loaded.get().lang(), lang, "{json}");
         }
 
-        // A language of a later version is kept when other settings are saved.
         let mut store = SettingsStore::load(dir.path());
         store.update(|s| s.start_minimized = true).unwrap();
         let json = std::fs::read_to_string(&path).unwrap();

@@ -1,6 +1,3 @@
-//! `roal torrents list|add|remove|pause|resume`: through the running instance, or on the data
-//! directory; `roal torrents log`: through the running instance.
-
 use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
@@ -77,7 +74,6 @@ pub(crate) async fn run(ctx: &Ctx, command: TorrentsCommand) -> anyhow::Result<(
     }
 }
 
-/// Prints the announce log of a torrent (newest first).
 async fn show_log(ctx: &Ctx, client: &ApiClient, target: &str, json: bool) -> anyhow::Result<()> {
     let torrents: Vec<Torrent> = client.get("/torrents").await?;
     let torrent = resolve(&torrents, target)?;
@@ -95,7 +91,6 @@ async fn show_log(ctx: &Ctx, client: &ApiClient, target: &str, json: bool) -> an
     Ok(())
 }
 
-/// The announce log of a torrent, in the order given.
 fn announce_table(log: &[AnnounceRecord], painter: Painter, width: Option<usize>) -> String {
     let mut table = Table::new(&[
         ("TIME", Align::Left),
@@ -138,8 +133,6 @@ fn announce_table(log: &[AnnounceRecord], painter: Painter, width: Option<usize>
     table.render(painter, width)
 }
 
-/// After an offline change: tells that the engine running without control endpoint (the
-/// desktop app) picks it up by itself, by watching the torrents directory.
 fn note_live_engine(ctx: &Ctx, instance: Option<&ApiClient>) {
     if instance.is_none() && ctx.engine_without_control() {
         output::eprintln(&ctx.err.paint(
@@ -149,8 +142,6 @@ fn note_live_engine(ctx: &Ctx, instance: Option<&ApiClient>) {
     }
 }
 
-/// The torrents: from the instance, or parsed from the torrents directory, with the pauses of
-/// `state.json` (invalid files are reported on stderr).
 async fn list(ctx: &Ctx, instance: Option<&ApiClient>) -> anyhow::Result<Vec<Torrent>> {
     if let Some(client) = instance {
         return Ok(client.get("/torrents").await?);
@@ -259,9 +250,7 @@ async fn remove(ctx: &Ctx, instance: Option<&ApiClient>, targets: &[String]) -> 
     Ok(())
 }
 
-/// Pauses or resumes torrents: through the instance, or in `state.json` for the next engine to
-/// start. An engine without control endpoint (the desktop app) reads that file only when it
-/// starts and rewrites it: its torrents are paused from its window, never behind its back.
+/// Refused beside a desktop app: it reads `state.json` only at start and rewrites it.
 async fn set_paused(
     ctx: &Ctx,
     instance: Option<&ApiClient>,
@@ -301,8 +290,7 @@ async fn set_paused(
     Ok(())
 }
 
-/// Resolves every target (see [`resolve`]) before anything is done, so that a typo never leaves
-/// a command half-done; a torrent named twice is listed once.
+/// Resolves every target up front, so a typo never leaves a command half-done.
 fn resolve_all<'a>(
     torrents: &'a [Torrent],
     targets: &[String],
@@ -317,8 +305,6 @@ fn resolve_all<'a>(
     Ok(chosen)
 }
 
-/// Finds the torrent designated by a full info hash, or a unique prefix of an info hash or name
-/// (case-insensitive).
 fn resolve<'a>(torrents: &'a [Torrent], target: &str) -> anyhow::Result<&'a Torrent> {
     let needle = target.to_lowercase();
     if let Some(exact) = torrents.iter().find(|t| t.info_hash.to_string() == needle) {
@@ -363,7 +349,6 @@ fn resolve<'a>(torrents: &'a [Torrent], target: &str) -> anyhow::Result<&'a Torr
     }
 }
 
-/// Deletes the file(s) of a torrent (no instance running).
 fn delete_offline(data: &DataDir, torrent: &Torrent) -> anyhow::Result<()> {
     let mut deleted = false;
     for local in data.list_torrents()? {

@@ -6,10 +6,9 @@
 !crates/
 !resources/
 !web/
-# Prebuilt binaries used by the release workflow (BINARY_SOURCE=prebuilt).
+# Release workflow binaries (BINARY_SOURCE=prebuilt).
 !dist/docker/
 
-# Build outputs and local state inside the allowed directories.
 **/target/
 web/node_modules/
 web/dist/

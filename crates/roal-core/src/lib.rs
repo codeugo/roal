@@ -1,16 +1,5 @@
-//! # roal-core
-//!
-//! The engine of ROAL, a BitTorrent ratio emulator compatible with JOAL: it loads `.torrent`
-//! files, emulates a real client's tracker traffic (HTTP(S) byte-for-byte, and UDP), and reports
-//! a plausible upload without transferring any data.
-//!
-//! Start with [`DataDir`] and [`EngineHandle::spawn`]; observe through
-//! [`EngineHandle::subscribe`] and [`EngineHandle::snapshot`]. The JSON model shared with
-//! front-ends lives in [`model`].
-//! Offline helpers (configuration, torrent parsing, profiles) work without an engine.
-//!
-//! Everything the front-ends use is exported here, each item under one path; the modules stay
-//! private so that the compiler reports what is no longer used.
+//! The ROAL engine: emulates a BitTorrent client's tracker traffic without transferring data.
+//! Modules stay private so the compiler reports what front-ends no longer use.
 
 mod bandwidth;
 mod bencode;

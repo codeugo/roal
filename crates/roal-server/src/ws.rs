@@ -1,13 +1,4 @@
-//! `GET /api/v1/events`: the WebSocket event stream.
-//!
-//! Protocol: the client sends `{"type":"auth","token":"..."}` as its first text frame within
-//! [`AUTH_TIMEOUT`]; the server answers with `{"type":"snapshot","snapshot":{...}}` then one text
-//! frame per engine event. A bad or missing auth frame closes the socket with code 4401, or 4429
-//! when the client's wrong guesses are being throttled; 1013 means every event-stream slot was
-//! taken (try again later). When
-//! this subscriber lags behind and events are lost, a fresh snapshot frame is sent instead. The
-//! server pings every [`PING_INTERVAL`] and drops clients that stop answering; it closes every
-//! session with 1001 when shutting down.
+//! The event stream: auth frame first, then a snapshot and one frame per engine event.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -30,43 +21,29 @@ use crate::error::ApiError;
 use crate::router::AppState;
 use crate::server::ConnectionSlot;
 
-/// Deadline for the auth frame.
 pub(crate) const AUTH_TIMEOUT: Duration = Duration::from_secs(5);
-/// Close code sent on failed authentication.
 pub(crate) const CLOSE_UNAUTHORIZED: u16 = 4401;
-/// Close code sent when the client's wrong guesses are throttled (see `auth`): retry later, the
-/// right token may still be valid.
 pub(crate) const CLOSE_THROTTLED: u16 = 4429;
-/// Period of server pings.
 const PING_INTERVAL: Duration = Duration::from_secs(20);
-/// A client that has not answered (any frame counts) for this long is dropped.
+/// Any frame from the client counts as an answer.
 const IDLE_LIMIT: Duration = Duration::from_secs(50);
-/// Deadline for writing one frame to a client.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
-/// Largest frame accepted from clients (they only ever send the auth frame).
+/// Clients only ever send the auth frame.
 const MAX_CLIENT_MESSAGE: usize = 16 * 1024;
 
-/// Frames sent by the client.
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum ClientFrame {
     Auth { token: String },
 }
 
-/// The snapshot frame.
 #[derive(Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum ServerFrame<'a> {
     Snapshot { snapshot: &'a Snapshot },
 }
 
-/// Upgrade handler. The `Origin`, when present, must be this very origin (same host and port as
-/// `Host`): browsers always send it, so a page of another site cannot open the stream. Non-browser
-/// clients send no `Origin` and are accepted.
-///
-/// Until it has authenticated, the socket keeps counting as a connection (its [`ConnectionSlot`],
-/// for the global and per-client limits); only then does it take one of the event-stream slots,
-/// so unauthenticated sockets cannot exhaust them.
+/// Takes a stream slot only after auth, so unauthenticated sockets cannot exhaust them.
 pub(crate) async fn events(
     State(state): State<AppState>,
     ConnectInfo(client): ConnectInfo<SocketAddr>,
@@ -113,9 +90,7 @@ fn too_many_streams() -> Response {
     .into_response()
 }
 
-/// Whether `Origin` is the origin of this server as the client sees it: an `http`/`https` origin
-/// with the host and port of `Host` (the port of `Host` defaulting to the one of the origin's
-/// scheme, since a TLS-terminating proxy usually forwards a bare host name).
+/// No `Origin` (non-browser) passes; `Host`'s port defaults to the scheme's (TLS proxies).
 fn same_origin(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN) else {
         return true;
@@ -151,11 +126,8 @@ fn same_origin(headers: &HeaderMap) -> bool {
     }
 }
 
-/// Why a session ended (for the close frame).
 enum End {
-    /// The client went away or the connection broke: nothing more to send.
     Gone,
-    /// Close with this code and reason.
     Close(u16, &'static str),
 }
 
@@ -193,16 +165,14 @@ impl Session {
             };
         }
         let Ok(_stream_slot) = self.state.event_streams().clone().try_acquire_owned() else {
-            // Taken by others while this client authenticated: it may come back later.
             return End::Close(close_code::AGAIN, "too many event streams are open");
         };
-        // From now on the session counts as an event stream, not as a connection.
         drop(connection);
         tracing::debug!(%client, "event stream opened");
         self.stream().await
     }
 
-    /// Waits for the first data frame; `Ok(None)` if it is not a well-formed auth frame.
+    /// `Ok(None)`: the first data frame is not a well-formed auth frame.
     async fn read_auth(&mut self) -> Result<Option<String>, End> {
         loop {
             match self.socket.recv().await {
@@ -243,8 +213,7 @@ impl Session {
                     }
                     Err(RecvError::Lagged(missed)) => {
                         tracing::debug!(missed, "event stream lagging, resending a snapshot");
-                        // Restart from the live tail, then snapshot: same ordering guarantee as
-                        // the initial subscription.
+                        // Resubscribe before the snapshot, as above.
                         events = events.resubscribe();
                         if let Err(end) = self.send_snapshot().await {
                             return end;
@@ -296,7 +265,7 @@ impl Session {
         }
     }
 
-    /// Sends a close frame and waits (briefly) for the client's reply so the code is delivered.
+    /// Waits briefly for the client's reply so the code is delivered.
     async fn close(&mut self, code: u16, reason: &'static str) {
         let frame = CloseFrame {
             code,
@@ -353,8 +322,6 @@ mod tests {
             "127.0.0.1:8080"
         )));
         assert!(!same_origin(&headers(Some("null"), "127.0.0.1:8080")));
-        // Regression: ports and schemes were ignored, so any other service on the same host (a
-        // page on another port) could open the stream.
         assert!(!same_origin(&headers(
             Some("http://127.0.0.1:3000"),
             "127.0.0.1:8080"

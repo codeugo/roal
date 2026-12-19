@@ -13,7 +13,6 @@ export { LOCALES, type MessageKey } from './dict';
 
 const STORAGE_KEY = 'roal.locale';
 
-/** `auto` follows the browser's languages. */
 export type LocaleChoice = Locale | 'auto';
 
 function readStored(): Locale | null {
@@ -47,7 +46,7 @@ class I18n {
 
 export const i18n = new I18n();
 
-/** Reactive translation: reading `i18n.locale` makes templates re-render on language change. */
+/** Reactive: reading `i18n.locale` re-renders templates on language change. */
 export function t(key: MessageKey, params?: Params): string {
   return translate(i18n.locale, key, params);
 }

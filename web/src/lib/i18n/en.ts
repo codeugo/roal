@@ -1,6 +1,4 @@
-// English dictionary — the reference: every other language must provide the same keys.
-// `{name}` placeholders are interpolated; `.one` / `.other` suffixes are plural forms, which each
-// language gives in its own plural categories (see `Dictionary`).
+// The reference dictionary: other languages give the same keys, plurals in their own categories.
 
 export const en = {
   'common.ok': 'OK',
@@ -146,12 +144,11 @@ export const en = {
 type Key = keyof typeof en;
 type PluralBase<K extends string> = K extends `${infer B}.other` ? B : never;
 
-/** A plural message: the key of its forms without their `.one` / `.other` suffix. */
+/** Without the `.one` / `.other` suffix. */
 export type PluralKey = PluralBase<Key>;
 
-/** A message without plural forms. */
 export type MessageKey = Exclude<Key, `${PluralKey}.${Intl.LDMLPluralRule}`>;
 
-/** A language's messages: every message, plural ones in the language's plural categories `F`. */
+/** `F`: the language's plural categories. */
 export type Dictionary<F extends Intl.LDMLPluralRule> = Record<MessageKey, string> &
   Record<`${PluralKey}.${F}`, string>;

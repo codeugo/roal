@@ -1,9 +1,6 @@
 name: Container image
 
-# Builds the image from source (the Dockerfile's default path; releases use prebuilt binaries)
-# and smoke-tests it. A full Rust build inside Docker takes minutes: only when the container files
-# change, or by hand.
-
+# A full Rust build inside Docker takes minutes: only when the container files change.
 on:
   push:
     branches: [main]

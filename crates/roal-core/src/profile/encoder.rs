@@ -1,23 +1,16 @@
-//! The profile URL encoder: which bytes are left alone and the case of `%XX` escapes.
-
 use std::fmt;
 
 use super::pattern::{self, PatternError};
 
-/// Case of the hexadecimal digits of percent escapes (and of generated keys).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Casing {
-    /// `%AB`
     Upper,
-    /// `%ab`
     Lower,
-    /// Unchanged.
     None,
 }
 
 impl Casing {
-    /// Applies the casing to ASCII letters in place (non-ASCII bytes are never touched).
     pub(crate) fn apply(self, bytes: &mut [u8]) {
         match self {
             Self::Upper => bytes.make_ascii_uppercase(),
@@ -27,14 +20,7 @@ impl Casing {
     }
 }
 
-/// Percent-encodes byte strings the way the emulated client does.
-///
-/// A byte is copied verbatim when its ISO-8859-1 character matches the profile's
-/// `encodingExclusionPattern` (as a whole-string match, like Java's `Pattern.matches`); otherwise
-/// it becomes `%xx`, with hex digits in `encodedHexCase` (JOAL formats lowercase, then applies the
-/// casing, so `none` means lowercase). Controls, space and non-ASCII bytes are always encoded:
-/// they can never appear raw on a request line. The decision is precomputed into a 256-entry
-/// table.
+/// Like JOAL, `none` casing means lowercase escapes; non-ASCII bytes are always encoded.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct UrlEncoder {
     keep: [bool; 256],
@@ -64,7 +50,6 @@ impl UrlEncoder {
         Ok(Self { keep, hex })
     }
 
-    /// Appends the encoding of `bytes` to `out`.
     pub(crate) fn encode_into(&self, bytes: &[u8], out: &mut String) {
         out.reserve(bytes.len() * 3);
         for &b in bytes {
@@ -90,7 +75,6 @@ impl UrlEncoder {
 mod tests {
     use super::*;
 
-    // Ported from JOAL's UrlEncoderTest.
     #[test]
     fn encodes_every_byte_when_nothing_is_excluded() {
         let encoder = UrlEncoder::new("", Casing::None).unwrap();
@@ -134,7 +118,6 @@ mod tests {
 
     #[test]
     fn latin1_high_bytes_are_never_emitted_raw() {
-        // `.` matches U+00E9 in Java too, but a raw 0xE9 byte is not valid in a request line.
         let encoder = UrlEncoder::new(".*", Casing::Lower).unwrap();
         assert_eq!(encoder.encode(&[0xe9, b' ', 0x01]), "%e9%20%01");
     }

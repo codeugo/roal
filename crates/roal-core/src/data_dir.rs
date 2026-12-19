@@ -1,5 +1,3 @@
-//! The data directory layout (JOAL-compatible) and offline helpers.
-
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -13,54 +11,29 @@ use crate::profile::{self, ClientProfile, HeaderEnvironment};
 use crate::state::State;
 use crate::types::InfoHash;
 
-/// Environment variable naming the data directory; it overrides the platform default (see
-/// [`DataDir::default_location`]). Front-ends let an explicit `--data-dir` override it in turn.
 pub(crate) const DATA_DIR_ENV: &str = "ROAL_DATA_DIR";
 
-/// Name of the file that makes a copy of ROAL portable when it sits next to the executable (see
-/// [`DataDir::portable_root`]). Only its presence matters, not its content.
 pub(crate) const PORTABLE_MARKER: &str = "portable.txt";
 
-/// Name of the configuration file, at the root of the data directory.
 pub(crate) const CONFIG_FILE: &str = "config.json";
 
-/// Name of the data directory of a portable copy, next to its executable.
 const PORTABLE_DATA_DIR: &str = "data";
 
-/// Name of the ROAL folder inside the platform configuration directory.
 const APP_DIR_NAME: &str = "roal";
 
-/// A data directory:
-///
-/// ```text
-/// <root>/
-/// ├─ config.json
-/// ├─ clients/            optional user profiles (override bundled ones by file name)
-/// ├─ torrents/           watched
-/// │  └─ archived/        torrents the engine removed (ratio reached, failures, invalid)
-/// ├─ state.json          engine state kept across restarts (peer port, paused torrents)
-/// ├─ instance.lock       locked by the running engine (see `InstanceLock`)
-/// └─ instance.json       written by a running `roal run`
-/// ```
+/// A JOAL-compatible data directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DataDir {
     root: PathBuf,
 }
 
 impl DataDir {
-    /// A data directory rooted at `root` (nothing is touched on disk).
+    /// A data directory rooted at `root`; nothing is touched on disk.
     pub fn new(root: impl Into<PathBuf>) -> Self {
         Self { root: root.into() }
     }
 
-    /// The data directory used when none is given explicitly, the same for every front-end (the
-    /// `roal` CLI and the desktop app share one library):
-    ///
-    /// 1. `ROAL_DATA_DIR` ([`DATA_DIR_ENV`]) when set and not empty, made absolute against the
-    ///    current directory;
-    /// 2. otherwise [`DataDir::builtin_default`].
-    ///
-    /// `None` only when neither is available (no home directory).
+    /// `ROAL_DATA_DIR` if set, else [`DataDir::builtin_default`].
     pub fn default_location() -> Option<PathBuf> {
         resolve_default_location(
             std::env::var_os(DATA_DIR_ENV),
@@ -69,29 +42,22 @@ impl DataDir {
         )
     }
 
-    /// The data directory of this copy of ROAL when nothing names one:
-    /// [`DataDir::portable_default`] for a portable copy, [`DataDir::platform_default`] otherwise.
+    /// The portable data directory if any, else the platform one.
     pub fn builtin_default() -> Option<PathBuf> {
         Self::portable_default().or_else(Self::platform_default)
     }
 
-    /// The folder of a portable copy: the directory of the running executable when it holds a
-    /// file named [`PORTABLE_MARKER`], `None` otherwise. A portable copy keeps everything it
-    /// writes in that folder instead of the user's profile, so that the folder can be moved or
-    /// carried on a removable drive.
+    /// The executable's directory when it holds a `portable.txt` marker.
     pub fn portable_root() -> Option<PathBuf> {
         portable_root_of(&std::env::current_exe().ok()?)
     }
 
-    /// `<portable folder>/data`, the data directory of a portable copy (see
-    /// [`DataDir::portable_root`]); `None` for a copy that is not portable.
+    /// `<portable folder>/data`.
     pub fn portable_default() -> Option<PathBuf> {
         Self::portable_root().map(|root| root.join(PORTABLE_DATA_DIR))
     }
 
-    /// `<platform configuration directory>/roal`: `%APPDATA%\roal` on Windows,
-    /// `$XDG_CONFIG_HOME/roal` (`~/.config/roal`) on Linux,
-    /// `~/Library/Application Support/roal` on macOS. `None` without a home directory.
+    /// `<platform configuration directory>/roal`.
     pub fn platform_default() -> Option<PathBuf> {
         directories::BaseDirs::new().map(|dirs| dirs.config_dir().join(APP_DIR_NAME))
     }
@@ -126,24 +92,22 @@ impl DataDir {
         self.root.join("instance.json")
     }
 
-    /// `<root>/token`, the API token `roal run` generates when it is not given one.
+    /// `<root>/token`, the generated API token.
     pub fn token_file(&self) -> PathBuf {
         self.root.join("token")
     }
 
-    /// `<root>/instance.lock`, the file locked by the running engine.
+    /// `<root>/instance.lock`.
     pub fn lock_file(&self) -> PathBuf {
         self.root.join("instance.lock")
     }
 
-    /// `<root>/state.json`, engine state kept across restarts (not configuration).
+    /// `<root>/state.json`, engine state kept across restarts.
     pub fn state_file(&self) -> PathBuf {
         self.root.join("state.json")
     }
 
-    /// Whether an engine (of this or another process) currently holds the lock of this data
-    /// directory. `Ok(false)` when nobody does, including when the directory does not exist;
-    /// an error when it cannot be told (e.g. a read-only directory).
+    /// Whether an engine in any process holds this directory's lock.
     pub fn is_locked(&self) -> Result<bool> {
         crate::lock::is_locked(self)
     }
@@ -165,8 +129,7 @@ impl DataDir {
         Ok(())
     }
 
-    /// The configuration written by [`DataDir::ensure`]: JOAL's defaults with the newest bundled
-    /// qBittorrent profile.
+    /// JOAL's defaults with the newest bundled qBittorrent profile.
     pub fn default_config() -> Config {
         Config::default_with_client(profile::default_client_name())
     }
@@ -176,7 +139,7 @@ impl DataDir {
         Config::load(&self.config_file())
     }
 
-    /// Validates and writes `config.json` (unknown keys of the existing file are kept).
+    /// Validates and writes `config.json`, keeping unknown keys.
     pub fn save_config(&self, config: &Config) -> Result<()> {
         config.save(&self.config_file())
     }
@@ -196,13 +159,7 @@ impl DataDir {
         profile::load_profile(&self.clients_dir(), name, env)
     }
 
-    /// Writes a validated `.torrent` into the torrents directory without an engine, the way
-    /// [`EngineHandle::add_torrent`](crate::EngineHandle::add_torrent) does: `file_name` is
-    /// sanitized, a unique name is chosen on collision, and the file only appears under its final
-    /// name once complete, so an engine watching the directory (in another process) never reads
-    /// it half-written. Returns the path written.
-    ///
-    /// Duplicates (same info hash) are not checked here: see [`DataDir::list_torrents`].
+    /// Atomically writes a `.torrent` under a sanitized unique name; duplicates are not checked.
     pub fn add_torrent_file(
         &self,
         file_name: &str,
@@ -213,20 +170,12 @@ impl DataDir {
         library::write_new(&self.torrents_dir(), &name, bytes)
     }
 
-    /// The torrents paused by the user, as kept in `state.json` (see
-    /// [`EngineHandle::pause_torrent`](crate::EngineHandle::pause_torrent)).
+    /// The torrents paused by the user, from `state.json`.
     pub fn paused_torrents(&self) -> BTreeSet<InfoHash> {
         State::load(&self.state_file()).paused
     }
 
-    /// Pauses (or resumes) torrents without an engine, as
-    /// [`EngineHandle::pause_torrent`](crate::EngineHandle::pause_torrent) and
-    /// [`EngineHandle::resume_torrent`](crate::EngineHandle::resume_torrent) do, for the next
-    /// engine to start on this data directory.
-    ///
-    /// An engine reads `state.json` when it starts and rewrites it afterwards: the file is
-    /// therefore only changed while holding the data directory's lock, and this fails with
-    /// [`Error::Conflict`] when an engine runs (change its state through it instead).
+    /// Pauses or resumes torrents offline; [`Error::Conflict`] while an engine runs.
     pub fn set_paused(&self, torrents: &[InfoHash], paused: bool) -> Result<()> {
         let _lock = InstanceLock::try_acquire(self)?;
         let path = self.state_file();
@@ -246,7 +195,6 @@ impl DataDir {
     }
 }
 
-/// [`DataDir::portable_root`] for the executable at `exe`.
 fn portable_root_of(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
     dir.join(PORTABLE_MARKER)
@@ -254,8 +202,6 @@ fn portable_root_of(exe: &Path) -> Option<PathBuf> {
         .then(|| dir.to_path_buf())
 }
 
-/// [`DataDir::default_location`] with its inputs made explicit (for tests); `builtin` is the
-/// location used without `ROAL_DATA_DIR`.
 fn resolve_default_location(
     from_env: Option<OsString>,
     cwd: Option<&Path>,
@@ -292,7 +238,6 @@ mod tests {
                 .is_ok()
         );
 
-        // An existing configuration is left alone.
         let custom = Config {
             simultaneous_seed: 9,
             ..config
@@ -340,7 +285,6 @@ mod tests {
         let exe = dir.path().join("roal-desktop.exe");
         assert_eq!(portable_root_of(&exe), None, "no marker");
 
-        // A folder of that name is not a marker.
         std::fs::create_dir(dir.path().join(PORTABLE_MARKER)).unwrap();
         assert_eq!(portable_root_of(&exe), None);
         std::fs::remove_dir(dir.path().join(PORTABLE_MARKER)).unwrap();
@@ -349,7 +293,6 @@ mod tests {
         assert_eq!(portable_root_of(&exe), Some(dir.path().to_path_buf()));
         assert_eq!(portable_root_of(Path::new("")), None, "no parent");
 
-        // The test executable has no marker next to it: the platform location applies.
         assert_eq!(DataDir::portable_root(), None);
         assert_eq!(DataDir::builtin_default(), DataDir::platform_default());
     }

@@ -1,8 +1,4 @@
-// Human-readable formatting helpers. Pure functions, locale-aware through `Intl`.
-//
-// Units: sizes and byte counters use binary (IEC) units like BitTorrent clients do; speeds use
-// decimal kB/s because that is how ROAL (and JOAL) interpret the configured upload rates
-// (1 kB/s = 1000 bytes/s), so what the user types in Settings matches what the list shows.
+// Sizes in IEC units; speeds in decimal kB/s to match the configured rates (1 kB = 1000 bytes).
 
 export type Locale = 'en' | 'es' | 'fr' | 'ru' | 'zh';
 
@@ -22,7 +18,6 @@ const SI_SPEED: Record<Locale, readonly string[]> = {
   zh: ['B/s', 'KB/s', 'MB/s', 'GB/s', 'TB/s'],
 };
 
-/** Hours, minutes, seconds and milliseconds. */
 const TIME_UNITS: Record<Locale, readonly [string, string, string, string]> = {
   en: ['h', 'min', 's', 'ms'],
   es: ['h', 'min', 's', 'ms'],
@@ -46,7 +41,7 @@ function nf(locale: Locale, fractionDigits: number, trim = false): Intl.NumberFo
   return fmt;
 }
 
-/** Three significant digits, but never more than 2 decimals: 1.23, 12.3, 123. */
+/** 1.23, 12.3, 123. */
 function digitsFor(value: number): number {
   if (value < 10) return 2;
   if (value < 100) return 1;
@@ -61,7 +56,7 @@ function scaled(value: number, base: number, units: readonly string[], locale: L
     v /= base;
     unit += 1;
   }
-  // Avoid "1,024.00 KiB"-style overflow after rounding: 1023.9 KiB rounds to 1024 → bump unit.
+  // 1023.9 KiB would round to "1,024 KiB".
   if (unit < units.length - 1 && Math.round(v) >= base) {
     v /= base;
     unit += 1;
@@ -74,12 +69,11 @@ export function formatBytes(bytes: number, locale: Locale = 'en'): string {
   return scaled(bytes, 1024, IEC[locale], locale);
 }
 
-/** `trim` drops trailing fraction zeros (`30 kB/s` instead of `30.0 kB/s`), for configured values. */
+/** `trim` drops trailing fraction zeros, for configured values. */
 export function formatSpeed(bytesPerSecond: number, locale: Locale = 'en', trim = false): string {
   return scaled(bytesPerSecond, 1000, SI_SPEED[locale], locale, trim);
 }
 
-/** A tracker's announce interval: `30 min`, `1 h 30 min`, `45 s` (`1 ч 30 мин`, `1 小时 30 分钟`). */
 export function formatInterval(seconds: number, locale: Locale = 'en'): string {
   const [hour, minute, second] = TIME_UNITS[locale];
   const parts: string[] = [];
@@ -92,14 +86,12 @@ export function formatInterval(seconds: number, locale: Locale = 'en'): string {
   return parts.join(' ');
 }
 
-/** A round trip: `84 ms`, `30,000 ms` (`30 000 ms` in French, `1000 ms` and `30.000 ms` in Spanish). */
 export function formatMilliseconds(ms: number, locale: Locale = 'en'): string {
   return `${nf(locale, 0).format(ms)} ${TIME_UNITS[locale][3]}`;
 }
 
 const timeFormats = new Map<Locale, Intl.DateTimeFormat>();
 
-/** An RFC 3339 instant in local time, with the date: `12/12/26, 3:04:05 PM`, `12/12/2026 15:04:05`. */
 export function formatTime(at: string, locale: Locale = 'en'): string {
   let fmt = timeFormats.get(locale);
   if (!fmt) {

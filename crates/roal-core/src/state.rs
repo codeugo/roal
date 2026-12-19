@@ -1,13 +1,4 @@
-//! `<data-dir>/state.json`: what the engine must remember across restarts that is not user
-//! configuration (so it stays out of the JOAL-compatible `config.json`).
-//!
-//! ```json
-//! { "version": 1, "peerPort": 51234, "paused": ["c12fe1c06bba254a9dc9f519b335aa7c1367a88a"] }
-//! ```
-//!
-//! The file is optional and advisory: a missing or unreadable file is an empty state, and keys
-//! unknown to this version are preserved when it is rewritten. It belongs to the engine holding
-//! the data directory's lock; without an engine, it is only changed under that lock.
+//! `state.json`: engine memory across restarts, kept out of the JOAL-compatible `config.json`.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -18,29 +9,24 @@ use crate::config::write_atomically;
 use crate::error::{Error, Result};
 use crate::types::InfoHash;
 
-/// Format version written into the file (its `version` key). Nothing reads it yet: it tells a
-/// later version which format a file it finds has.
+/// Not read yet: tells a later version which format it finds.
 const VERSION: u32 = 1;
 
-/// Contents of `state.json`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct State {
-    /// The peer port chosen on the first start, reused by later starts (real clients keep one
-    /// listening port).
+    /// Reused across starts, as real clients keep one listening port.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) peer_port: Option<u16>,
-    /// The torrents paused by the user, never picked for seeding until resumed. Only torrents of
-    /// the list are kept: an entry goes when its torrent leaves the list.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) paused: BTreeSet<InfoHash>,
-    /// Keys written by other versions, kept as they are (`version` included, replaced on save).
+    /// Keys written by other versions, preserved.
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl State {
-    /// Reads `path`; a missing or malformed file is an empty state (logged, never fatal).
+    /// A missing or malformed file is an empty state.
     pub(crate) fn load(path: &Path) -> Self {
         let bytes = match std::fs::read(path) {
             Ok(bytes) => bytes,
@@ -59,7 +45,6 @@ impl State {
         }
     }
 
-    /// Atomically writes `path` with the current format version.
     pub(crate) fn save(&self, path: &Path) -> Result<()> {
         let mut state = self.clone();
         state.extra.insert("version".to_owned(), VERSION.into());

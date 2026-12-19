@@ -1,9 +1,4 @@
-//! The discovery file of a running instance, `<data-dir>/instance.json`: how other commands
-//! reach the control endpoint of the `roal run` that holds the data directory.
-//!
-//! Whether an instance is running is decided by the engine's lock on the data directory
-//! ([`crate::InstanceLock`]), released by the kernel when the process dies: a file left by a
-//! crash is recognised as stale (nobody holds the lock) and removed, never trusted.
+//! `instance.json`: how other commands reach a running `roal run`; trusted only under the lock.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,7 +16,7 @@ use crate::types::Timestamp;
 pub struct InstanceInfo {
     /// Process id of `roal run`.
     pub pid: u32,
-    /// Base URL of the server (UI root, ends with `/`); the API is under `api/v1/`.
+    /// Base URL of the server, ending with `/`.
     pub url: String,
     /// API token.
     pub token: String,
@@ -34,15 +29,13 @@ pub struct InstanceInfo {
 }
 
 impl InstanceInfo {
-    /// Reads `instance.json`, if present and well-formed (a malformed one is logged).
+    /// Reads `instance.json`, if present and well-formed.
     pub fn read(data_dir: &DataDir) -> Option<Self> {
         read_file(&data_dir.instance_file())
     }
 }
 
-/// The `instance.json` of this process, removed when dropped.
-///
-/// Publish it only while this process's engine holds the data directory's lock.
+/// This process's `instance.json`, removed when dropped; publish only under the lock.
 #[derive(Debug)]
 pub struct InstanceFile {
     path: PathBuf,
@@ -50,8 +43,7 @@ pub struct InstanceFile {
 }
 
 impl InstanceFile {
-    /// Writes `instance.json` atomically (owner-only permissions where supported), replacing a
-    /// stale one.
+    /// Writes `instance.json` atomically, replacing a stale one.
     ///
     /// # Panics
     ///
@@ -65,9 +57,7 @@ impl InstanceFile {
         Ok(Self { path, info })
     }
 
-    /// Removes `instance.json`: for the holder of the data directory's lock, to whom any
-    /// existing file is stale (a client must not send its token to whatever now listens on the
-    /// port it names).
+    /// Removes `instance.json`, which is stale for the lock holder.
     pub fn remove_stale(data_dir: &DataDir) {
         match std::fs::remove_file(data_dir.instance_file()) {
             Ok(()) => tracing::info!("removed a stale instance.json (the instance is gone)"),
@@ -79,8 +69,7 @@ impl InstanceFile {
 
 impl Drop for InstanceFile {
     fn drop(&mut self) {
-        // The engine may already have released the data directory, and a new instance may have
-        // published its own file since: only remove ours.
+        // A newer instance may have published its own file since: only remove ours.
         if read_file(&self.path).as_ref() != Some(&self.info) {
             return;
         }
@@ -144,7 +133,6 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let data = DataDir::new(dir.path());
         let ours = InstanceFile::publish(&data, info()).unwrap();
-        // Another instance took over the directory and published its own file.
         let theirs = InstanceInfo { pid: 43, ..info() };
         std::fs::write(data.instance_file(), serde_json::to_vec(&theirs).unwrap()).unwrap();
         drop(ours);
@@ -159,6 +147,6 @@ mod tests {
         assert_eq!(InstanceInfo::read(&data), None);
         InstanceFile::remove_stale(&data);
         assert!(!data.instance_file().exists());
-        InstanceFile::remove_stale(&data); // already gone: nothing to do
+        InstanceFile::remove_stale(&data);
     }
 }

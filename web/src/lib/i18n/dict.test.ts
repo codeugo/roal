@@ -20,7 +20,6 @@ describe('dictionaries', () => {
     const english: Record<string, string> = en;
     for (const [key, text] of Object.entries(messages)) {
       expect(text, key).toBeTruthy();
-      // A plural form has the placeholders of the English `other` form.
       const base = PLURAL.exec(key)?.[1];
       const reference = base && `${base}.other` in english ? english[`${base}.other`] : english[key];
       expect(reference, `${key} is not an English message`).toBeDefined();
@@ -41,7 +40,7 @@ describe('dictionaries', () => {
           expect(text, `${code} ${base} ${count}`).not.toContain(base);
           expect(text).toContain(String(count));
         }
-        // Spanish and French `many` (exact millions) takes the `other` form.
+        // Spanish and French `many` (exact millions).
         expect(translatePlural(code, base, 1_000_000)).not.toContain(base);
       }
     }
@@ -59,12 +58,10 @@ describe('translate', () => {
   it('picks plural forms per locale', () => {
     expect(translatePlural('en', 'bar.count', 1)).toBe('1 torrent');
     expect(translatePlural('en', 'bar.count', 0)).toBe('0 torrents');
-    // French treats 0 and 1 as singular.
     expect(translatePlural('fr', 'add.done', 0)).toBe('0 torrent ajouté');
     expect(translatePlural('fr', 'add.done', 3)).toBe('3 torrents ajoutés');
     expect(translatePlural('es', 'bar.count', 0)).toBe('0 torrents');
     expect(translatePlural('es', 'add.done', 1)).toBe('1 torrent añadido');
-    // Russian: one (1, 21, 101), few (2–4, 22–24), many (0, 5–20, 11–14, 25–30, 111…).
     const ruCount = (n: number) => translatePlural('ru', 'bar.count', n);
     expect([1, 21, 101].map(ruCount)).toEqual(['1 торрент', '21 торрент', '101 торрент']);
     expect([2, 4, 22, 104].map(ruCount)).toEqual(['2 торрента', '4 торрента', '22 торрента', '104 торрента']);
@@ -78,7 +75,6 @@ describe('translate', () => {
       '111 торрентов',
     ]);
     expect(translatePlural('ru', 'remove.titleMany', 21)).toBe('Удалить 21 торрент?');
-    // Chinese has a single form.
     expect(translatePlural('zh', 'bar.count', 1)).toBe('1 个 Torrent');
     expect(translatePlural('zh', 'remove.done', 3)).toBe('已删除 3 个 Torrent');
   });

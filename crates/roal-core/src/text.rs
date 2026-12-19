@@ -1,19 +1,10 @@
-//! Untrusted text on its way to terminals, logs and the UI: tracker messages, torrent names.
-//!
-//! Control characters (C0, DEL, C1) can move the cursor, rewrite earlier lines or change a
-//! terminal's settings, and Unicode bidirectional formatting characters can make text read
-//! differently than it is. Tracker messages are cleaned where they enter the engine
-//! ([`clean_remote_text`]); torrent names are kept as they are in the model and escaped where they
-//! are printed or logged ([`Escaped`]).
+//! Untrusted text: control and bidi characters can hijack terminals or disguise text.
 
 use std::borrow::Cow;
 use std::fmt;
 
-/// Longest remote message kept by [`clean_remote_text`], in bytes (plus an ellipsis).
 pub(crate) const MAX_REMOTE_TEXT_LEN: usize = 300;
 
-/// Whether `c` is a control character (C0, DEL, C1) or a Unicode bidirectional formatting or
-/// line/paragraph separator character.
 pub(crate) fn is_unsafe_char(c: char) -> bool {
     c.is_control()
         || matches!(
@@ -28,7 +19,7 @@ pub(crate) fn is_unsafe_char(c: char) -> bool {
         )
 }
 
-/// Displays a string with every [unsafe character](is_unsafe_char) escaped as `\u{…}`.
+/// Displays a string with control and bidi characters escaped as `\u{…}`.
 #[derive(Debug, Clone, Copy)]
 pub struct Escaped<'a>(pub &'a str);
 
@@ -47,8 +38,7 @@ impl fmt::Display for Escaped<'_> {
     }
 }
 
-/// `text` with every [unsafe character](is_unsafe_char) escaped as `\u{…}` (borrowed when there
-/// is none).
+/// `text` with control and bidi characters escaped as `\u{…}`.
 pub fn escape(text: &str) -> Cow<'_, str> {
     if text.contains(is_unsafe_char) {
         Cow::Owned(Escaped(text).to_string())
@@ -57,9 +47,6 @@ pub fn escape(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// Text supplied by a remote party (a tracker's failure reason or warning, a proxy's refusal),
-/// made fit for display anywhere: unsafe characters become spaces, runs of whitespace one space,
-/// and the result is trimmed and cut to [`MAX_REMOTE_TEXT_LEN`] bytes (`…` added when cut).
 pub(crate) fn clean_remote_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len().min(MAX_REMOTE_TEXT_LEN + 4));
     let mut pending_space = false;
@@ -81,7 +68,6 @@ pub(crate) fn clean_remote_text(text: &str) -> String {
     out
 }
 
-/// [`clean_remote_text`] for raw bytes (decoded as UTF-8, invalid sequences replaced).
 pub(crate) fn clean_remote_bytes(bytes: &[u8]) -> String {
     clean_remote_text(&String::from_utf8_lossy(bytes))
 }

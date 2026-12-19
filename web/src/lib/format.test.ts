@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { formatBytes, formatInterval, formatMilliseconds, formatSpeed, formatTime } from './format';
 
-// French Intl output uses a narrow no-break space as group separator and a comma as decimal mark.
+// French Intl output groups digits with (narrow) no-break spaces.
 const NBSP = new RegExp(`[${String.fromCharCode(0x202f, 0xa0)}]`, 'g');
 const normalise = (s: string) => s.replace(NBSP, ' ');
 
@@ -80,7 +80,6 @@ describe('formatMilliseconds', () => {
     expect(formatMilliseconds(84)).toBe('84 ms');
     expect(formatMilliseconds(30_000)).toBe('30,000 ms');
     expect(normalise(formatMilliseconds(30_000, 'fr'))).toBe('30 000 ms');
-    // Spanish leaves four-digit numbers whole.
     expect(formatMilliseconds(1000, 'es')).toBe('1000 ms');
     expect(formatMilliseconds(30_000, 'es')).toBe('30.000 ms');
     expect(normalise(formatMilliseconds(30_000, 'ru'))).toBe('30 000 мс');
@@ -90,7 +89,7 @@ describe('formatMilliseconds', () => {
 
 describe('formatTime', () => {
   it('shows the date and the time to the second, in local time', () => {
-    // The time zone of the machine running the tests is unknown: only the seconds are fixed.
+    // The test machine's time zone is unknown: only the seconds are fixed.
     expect(formatTime('2026-12-12T14:05:09Z')).toMatch(/\d{1,2}\/\d{1,2}\/26, \d{1,2}:\d\d:09\s[AP]M$/);
     expect(formatTime('2026-12-12T14:05:09Z', 'fr')).toMatch(/^\d\d\/\d\d\/2026 \d\d:\d\d:09$/);
     expect(formatTime('2026-12-12T14:05:09Z', 'es')).toMatch(/^\d{1,2}\/\d{1,2}\/26, \d{1,2}:\d\d:09$/);

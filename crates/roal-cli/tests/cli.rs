@@ -1,7 +1,5 @@
-//! End-to-end tests of the `roal` binary on temporary data directories. No tracker is
-//! contacted: the live instance runs without torrents, or paused.
+//! End-to-end tests of the `roal` binary; no tracker is ever contacted.
 
-// Test code: a panic is the failure report.
 #![allow(clippy::unwrap_used, clippy::too_many_lines)]
 
 use std::path::Path;
@@ -11,7 +9,6 @@ use std::time::{Duration, Instant};
 use assert_cmd::Command;
 use serde_json::Value;
 
-/// A tiny valid single-file torrent (its tracker is a closed local port).
 fn torrent(name: &str, size: u64) -> Vec<u8> {
     let announce = "http://127.0.0.1:9/announce";
     let pieces = size.div_ceil(16384).max(1);
@@ -30,7 +27,6 @@ fn torrent(name: &str, size: u64) -> Vec<u8> {
     out
 }
 
-/// `roal --data-dir <dir> --color never <args>`, isolated from the caller's environment.
 fn roal(dir: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("roal"));
     for var in [
@@ -65,7 +61,6 @@ fn json(cmd: &mut Command) -> Value {
     serde_json::from_str(&stdout(cmd)).unwrap()
 }
 
-/// Runs and returns (exit code, stderr).
 fn failure(cmd: &mut Command) -> (i32, String) {
     let output = cmd.output().unwrap();
     assert!(!output.status.success(), "{cmd:?} unexpectedly succeeded");
@@ -106,7 +101,6 @@ fn init_is_idempotent() {
 fn config_get_set_and_validation() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
-    // A missing configuration is reported with a hint.
     let (code, stderr) = failure(&mut roal(data, &["config", "show"]));
     assert_eq!(code, 2);
     assert!(stderr.contains("roal init"), "{stderr}");
@@ -140,7 +134,6 @@ fn config_get_set_and_validation() {
     assert_eq!(config["uploadRatioTarget"], 2.5);
     assert_eq!(config["simultaneousSeed"], 3);
 
-    // Validation errors exit with 2 and change nothing.
     let (code, stderr) = failure(&mut roal(data, &["config", "set", "minUploadRate=900"]));
     assert_eq!(code, 2);
     assert!(
@@ -186,7 +179,6 @@ fn torrents_offline() {
     std::fs::write(files.join("debian.torrent"), torrent("debian", 5_000)).unwrap();
     std::fs::write(files.join("broken.torrent"), b"not a torrent").unwrap();
 
-    // `add` creates the data directory when needed.
     let added = stdout(&mut roal(
         &data,
         &[
@@ -199,7 +191,6 @@ fn torrents_offline() {
     assert!(added.contains("Added Ubuntu 24.04"), "{added}");
     assert!(data.join("torrents/ubuntu.torrent").is_file());
 
-    // Invalid files and duplicates are refused (exit 2); valid ones in the batch still count.
     let (code, stderr) = failure(&mut roal(
         &data,
         &[
@@ -228,7 +219,6 @@ fn torrents_offline() {
         "{table}"
     );
 
-    // Pauses are kept in state.json for the next engine; a typo changes nothing.
     let (code, _) = failure(&mut roal(&data, &["torrents", "pause", "deb", "nothing"]));
     assert_eq!(code, 2);
     assert!(!data.join("state.json").exists());
@@ -246,7 +236,6 @@ fn torrents_offline() {
     assert_eq!(state["paused"], serde_json::json!([list[1]["infoHash"]]));
     assert!(stdout(&mut roal(&data, &["torrents", "ls"])).contains(" paused "));
 
-    // Removal by unique name prefix; ambiguity and unknown names are usage errors.
     let (code, _) = failure(&mut roal(&data, &["torrents", "rm", "nothing-like-this"]));
     assert_eq!(code, 2);
     let removed = stdout(&mut roal(&data, &["torrents", "remove", "ubu"]));
@@ -282,7 +271,6 @@ fn clients_list_show_export() {
     let (code, _) = failure(&mut roal(data, &["clients", "show", "nope"]));
     assert_eq!(code, 2);
 
-    // An exported profile becomes a user profile overriding the bundled one.
     let exported = stdout(&mut roal(data, &["clients", "export", "qbittorrent-5.0.0"]));
     assert!(exported.contains("Exported 1 profile"), "{exported}");
     let list = json(&mut roal(data, &["clients", "list", "--json"]));
@@ -327,12 +315,12 @@ fn management_commands_need_an_instance() {
     assert_eq!(code, 3, "unreachable remote");
 }
 
-/// The desktop app holds the data directory's lock but publishes no `instance.json`.
 #[test]
 fn desktop_owned_data_directory() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
     stdout(&mut roal(data, &["init"]));
+    // Like the desktop app: the lock, but no `instance.json`.
     let lock = roal_core::InstanceLock::try_acquire(&roal_core::DataDir::new(data)).unwrap();
 
     for command in [
@@ -350,7 +338,6 @@ fn desktop_owned_data_directory() {
     assert_eq!(code, 4);
     assert!(stderr.contains("the desktop app"), "{stderr}");
 
-    // File commands work on the directory, which that engine watches.
     let file = dir.path().join("in.torrent");
     std::fs::write(&file, torrent("desk", 1000)).unwrap();
     let output = roal(data, &["torrents", "add", file.to_str().unwrap()])
@@ -365,7 +352,6 @@ fn desktop_owned_data_directory() {
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("applies the change live"));
 
-    // That engine owns state.json: pauses go through its window.
     for command in ["pause", "resume"] {
         let (code, stderr) = failure(&mut roal(data, &["torrents", command, "desk"]));
         assert_eq!(code, 3, "{command}");
@@ -389,19 +375,15 @@ fn stale_instance_file_is_ignored_and_removed() {
     let (code, _) = failure(&mut roal(data, &["status"]));
     assert_eq!(code, 3);
     assert!(!data.join("instance.json").exists(), "stale file removed");
-    // Offline commands work despite it.
     std::fs::write(data.join("instance.json"), "garbage").unwrap();
     stdout(&mut roal(data, &["torrents", "list"]));
 }
 
-/// Regression: the CLI probed the URL of a stale instance.json with the token attached, handing
-/// it to whatever program had taken the port since.
 #[test]
 fn stale_instance_urls_are_never_contacted() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
     stdout(&mut roal(data, &["init"]));
-    // Whoever listens on the port now.
     let squatter = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     squatter.set_nonblocking(true).unwrap();
     let port = squatter.local_addr().unwrap().port();
@@ -439,14 +421,9 @@ fn untrusted_names_are_escaped_on_output() {
         !listed.contains('\x1b') && !listed.contains('\u{202e}'),
         "{listed:?}"
     );
-    // The stored name is untouched.
     let json = json(&mut roal(&data, &["torrents", "list", "--json"]));
     assert_eq!(json[0]["name"], "evil\x1b]0;owned\x07\u{202e}name");
 }
-
-// ---------------------------------------------------------------------------------------------
-// Live instance
-// ---------------------------------------------------------------------------------------------
 
 struct Instance {
     child: Child,
@@ -499,8 +476,7 @@ impl Instance {
         std::fs::read_to_string(data.with_extension("log")).unwrap_or_default()
     }
 
-    /// Graceful stop where the platform allows sending a signal from a test (SIGTERM on Unix),
-    /// a hard kill elsewhere.
+    /// SIGTERM on Unix, a hard kill elsewhere; returns whether the stop was graceful.
     fn stop(mut self, data: &Path) -> bool {
         #[cfg(unix)]
         {
@@ -540,7 +516,6 @@ impl Drop for Instance {
     }
 }
 
-/// Without `--token`, the token is generated once and kept in the data directory.
 #[test]
 fn generated_token_is_kept_across_runs() {
     let dir = tempfile::tempdir().unwrap();
@@ -568,7 +543,6 @@ fn generated_token_is_kept_across_runs() {
     }
     assert_eq!(token_of_a_run(), first);
 
-    // An unusable file is replaced by a new token.
     std::fs::write(data.join("token"), "not a token\n").unwrap();
     let replaced = token_of_a_run();
     assert_eq!(replaced.len(), 64);
@@ -581,7 +555,6 @@ fn live_instance_is_managed_through_its_control_endpoint() {
     let data = dir.path().join("data");
     let instance = Instance::start(&data, &["--paused"]);
 
-    // instance.json describes the control endpoint.
     let info: Value =
         serde_json::from_slice(&std::fs::read(data.join("instance.json")).unwrap()).unwrap();
     assert_eq!(info["pid"], instance.child.id());
@@ -594,7 +567,6 @@ fn live_instance_is_managed_through_its_control_endpoint() {
     );
     assert_eq!(info["token"].as_str().unwrap().len(), 64);
 
-    // A second instance on the same data directory is refused.
     let (code, stderr) = failure(&mut roal(&data, &["run"]));
     assert_eq!(code, 4);
     assert!(stderr.contains("already running"), "{stderr}");
@@ -604,7 +576,6 @@ fn live_instance_is_managed_through_its_control_endpoint() {
     let human = stdout(&mut roal(&data, &["status"]));
     assert!(human.contains("stopped"), "{human}");
 
-    // No torrent: starting the session contacts no tracker.
     assert!(stdout(&mut roal(&data, &["start"])).contains("Seeding started"));
     assert_eq!(
         json(&mut roal(&data, &["status", "--json"]))["seeding"],
@@ -616,7 +587,6 @@ fn live_instance_is_managed_through_its_control_endpoint() {
         false
     );
 
-    // Configuration and torrents go through the instance (applied live).
     stdout(&mut roal(&data, &["config", "set", "simultaneousSeed=4"]));
     assert_eq!(
         json(&mut roal(&data, &["status", "--json"]))["config"]["simultaneousSeed"],
@@ -642,7 +612,6 @@ fn live_instance_is_managed_through_its_control_endpoint() {
     assert_eq!(code, 2, "duplicate");
     let paused = stdout(&mut roal(&data, &["torrents", "pause", "live"]));
     assert_eq!(paused, "Paused live\n");
-    // Idempotent.
     stdout(&mut roal(&data, &["torrents", "pause", "live"]));
     let status = json(&mut roal(&data, &["status", "--json"]));
     assert_eq!(status["torrents"][0]["paused"], true);
@@ -652,7 +621,6 @@ fn live_instance_is_managed_through_its_control_endpoint() {
         json(&mut roal(&data, &["torrents", "list", "--json"]))[0]["paused"],
         false
     );
-    // Never seeded: nothing announced yet.
     assert_eq!(
         stdout(&mut roal(&data, &["torrents", "log", "live"])),
         "No announces yet.\n"
@@ -669,7 +637,6 @@ fn live_instance_is_managed_through_its_control_endpoint() {
         Value::Array(vec![])
     );
 
-    // Remote control with an explicit URL and token.
     let url = info["url"].as_str().unwrap();
     let token = info["token"].as_str().unwrap();
     let remote = json(&mut roal(
@@ -705,12 +672,10 @@ fn live_instance_is_managed_through_its_control_endpoint() {
             "instance.json removed on exit"
         );
     } else {
-        // Killed: the file is stale and is detected as such.
         let (code, _) = failure(&mut roal(&data, &["status"]));
         assert_eq!(code, 3);
         assert!(!data.join("instance.json").exists());
     }
-    // The data directory can be used again right away (here with an explicit peer port).
     let peer_port = std::net::TcpListener::bind("0.0.0.0:0")
         .unwrap()
         .local_addr()

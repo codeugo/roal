@@ -1,14 +1,7 @@
-//! Whether an instance runs on a data directory, and the tidying of a stale `instance.json` (the
-//! file itself is [`roal_core::InstanceInfo`] / [`roal_core::InstanceFile`]).
-//!
-//! Whether an instance is running is decided by the engine's own lock on the data directory
-//! ([`roal_core::InstanceLock`], taken by `EngineHandle::spawn`): it is released by the kernel
-//! when the process dies, so a stale `instance.json` left by a crash is recognised as such
-//! (nobody holds the lock) and replaced or ignored.
+//! Liveness comes from the engine's lock, which the kernel releases on a crash.
 
 use roal_core::{DataDir, InstanceFile, InstanceLock};
 
-/// Whether an engine currently holds the lock of `data_dir`.
 pub(crate) fn is_running(data_dir: &DataDir) -> bool {
     match data_dir.is_locked() {
         Ok(locked) => locked,
@@ -17,8 +10,7 @@ pub(crate) fn is_running(data_dir: &DataDir) -> bool {
     }
 }
 
-/// Removes a stale `instance.json` (only while no engine holds the lock: taking it for the
-/// duration of the removal keeps an instance from starting meanwhile).
+/// Holds the lock while removing, so no instance starts meanwhile.
 pub(crate) fn remove_stale(data_dir: &DataDir) {
     if let Ok(_lock) = InstanceLock::try_acquire(data_dir) {
         InstanceFile::remove_stale(data_dir);
@@ -50,7 +42,6 @@ mod tests {
         let lock = InstanceLock::try_acquire(&data).unwrap();
         assert!(is_running(&data));
         let file = InstanceFile::publish(&data, info()).unwrap();
-        // A running instance's file is never taken for a stale one.
         remove_stale(&data);
         assert_eq!(InstanceInfo::read(&data), Some(info()));
         drop(file);

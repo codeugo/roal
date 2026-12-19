@@ -1,10 +1,7 @@
-//! Display formatting of speeds, sizes, peer counts and durations, as in the web UI: SI units
-//! (1 kB = 1000 B), three significant digits, the language's decimal separator and unit names
-//! (`kB/s` in English and Spanish, `ko/s` in French, `КБ/с` in Russian, `KB/s` in Chinese).
+//! Display formatting as in the web UI: SI units, three significant digits, localised units.
 
 use crate::i18n::Lang;
 
-/// The byte units of a language, from bytes to terabytes.
 const fn byte_units(lang: Lang) -> &'static [&'static str; 5] {
     match lang {
         Lang::En | Lang::Es => &["B", "kB", "MB", "GB", "TB"],
@@ -14,7 +11,7 @@ const fn byte_units(lang: Lang) -> &'static [&'static str; 5] {
     }
 }
 
-/// The symbols of a language for hours, minutes, seconds and milliseconds.
+/// Hours, minutes, seconds, milliseconds.
 const fn time_units(lang: Lang) -> [&'static str; 4] {
     match lang {
         Lang::En | Lang::Es | Lang::Fr => ["h", "min", "s", "ms"],
@@ -23,13 +20,11 @@ const fn time_units(lang: Lang) -> [&'static str; 4] {
     }
 }
 
-/// A byte count: `850 B`, `51.2 kB`, `153 kB`, `1.2 MB` (`1,2 Mo` in French).
 pub(crate) fn size(bytes: u64, lang: Lang) -> String {
     let units = byte_units(lang);
     if bytes < 1000 {
         return format!("{bytes} {}", units[0]);
     }
-    // Precision loss is irrelevant at display precision.
     #[allow(clippy::cast_precision_loss)]
     let mut value = bytes as f64 / 1000.0;
     let mut unit = 1;
@@ -45,7 +40,6 @@ pub(crate) fn size(bytes: u64, lang: Lang) -> String {
     format!("{number} {}", units[unit])
 }
 
-/// A speed: [`size`] per second (`51.2 kB/s`, `51,2 ko/s`, `51,2 КБ/с`).
 pub(crate) fn speed(bytes_per_second: u64, lang: Lang) -> String {
     let per_second = match lang {
         Lang::En | Lang::Es | Lang::Fr | Lang::Zh => "/s",
@@ -54,7 +48,7 @@ pub(crate) fn speed(bytes_per_second: u64, lang: Lang) -> String {
     format!("{}{per_second}", size(bytes_per_second, lang))
 }
 
-/// Seeders and leechers: `12 / 3`, with `–` for an unknown count (no successful announce yet).
+/// `12 / 3`, with `–` for an unknown count.
 pub(crate) fn peers(seeders: Option<u32>, leechers: Option<u32>) -> String {
     match (seeders, leechers) {
         (None, None) => String::new(),
@@ -66,8 +60,7 @@ fn count(value: Option<u32>) -> String {
     value.map_or_else(|| "–".to_owned(), |n| n.to_string())
 }
 
-/// A tracker's announce interval: `30 min`, `1 h 30 min`, `45 s` (`1 ч 30 мин`,
-/// `1 小时 30 分钟`).
+/// `30 min`, `1 h 30 min`, `45 s`.
 pub(crate) fn interval(seconds: u32, lang: Lang) -> String {
     let [hour, minute, second, _] = time_units(lang);
     let (h, min, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
@@ -84,8 +77,7 @@ pub(crate) fn interval(seconds: u32, lang: Lang) -> String {
     parts.join(" ")
 }
 
-/// A round trip: `84 ms`, `30,000 ms` (`30 000 ms` in French, with a narrow no-break space;
-/// `1000 ms` and `30.000 ms` in Spanish).
+/// `84 ms`, `30,000 ms`, with the language's digit grouping.
 pub(crate) fn milliseconds(ms: u64, lang: Lang) -> String {
     let (separator, min_digits) = lang.digit_grouping();
     let digits = ms.to_string();

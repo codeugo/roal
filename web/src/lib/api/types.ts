@@ -1,17 +1,15 @@
-// TypeScript mirror of the public JSON model (`roal_core::model`, serde camelCase).
-// Timestamps are RFC 3339 UTC strings, sizes/counters are bytes, speeds are bytes per second.
+// Mirror of `roal_core::model`: RFC 3339 UTC timestamps, sizes in bytes, speeds in bytes/s.
 
 export interface Config {
-  /** kB/s (1 kB = 1000 bytes, as JOAL interprets it). */
+  /** kB/s, 1 kB = 1000 bytes (as JOAL). */
   minUploadRate: number;
-  /** kB/s (1 kB = 1000 bytes, as JOAL interprets it). */
+  /** kB/s, 1 kB = 1000 bytes (as JOAL). */
   maxUploadRate: number;
   simultaneousSeed: number;
   client: string;
   keepTorrentWithZeroLeechers: boolean;
   /** `-1` means unlimited. */
   uploadRatioTarget: number;
-  /** `null` or an `http://`, `https://` or `socks5://` URL. */
   proxy: string | null;
 }
 
@@ -34,7 +32,6 @@ export interface Torrent {
   name: string;
   size: number;
   active: boolean;
-  /** Paused by the user: never seeded until resumed. */
   paused: boolean;
   speed: number;
   uploaded: number;
@@ -47,19 +44,16 @@ export interface Torrent {
   consecutiveFailures: number;
 }
 
-/** What the tracker answered: its counts as sent (ROAL included), or the error. */
+/** Counts as the tracker sent them, ROAL included. */
 export type AnnounceOutcome =
   | { status: 'success'; interval: number; seeders: number; leechers: number }
   | { status: 'failure'; error: string };
 
-/** One exchange with a tracker, from a torrent's announce log. */
 export interface AnnounceRecord {
-  /** When the announce was sent. */
   at: string;
   event: AnnounceEvent;
-  /** Scheme, host and port only: never the path or query (private trackers put a passkey there). */
+  /** Scheme, host and port only: the path may hold a passkey. */
   tracker: string;
-  /** The upload reported (bytes, whole 16 KiB blocks). */
   uploaded: number;
   durationMs: number;
   outcome: AnnounceOutcome;
@@ -98,7 +92,6 @@ export type RoalEvent =
   | { type: 'stats'; globalSpeed: number; totalUploaded: number; torrents: TorrentStats[] }
   | { type: 'notice'; level: NoticeLevel; message: string };
 
-/** Everything the event stream can deliver: engine events plus a full (re-)sync. */
 export type StreamMessage = RoalEvent | { type: 'snapshot'; snapshot: Snapshot };
 
 export type ErrorCode =
@@ -110,10 +103,10 @@ export type ErrorCode =
   | 'payload_too_large'
   | 'too_many_requests'
   | 'internal'
-  // Client-side only: the request never got a well-formed answer.
+  // Client-side only.
   | 'network';
 
-/** Body of every HTTP error response: `{"error": {...}}`. */
+/** Inside `{"error": {...}}`. */
 export interface ApiErrorBody {
   code: ErrorCode | string;
   message: string;

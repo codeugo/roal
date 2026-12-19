@@ -1,5 +1,3 @@
-//! `config.json`: the user configuration, JOAL-compatible.
-
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -7,27 +5,24 @@ use serde::{Deserialize, Serialize};
 use crate::error::{Error, Result};
 use crate::url::ProxyUrl;
 
-/// The application configuration (`<data-dir>/config.json`).
-///
-/// Field names, types and validation rules mirror JOAL's `AppConfiguration`; `proxy` is a ROAL
-/// addition. Rates are in JOAL "kB/s" (1 kB = 1000 bytes).
+/// `config.json`, mirroring JOAL's `AppConfiguration` plus `proxy`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
-    /// Lower bound of the random global upload rate, in kB/s.
+    /// Lower bound of the random global upload rate, in kB/s (1 kB = 1000 bytes).
     pub min_upload_rate: u64,
     /// Upper bound of the random global upload rate, in kB/s.
     pub max_upload_rate: u64,
     /// Number of torrents seeded at the same time.
     pub simultaneous_seed: u32,
-    /// File name of the emulated client profile (e.g. `qbittorrent-5.0.0.client`).
+    /// File name of the emulated client profile.
     pub client: String,
-    /// Keep seeding torrents whose swarm has no leecher (or no other seeder).
+    /// Keep seeding torrents whose swarm has no leecher or no other seeder.
     pub keep_torrent_with_zero_leechers: bool,
     /// Archive a torrent once `uploaded >= ratio * size`; `-1` disables the limit.
     #[serde(default = "default_ratio")]
     pub upload_ratio_target: f64,
-    /// Optional outbound proxy: `http://`, `https://` or `socks5://`, with optional `user:pass@`.
+    /// Outbound `http://`, `https://` or `socks5://` proxy.
     #[serde(default)]
     pub proxy: Option<String>,
 }
@@ -50,7 +45,7 @@ impl Config {
         }
     }
 
-    /// Checks every validation rule (JOAL's, plus proxy URL syntax).
+    /// Checks JOAL's validation rules and the proxy URL.
     pub fn validate(&self) -> Result<()> {
         let invalid = |message: &str| Err(Error::InvalidConfig(message.to_owned()));
         if self.max_upload_rate < self.min_upload_rate {
@@ -76,12 +71,10 @@ impl Config {
         Ok(())
     }
 
-    /// The ratio target, if enabled.
     pub(crate) fn ratio_target(&self) -> Option<f64> {
         (self.upload_ratio_target >= 0.0).then_some(self.upload_ratio_target)
     }
 
-    /// The parsed proxy URL (only valid after [`Config::validate`]).
     pub(crate) fn proxy_url(&self) -> Result<Option<ProxyUrl>> {
         self.proxy
             .as_deref()
@@ -107,9 +100,7 @@ impl Config {
         Self::from_json(&json)
     }
 
-    /// Validates and atomically writes a configuration file (pretty-printed).
-    ///
-    /// Keys unknown to ROAL that are present in the existing file are preserved.
+    /// Validates and atomically writes a configuration file, keeping unknown keys.
     pub fn save(&self, path: &Path) -> Result<()> {
         self.validate()?;
         let lost = |error: &dyn std::fmt::Display| {
@@ -140,7 +131,6 @@ impl Config {
     }
 }
 
-/// Replaces `path` with `bytes` atomically, owner-only on Unix (see [`crate::files`]).
 pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
     crate::files::write_private_atomically(path, bytes)
         .map_err(|e| Error::io(format!("cannot write {}", path.display()), e))

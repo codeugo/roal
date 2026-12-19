@@ -1,11 +1,10 @@
-// List-view selection, as in native report views: click, Ctrl-click, Shift-click, keyboard
-// cursor moves with Shift / Ctrl, select all. Pure functions over an ordered list of ids.
+// Selection as in native list views (Ctrl / Shift clicks and keys).
 
 export interface Selection {
   selected: ReadonlySet<string>;
   /** Where Shift-ranges start. */
   anchor: string | null;
-  /** The focused row (keyboard cursor). */
+  /** Keyboard focus. */
   cursor: string | null;
 }
 
@@ -25,7 +24,6 @@ function range(order: readonly string[], from: string | null, to: string): strin
   return order.slice(Math.min(start, end), Math.max(start, end) + 1);
 }
 
-/** A click on row `id`. */
 export function clickRow(
   sel: Selection,
   order: readonly string[],
@@ -47,10 +45,7 @@ export function clickRow(
   return { selected: new Set([id]), anchor: id, cursor: id };
 }
 
-/**
- * Keyboard move of the cursor to `order[index]` (clamped): plain moves select the row, Shift
- * extends from the anchor, Ctrl only moves the focus.
- */
+/** Plain moves select the row, Shift extends from the anchor, Ctrl only moves the focus. */
 export function moveTo(
   sel: Selection,
   order: readonly string[],
@@ -64,7 +59,7 @@ export function moveTo(
   return clickRow(sel, order, id);
 }
 
-/** Ctrl+Space: toggles the row under the cursor. */
+/** Ctrl+Space. */
 export function toggleCursor(sel: Selection, order: readonly string[]): Selection {
   return sel.cursor !== null && order.includes(sel.cursor)
     ? clickRow(sel, order, sel.cursor, { toggle: true })
@@ -79,7 +74,7 @@ export function selectAll(sel: Selection, order: readonly string[]): Selection {
   };
 }
 
-/** Drops ids that are no longer listed (keeps the object when nothing changed). */
+/** Returns `sel` itself when nothing changed. */
 export function prune(sel: Selection, present: ReadonlySet<string>): Selection {
   let changed = false;
   const selected = new Set<string>();

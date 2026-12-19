@@ -1,5 +1,3 @@
-//! `.torrent` (metainfo) parsing: info hash, name, total size and tracker tiers.
-
 use std::collections::HashSet;
 
 use sha1::{Digest, Sha1};
@@ -10,10 +8,8 @@ use crate::types::InfoHash;
 /// Largest `.torrent` file accepted, in bytes.
 pub const MAX_TORRENT_FILE_SIZE: usize = 64 * 1024 * 1024;
 
-/// Tracker URLs kept per torrent (all tiers together); further ones are ignored.
 pub(crate) const MAX_TRACKERS: usize = 200;
 
-/// Longest tracker URL kept, in bytes; longer ones are ignored.
 pub(crate) const MAX_TRACKER_URL_LEN: usize = 2048;
 
 /// The parts of a `.torrent` file ROAL cares about.
@@ -91,12 +87,12 @@ impl Metainfo {
         })
     }
 
-    /// The v1 info hash (SHA-1 of the raw `info` dictionary).
+    /// The v1 info hash.
     pub fn info_hash(&self) -> InfoHash {
         self.info_hash
     }
 
-    /// Display name (`info.name.utf-8`, else `info.name`, lossily decoded).
+    /// Display name, lossily decoded.
     pub fn name(&self) -> &str {
         &self.name
     }
@@ -106,10 +102,7 @@ impl Metainfo {
         self.size
     }
 
-    /// Tracker URLs grouped in tiers (BEP 12), deduplicated, in file order.
-    ///
-    /// `announce-list` takes precedence over `announce` when present, as in BEP 12. At most
-    /// [`MAX_TRACKERS`] URLs are kept (the first ones), none longer than [`MAX_TRACKER_URL_LEN`].
+    /// Deduplicated BEP 12 tracker tiers, capped in count and URL length.
     pub fn trackers(&self) -> &[Vec<String>] {
         &self.trackers
     }
@@ -120,8 +113,7 @@ impl Metainfo {
     }
 }
 
-/// The bytes of a `.torrent` file together with their [`Metainfo`]: parse once, then hand both to
-/// [`EngineHandle::add_parsed_torrent`](crate::EngineHandle::add_parsed_torrent).
+/// The bytes of a `.torrent` file together with their [`Metainfo`].
 #[derive(Debug, Clone)]
 pub struct ParsedTorrent {
     bytes: Vec<u8>,
@@ -129,16 +121,13 @@ pub struct ParsedTorrent {
 }
 
 impl ParsedTorrent {
-    /// Parses and validates `bytes`.
-    ///
-    /// Parsing is CPU-bound (and a large torrent takes a while): on an async runtime, use
-    /// [`ParsedTorrent::parse_blocking_task`] or call it from `spawn_blocking`.
+    /// Parses and validates `bytes`; CPU-bound, so keep it off async workers.
     pub fn parse(bytes: Vec<u8>) -> Result<Self, MetainfoError> {
         let metainfo = Metainfo::from_bytes(&bytes)?;
         Ok(Self { bytes, metainfo })
     }
 
-    /// [`ParsedTorrent::parse`] on Tokio's blocking thread pool, off the async workers.
+    /// [`ParsedTorrent::parse`] on Tokio's blocking thread pool.
     pub async fn parse_blocking_task(bytes: Vec<u8>) -> crate::Result<Self> {
         tokio::task::spawn_blocking(move || Self::parse(bytes))
             .await
@@ -196,8 +185,7 @@ fn total_size(info: &Dict<'_>) -> Result<u64, MetainfoError> {
 
 fn trackers<'a>(root: &Dict<'a>) -> Vec<Vec<String>> {
     let mut seen: HashSet<&'a str> = HashSet::new();
-    // Real clients use a handful of trackers and ignore the rest of absurd lists: so does this,
-    // which also bounds the work of every later pass over the trackers.
+    // Capped like real clients do, which also bounds every later pass over the trackers.
     let mut tier = |urls: &[Value<'a>]| -> Vec<String> {
         urls.iter()
             .filter_map(Value::as_str)
@@ -220,7 +208,6 @@ fn trackers<'a>(root: &Dict<'a>) -> Vec<Vec<String>> {
         .map(|urls| tier(urls.as_list().unwrap_or_default()))
         .filter(|tier| !tier.is_empty())
         .collect();
-    // Without (usable) `announce-list`, `announce` is the one tier.
     if tiers.is_empty()
         && let Some(url) = root.get(b"announce")
     {
@@ -232,12 +219,11 @@ fn trackers<'a>(root: &Dict<'a>) -> Vec<Vec<String>> {
     tiers
 }
 
-/// Builders for synthetic `.torrent` files, used by tests across the crate.
 #[cfg(test)]
 pub(crate) mod testing {
     use crate::bencode::Value;
 
-    /// A single-file torrent with the given name, size and trackers (one tier per URL).
+    /// One tier per tracker URL.
     pub(crate) fn torrent_bytes(name: &str, size: i64, trackers: &[&str]) -> Vec<u8> {
         let piece_length: i64 = 16_384;
         let pieces = vec![0xab_u8; usize::try_from((size / piece_length + 1) * 20).unwrap()];
@@ -281,7 +267,6 @@ mod tests {
             ["http://a.example/announce", "udp://b.example:80"]
         );
 
-        // The info hash is the SHA-1 of the exact info bytes.
         let root = bencode::decode(&bytes).unwrap();
         let raw_info = root
             .as_dict()
@@ -297,7 +282,6 @@ mod tests {
 
     #[test]
     fn known_info_hash() {
-        // d4:infod6:lengthi1e4:name1:a12:piece lengthi1e6:pieces20:<20 x 'a'>ee
         let mut bytes = b"d4:infod6:lengthi1e4:name1:a12:piece lengthi1e6:pieces20:".to_vec();
         bytes.extend_from_slice(&[b'a'; 20]);
         bytes.extend_from_slice(b"ee");
@@ -392,7 +376,6 @@ mod tests {
         ));
     }
 
-    /// A torrent whose `announce-list` is `tiers`.
     fn with_tiers(tiers: &[Vec<String>]) -> Vec<u8> {
         let pieces = [0_u8; 20];
         let info = Value::dict(vec![
@@ -414,7 +397,6 @@ mod tests {
 
     #[test]
     fn huge_tracker_lists_are_capped_and_parsed_quickly() {
-        // Regression: deduplication used to scan every URL kept so far (20k URLs: seconds).
         let urls: Vec<String> = (0..20_000)
             .map(|i| format!("http://h{i}.example/announce"))
             .collect();
@@ -431,7 +413,6 @@ mod tests {
                 .eq(urls.iter().take(MAX_TRACKERS).map(String::as_str))
         );
 
-        // Many tiers: the cap applies across tiers, in order; overlong URLs are skipped.
         let long = format!("http://t.example/{}", "x".repeat(MAX_TRACKER_URL_LEN));
         let mut tiers = vec![vec![long, "http://first.example/".to_owned()]];
         tiers.extend(urls.iter().map(|u| vec![u.clone()]));

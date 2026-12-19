@@ -1,24 +1,17 @@
-//! Upload speed model: a random global budget split between torrents by swarm shape,
-//! wall-clock upload accounting, and the upload reported to trackers.
-
 use std::time::Duration;
 
 use rand::{Rng, RngExt};
 
 use crate::types::BytesPerSecond;
 
-/// The unit in which real clients upload: peers request pieces in blocks of 16 KiB.
 pub(crate) const BLOCK_SIZE: u64 = 16 * 1024;
 
-/// The `uploaded` value announced for `uploaded` bytes: whole blocks only (rounded down), as a
-/// real client only counts the blocks it sent. Monotonic: a larger upload never reports less.
+/// Whole blocks only, as a real client counts the blocks it sent.
 pub(crate) const fn reported_upload(uploaded: u64) -> u64 {
     uploaded - uploaded % BLOCK_SIZE
 }
 
-/// JOAL's `PeersAwareWeightCalculator`: favours swarms with many leechers relative to seeders.
-///
-/// `seeders` excludes ourselves. A swarm without other seeders, or without leechers, gets 0.
+/// JOAL's `PeersAwareWeightCalculator`; `seeders` excludes ourselves.
 pub(crate) fn weight(seeders: u32, leechers: u32) -> f64 {
     if seeders == 0 || leechers == 0 {
         return 0.0;
@@ -28,7 +21,6 @@ pub(crate) fn weight(seeders: u32, leechers: u32) -> f64 {
     ratio * 100.0 * ratio * leechers
 }
 
-/// A random global speed, uniform in `[min, max)` kB/s (`max` when both are equal), in bytes/s.
 pub(crate) fn random_global_speed(rng: &mut impl Rng, min_kb: u64, max_kb: u64) -> BytesPerSecond {
     let min = BytesPerSecond::from_kilobytes(min_kb);
     let max = BytesPerSecond::from_kilobytes(max_kb);
@@ -39,8 +31,6 @@ pub(crate) fn random_global_speed(rng: &mut impl Rng, min_kb: u64, max_kb: u64) 
     }
 }
 
-/// Splits `global` proportionally to `weights` (rounding down). All zero when no torrent has
-/// any weight.
 pub(crate) fn distribute(global: BytesPerSecond, weights: &[f64]) -> Vec<BytesPerSecond> {
     let total: f64 = weights.iter().filter(|w| w.is_finite() && **w > 0.0).sum();
     weights
@@ -61,12 +51,11 @@ pub(crate) fn distribute(global: BytesPerSecond, weights: &[f64]) -> Vec<BytesPe
         .collect()
 }
 
-/// Upload accumulated at a varying speed over wall-clock time, without drift: sub-byte remainders
-/// are carried between updates.
+/// Wall-clock upload that carries sub-byte remainders, so it never drifts.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct Meter {
     uploaded: u64,
-    /// Byte-nanoseconds not yet converted into whole bytes (always < 1e9).
+    /// Byte-nanoseconds, always < 1e9.
     remainder: u64,
 }
 
@@ -75,14 +64,12 @@ impl Meter {
         self.uploaded
     }
 
-    /// Adds `elapsed` at `speed`; returns the number of whole bytes added.
     pub(crate) fn advance(&mut self, speed: BytesPerSecond, elapsed: Duration) -> u64 {
         const NANOS: u128 = 1_000_000_000;
         let total = u128::from(speed.get())
             .saturating_mul(elapsed.as_nanos())
             .saturating_add(u128::from(self.remainder));
         let bytes = u64::try_from(total / NANOS).unwrap_or(u64::MAX);
-        // `total % NANOS` < 1e9 always fits in a u64.
         self.remainder = u64::try_from(total % NANOS).unwrap_or(0);
         self.uploaded = self.uploaded.saturating_add(bytes);
         bytes
@@ -99,7 +86,6 @@ mod tests {
         (a - b).abs() <= b.abs() * 1e-6 + 1e-9
     }
 
-    // Port of PeersAwareWeightCalculatorTest.
     #[test]
     fn weights_match_joal() {
         for (seeders, leechers, expected) in [
@@ -158,7 +144,6 @@ mod tests {
             distribute(BytesPerSecond(1000), &[]),
             Vec::<BytesPerSecond>::new()
         );
-        // Property: the sum never exceeds the budget.
         let mut rng = StdRng::seed_from_u64(7);
         for _ in 0..500 {
             let weights: Vec<f64> = (0..rng.random_range(1..20))
@@ -213,8 +198,6 @@ mod tests {
         ] {
             assert_eq!(reported_upload(uploaded), reported, "{uploaded}");
         }
-        // Property: a multiple of the block size, at most one block below the exact value, and
-        // monotonic along a growing upload.
         let mut rng = StdRng::seed_from_u64(16);
         let mut meter = Meter::default();
         let mut previous = 0;

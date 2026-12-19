@@ -1,52 +1,31 @@
-//! User-interface strings in English, Spanish, French, Russian and Simplified Chinese: the
-//! language chosen in the settings, else the OS locale's.
-//!
-//! A tiny in-crate dictionary: [`Strings`] has one field per fixed string, so a missing
-//! translation is a compile error; strings with values are methods matching on [`Lang`], and
-//! those with a count pick their form by the count's [`Plural`] category.
-//! The language is chosen once at startup ([`init`], with [`Lang::chosen_or_system`]) and read
-//! everywhere through [`tr`]; a new choice in the settings applies at the next start.
-//!
-//! Mnemonics (`&`) and accelerators (`\t…`) are part of menu labels, as wxWidgets expects; in
-//! Chinese the mnemonic is a Latin letter in brackets after the label (`文件(&F)`), as in the
-//! system's own menus.
+//! UI strings, one field per string so that a missing translation is a compile error.
 
 use std::sync::OnceLock;
 
-/// A supported UI language.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Lang {
-    /// English (the fallback).
     #[default]
     En,
-    /// Spanish.
     Es,
-    /// French.
     Fr,
-    /// Russian.
     Ru,
-    /// Chinese, in simplified characters.
+    /// Simplified characters.
     Zh,
 }
 
-/// The plural category of a count (CLDR): which form of a word goes with it.
+/// CLDR plural category.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Plural {
-    /// `1 torrent`; Russian `1 торрент`, `21 торрент`.
     One,
-    /// Russian `2 торрента`, `24 торрента`.
     Few,
-    /// Russian `5 торрентов`, `11 торрентов`.
     Many,
-    /// `0 torrents`, `2 torrents`; every count in Chinese.
     Other,
 }
 
 impl Lang {
-    /// Every language.
     pub(crate) const ALL: [Self; 5] = [Self::En, Self::Es, Self::Fr, Self::Ru, Self::Zh];
 
-    /// The ISO 639-1 code of the language.
+    /// ISO 639-1.
     pub(crate) const fn code(self) -> &'static str {
         match self {
             Self::En => "en",
@@ -57,12 +36,10 @@ impl Lang {
         }
     }
 
-    /// The language of a [`Lang::code`]; `None` for any other text.
     pub(crate) fn from_code(code: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|lang| lang.code() == code)
     }
 
-    /// The name of the language in itself, as the settings list it.
     pub(crate) const fn native_name(self) -> &'static str {
         match self {
             Self::En => "English",
@@ -73,9 +50,7 @@ impl Lang {
         }
     }
 
-    /// The language for a BCP 47 / POSIX locale name (`fr-FR`, `es_MX.UTF-8`, `zh-Hant-TW`,
-    /// `en-US`, `C`): the language of the locale when it is one of [`Lang::ALL`] (Chinese in
-    /// simplified characters for every `zh` locale), English otherwise.
+    /// A BCP 47 or POSIX locale (`es_MX.UTF-8`); English when unsupported.
     pub(crate) fn from_locale(locale: &str) -> Self {
         let language = locale
             .split(['-', '_', '.', '@'])
@@ -87,18 +62,14 @@ impl Lang {
             .unwrap_or_default()
     }
 
-    /// The UI language: `choice`, the one chosen in the settings, else the language of the OS
-    /// user session.
     pub(crate) fn chosen_or_system(choice: Option<Self>) -> Self {
         Self::resolve(choice, sys_locale::get_locale().as_deref())
     }
 
-    /// [`Lang::chosen_or_system`], `system_locale` being the locale of the OS user session.
     fn resolve(choice: Option<Self>, system_locale: Option<&str>) -> Self {
         choice.unwrap_or_else(|| system_locale.map_or(Self::En, Self::from_locale))
     }
 
-    /// The decimal separator used when formatting numbers.
     pub(crate) const fn decimal_separator(self) -> char {
         match self {
             Self::En | Self::Zh => '.',
@@ -106,8 +77,7 @@ impl Lang {
         }
     }
 
-    /// How whole numbers are grouped by thousands (CLDR): the separator, and the fewest digits
-    /// a grouped number has (Spanish leaves four-digit numbers whole: `1000`, `30.000`).
+    /// The separator, and the fewest digits a grouped number has (Spanish: `1000`, `30.000`).
     pub(crate) const fn digit_grouping(self) -> (char, usize) {
         match self {
             Self::En | Self::Zh => (',', 4),
@@ -118,8 +88,7 @@ impl Lang {
         }
     }
 
-    /// The plural category of `count`, by the language's cardinal rules (CLDR) for whole
-    /// numbers. The Spanish and French `many` (exact millions) is left to `other`.
+    /// The Spanish and French `many` (exact millions) is left to `other`.
     const fn plural(self, count: usize) -> Plural {
         match self {
             Self::En | Self::Es => {
@@ -149,22 +118,19 @@ impl Lang {
 
 static CURRENT: OnceLock<Lang> = OnceLock::new();
 
-/// Chooses the UI language (first call wins; later calls are ignored).
+/// First call wins; a new choice applies at the next start.
 pub(crate) fn init(lang: Lang) {
     let _ = CURRENT.set(lang);
 }
 
-/// The UI language ([`Lang::En`] until [`init`] is called).
 pub(crate) fn lang() -> Lang {
     CURRENT.get().copied().unwrap_or_default()
 }
 
-/// The strings of the UI language.
 pub(crate) fn tr() -> &'static Strings {
     strings(lang())
 }
 
-/// The strings of `lang`.
 pub(crate) const fn strings(lang: Lang) -> &'static Strings {
     match lang {
         Lang::En => &EN,
@@ -175,11 +141,10 @@ pub(crate) const fn strings(lang: Lang) -> &'static Strings {
     }
 }
 
-/// Every fixed UI string.
+/// Menu labels carry mnemonic and accelerator; a Chinese mnemonic is bracketed (`文件(&F)`).
 #[derive(Debug)]
 pub(crate) struct Strings {
     pub(crate) lang: Lang,
-    // Menus.
     pub(crate) menu_file: &'static str,
     pub(crate) menu_edit: &'static str,
     pub(crate) menu_help: &'static str,
@@ -196,7 +161,6 @@ pub(crate) struct Strings {
     pub(crate) menu_select_all: &'static str,
     pub(crate) menu_settings: &'static str,
     pub(crate) menu_about: &'static str,
-    // Toolbar.
     pub(crate) tool_start: &'static str,
     pub(crate) tool_stop: &'static str,
     pub(crate) tool_add: &'static str,
@@ -207,7 +171,6 @@ pub(crate) struct Strings {
     pub(crate) tip_add: &'static str,
     pub(crate) tip_remove: &'static str,
     pub(crate) tip_settings: &'static str,
-    // List.
     pub(crate) col_name: &'static str,
     pub(crate) col_status: &'static str,
     pub(crate) col_speed: &'static str,
@@ -217,13 +180,10 @@ pub(crate) struct Strings {
     pub(crate) status_queued: &'static str,
     pub(crate) status_paused: &'static str,
     pub(crate) status_stopped: &'static str,
-    // Status bar.
     pub(crate) not_seeding: &'static str,
-    // Tray.
     pub(crate) tray_show: &'static str,
     pub(crate) tray_hide: &'static str,
     pub(crate) tray_quitting: &'static str,
-    // Dialogs.
     pub(crate) add_dialog_title: &'static str,
     pub(crate) torrent_files: &'static str,
     pub(crate) remove_title: &'static str,
@@ -244,7 +204,6 @@ pub(crate) struct Strings {
     pub(crate) cannot_save_settings: &'static str,
     pub(crate) no_data_dir: &'static str,
     pub(crate) about_description: &'static str,
-    // Announce log dialog.
     pub(crate) log_col_time: &'static str,
     pub(crate) log_col_event: &'static str,
     pub(crate) log_col_tracker: &'static str,
@@ -254,7 +213,6 @@ pub(crate) struct Strings {
     pub(crate) event_stopped: &'static str,
     pub(crate) event_completed: &'static str,
     pub(crate) close: &'static str,
-    // Settings dialog.
     pub(crate) settings_title: &'static str,
     pub(crate) group_seeding: &'static str,
     pub(crate) group_network: &'static str,
@@ -287,7 +245,6 @@ pub(crate) struct Strings {
     pub(crate) ok: &'static str,
     pub(crate) cannot_add_several: &'static str,
     pub(crate) notice_title: &'static str,
-    // Reading .torrent files.
     pub(crate) err_not_torrent: &'static str,
     pub(crate) err_network_path: &'static str,
     pub(crate) err_not_found: &'static str,
@@ -297,7 +254,6 @@ pub(crate) struct Strings {
 }
 
 impl Strings {
-    /// `3 torrents` / `1 torrent`.
     pub(crate) fn torrent_count(&self, count: usize) -> String {
         match (self.lang, self.lang.plural(count)) {
             (Lang::En | Lang::Es | Lang::Fr, Plural::One) => format!("{count} torrent"),
@@ -309,7 +265,6 @@ impl Strings {
         }
     }
 
-    /// Status bar: upload this session.
     pub(crate) fn session_uploaded(&self, amount: &str) -> String {
         match self.lang {
             Lang::En => format!("Session: {amount}"),
@@ -320,13 +275,10 @@ impl Strings {
         }
     }
 
-    /// Status bar and tray tooltip: global upload speed.
     pub(crate) fn upload_speed(speed: &str) -> String {
         format!("↑ {speed}")
     }
 
-    /// Status bar: the emulated client, when a new client or proxy waits for the seeding to be
-    /// restarted.
     pub(crate) fn restart_required(&self, client: &str) -> String {
         match self.lang {
             Lang::En => format!("{client} (restart seeding to apply)"),
@@ -337,7 +289,6 @@ impl Strings {
         }
     }
 
-    /// Tray tooltip.
     pub(crate) fn tray_tooltip(&self, seeding: bool, speed: &str) -> String {
         match (self.lang, seeding) {
             (Lang::En, true) => format!("ROAL — seeding at {speed}"),
@@ -353,7 +304,6 @@ impl Strings {
         }
     }
 
-    /// Confirmation of a removal.
     pub(crate) fn remove_question(&self, names: &[&str]) -> String {
         match (self.lang, names) {
             (Lang::En, [one]) => {
@@ -394,7 +344,6 @@ impl Strings {
         }
     }
 
-    /// Title of the failure report of a file that could not be added.
     pub(crate) fn cannot_add(&self, file: &str) -> String {
         match self.lang {
             Lang::En => format!("Could not add {file}"),
@@ -405,7 +354,6 @@ impl Strings {
         }
     }
 
-    /// Data directory line (About box).
     pub(crate) fn data_dir_line(&self, dir: &str) -> String {
         match self.lang {
             Lang::En => format!("Data folder: {dir}"),
@@ -416,7 +364,6 @@ impl Strings {
         }
     }
 
-    /// Title of the announce log of a torrent.
     pub(crate) fn log_title(&self, name: &str) -> String {
         match self.lang {
             Lang::En => format!("Announce Log — {name}"),
@@ -427,8 +374,7 @@ impl Strings {
         }
     }
 
-    /// Announce log: what the tracker answered, and the round trip. Spanish and Russian name
-    /// the counts (`Сиды: 12`) rather than inflecting a noun after them.
+    /// Spanish and Russian name the counts (`Сиды: 12`) rather than inflect a noun after them.
     pub(crate) fn announce_success(
         &self,
         seeders: u32,
@@ -455,7 +401,6 @@ impl Strings {
         }
     }
 
-    /// Announce log: why the announce failed, and the round trip.
     pub(crate) fn announce_failure(&self, error: &str, duration: &str) -> String {
         match self.lang {
             Lang::En | Lang::Es | Lang::Fr | Lang::Ru => format!("{error} ({duration})"),
@@ -1092,7 +1037,6 @@ mod tests {
             if lang == Lang::En {
                 continue;
             }
-            // Spot checks: same accelerators, translated labels.
             for (a, b) in [
                 (en.menu_add, s.menu_add),
                 (en.menu_quit, s.menu_quit),
@@ -1158,7 +1102,6 @@ mod tests {
         }
     }
 
-    /// The mnemonic of a menu label: the character after its single `&`, lowercased.
     fn mnemonic(label: &str) -> Option<char> {
         let (_, after) = label.split_once('&')?;
         if after.contains('&') {
@@ -1174,8 +1117,7 @@ mod tests {
     fn mnemonics_are_unique_in_each_menu() {
         for lang in Lang::ALL {
             let s = strings(lang);
-            // The menu bar, its File, Edit and Help menus, the list's context menu and the
-            // tray menu (Start or Stop, never both, but they share it).
+            // Menu bar, File, Edit, Help, list context menu, tray menu.
             let menus: [&[&str]; 6] = [
                 &[s.menu_file, s.menu_edit, s.menu_help],
                 &[
@@ -1211,7 +1153,6 @@ mod tests {
                 assert_eq!(keys.len(), menu.len(), "{lang:?}: {menu:?}");
             }
             if lang == Lang::Zh {
-                // `文件(&F)`, `添加 Torrent(&A)…`: a Latin letter in brackets.
                 for label in [s.menu_file, s.menu_add, s.menu_settings, s.menu_about] {
                     let key = mnemonic(label).unwrap_or_default();
                     assert!(key.is_ascii_lowercase(), "{label}");

@@ -1,22 +1,16 @@
-//! The embedded web UI: static files with content types, validators, caching and gzip.
-
 use std::io::Read as _;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 
-/// One embedded file.
 #[derive(Debug)]
 pub(crate) struct Asset {
-    /// Path relative to the UI root, `/`-separated (`index.html`, `assets/index-abc123.js`).
     pub(crate) path: &'static str,
     pub(crate) content_type: &'static str,
-    /// Weak validator derived from the uncompressed content (shared by both encodings).
+    /// Weak, from the uncompressed content: shared by both encodings.
     pub(crate) etag: &'static str,
-    /// Whether `body` is gzip-compressed.
     pub(crate) gzipped: bool,
-    /// Fingerprinted file whose content never changes under this path.
     pub(crate) immutable: bool,
     pub(crate) body: &'static [u8],
 }
@@ -26,7 +20,6 @@ mod generated {
     include!(concat!(env!("OUT_DIR"), "/ui_assets.rs"));
 }
 
-/// Whether the real UI is embedded (as opposed to the build-time placeholder page).
 pub(crate) const EMBEDDED: bool = !cfg!(roal_ui_placeholder);
 
 fn find(path: &str) -> Option<&'static Asset> {
@@ -37,7 +30,6 @@ fn find(path: &str) -> Option<&'static Asset> {
         .map(|index| &assets[index])
 }
 
-/// Whether the client accepts gzip (`Accept-Encoding: gzip` without `q=0`).
 fn accepts_gzip(headers: &HeaderMap) -> bool {
     headers
         .get_all(header::ACCEPT_ENCODING)
@@ -57,7 +49,6 @@ fn accepts_gzip(headers: &HeaderMap) -> bool {
         })
 }
 
-/// Whether `If-None-Match` matches the (weak) validator.
 fn not_modified(headers: &HeaderMap, etag: &str) -> bool {
     fn bare(tag: &str) -> &str {
         let tag = tag.trim();
@@ -76,7 +67,6 @@ fn bare_not_found() -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
-/// Serves `uri` from the embedded files (`/` is `index.html`).
 pub(crate) fn serve(method: &Method, uri: &Uri, headers: &HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
@@ -111,7 +101,6 @@ pub(crate) fn serve(method: &Method, uri: &Uri, headers: &HeaderMap) -> Response
         match flate2::read::GzDecoder::new(asset.body).read_to_end(&mut raw) {
             Ok(_) => Response::new(Body::from(raw)),
             Err(error) => {
-                // Unreachable unless the build produced a corrupt blob.
                 tracing::error!(path = asset.path, %error, "cannot inflate embedded file");
                 return StatusCode::INTERNAL_SERVER_ERROR.into_response();
             }

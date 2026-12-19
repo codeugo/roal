@@ -80,7 +80,7 @@ describe('interpolate', () => {
 describe('nextFloor', () => {
   const prev = { base: 1000, speed: 100, sampledAt: T0, floor: 1000 };
   it('holds the shown value when the server is slightly behind', () => {
-    // Shown at T0+3s: 1300; server says 1250 → keep 1300 so the counter does not tick back.
+    // Shown at T0+3s: 1300.
     expect(nextFloor(prev, 1250, T0 + 3000)).toBe(1300);
   });
   it('takes the server value when it is ahead', () => {
@@ -141,7 +141,6 @@ describe('reduce', () => {
     const other = torrent({ infoHash: 'b'.repeat(40), name: 'debian.iso' });
     s = reduce(s, { type: 'torrentAdded', torrent: other }, T0 + 1);
     expect(s.torrents).toHaveLength(2);
-    // Replayed / duplicated add is treated as an update: no duplicate row.
     s = reduce(s, { type: 'torrentAdded', torrent: { ...other, seeders: 99 } }, T0 + 2);
     expect(s.torrents).toHaveLength(2);
     expect(s.torrents[1]!.seeders).toBe(99);
@@ -181,12 +180,10 @@ describe('reduce', () => {
   });
 
   it('shows what the torrents upload, not the unused part of the global budget', () => {
-    // A budget of 100 B/s but no torrent with a weight (e.g. no leechers): nothing is uploaded.
     let s = synced(snapshot({ globalSpeed: 100, torrents: [torrent({ speed: 0, leechers: 0 })] }));
     expect(uploadSpeed(s)).toBe(0);
     expect(totalUploadedAt(s, T0 + 5000)).toBe(0);
 
-    // Two torrents share the budget: the total is their sum; inactive torrents do not count.
     s = synced(
       snapshot({
         globalSpeed: 100,

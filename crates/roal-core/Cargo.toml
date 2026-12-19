@@ -12,7 +12,6 @@ build = "build.rs"
 workspace = true
 
 [dependencies]
-# The default data directory (`DataDir::default_location`), shared by the CLI and the desktop app.
 directories.workspace = true
 flate2.workspace = true
 httparse = "1.10.1"
@@ -22,7 +21,7 @@ regex-syntax = "0.8.12"
 serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.11.0"
-# IPv6-only UDP socket on the peer port (next to the IPv4 one); already in the tree via tokio.
+# IPv6-only UDP socket on the peer port; already in the tree via tokio.
 socket2 = "0.6.5"
 sys-locale.workspace = true
 thiserror.workspace = true

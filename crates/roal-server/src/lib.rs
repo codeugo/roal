@@ -1,51 +1,20 @@
-//! # roal-server
-//!
-//! The HTTP front-end of ROAL: a REST + WebSocket API over a [`roal_core::EngineHandle`],
-//! and the embedded web UI.
-//!
-//! ```no_run
-//! # async fn demo(engine: roal_core::EngineHandle) -> Result<(), Box<dyn std::error::Error>> {
-//! use roal_server::{SecretToken, Server, ServerConfig};
-//!
-//! let config = ServerConfig::new("127.0.0.1:8080".parse()?, SecretToken::generate()?);
-//! let server = Server::bind(config, engine).await?;
-//! println!("listening on {}", server.local_url());
-//! // ... later:
-//! server.shutdown().await;
-//! # Ok(()) }
-//! ```
-//!
-//! ## Routes
-//!
-//! Requests for a host name that is not allowed (see [`ServerConfig::allowed_hosts`]) get a bare
-//! 404.
+//! ROAL's HTTP front-end: REST + WebSocket API over the engine, and the embedded web UI.
 //!
 //! | Route | Auth | |
 //! |---|---|---|
-//! | `GET /…` | no | the web UI (unless [`ServerConfig::serve_ui`] is `false`) |
+//! | `GET /…` | no | web UI |
 //! | `GET /api/v1/health` | no | `{"status":"ok"}` |
 //! | `GET /api/v1/state` | bearer | `Snapshot` |
 //! | `POST /api/v1/seeding/start`, `/seeding/stop` | bearer | 204 |
 //! | `GET`, `PUT /api/v1/config` | bearer | `Config` |
-//! | `GET /api/v1/clients` | bearer | available profile names |
+//! | `GET /api/v1/clients` | bearer | profile names |
 //! | `GET /api/v1/torrents` | bearer | `[Torrent]` |
 //! | `POST /api/v1/torrents` | bearer | multipart `file` parts → 201 `[Torrent]` |
 //! | `DELETE /api/v1/torrents/{infoHash}` | bearer | 204 |
-//! | `GET /api/v1/events` | in-band | WebSocket event stream (see below) |
+//! | `GET /api/v1/events` | in-band | WebSocket event stream |
 //!
-//! Errors are `{"error":{"code":"...","message":"..."}}`; codes are those of
-//! [`roal_core::ErrorCode`] plus `unauthorized`, `too_many_requests` (429 with `Retry-After`:
-//! a wrong token from a client that sent too many of them; the right token is always accepted),
-//! `bad_request` and `forbidden` (cross-origin WebSocket).
-//!
-//! ## Event stream
-//!
-//! The client sends `{"type":"auth","token":"..."}` within 5 seconds; the server replies with
-//! `{"type":"snapshot","snapshot":{...}}`, then sends every engine `Event` as a JSON text frame.
-//! A rejected or missing auth frame closes the socket with code 4401 (4429 when the client's
-//! wrong tokens are being throttled: retry later). 1013 means every event-stream slot was taken
-//! while the client authenticated. A lagging client receives a fresh snapshot frame. The server
-//! pings every 20 seconds and closes with 1001 on shutdown.
+//! Event-stream close codes: 4401 bad or missing auth, 4429 throttled, 1013 no free slot,
+//! 1001 shutdown.
 
 mod auth;
 mod config;
@@ -59,13 +28,11 @@ pub use config::{AllowedHost, InvalidAllowedHost, InvalidToken, SecretToken, Ser
 pub use error::ServerError;
 pub use server::Server;
 
-/// Whether this build embeds the real web UI (`false`: a placeholder page explains how to build
-/// it, because `web/dist` was missing at compile time).
+/// Whether this build embeds the real web UI rather than a placeholder.
 pub const UI_EMBEDDED: bool = ui::EMBEDDED;
 
-/// Close code of the event stream when authentication fails.
+/// Event-stream close code for failed authentication.
 pub const CLOSE_UNAUTHORIZED: u16 = ws::CLOSE_UNAUTHORIZED;
 
-/// Close code of the event stream when the client's wrong tokens are being throttled (retry
-/// later; the right token is still accepted).
+/// Event-stream close code while the client's wrong tokens are throttled.
 pub const CLOSE_THROTTLED: u16 = ws::CLOSE_THROTTLED;

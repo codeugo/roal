@@ -1,5 +1,3 @@
-//! The engine actor: owns every piece of mutable state; nothing is shared behind locks.
-
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::PathBuf;
@@ -34,39 +32,30 @@ use crate::tracker::{AnnounceRequest, AnnounceResponse, Announcer, TrackerError}
 use crate::types::{BytesPerSecond, InfoHash, Timestamp};
 use crate::url::{Scheme, TrackerUrl};
 
-/// Longest interval honoured, whatever the tracker says.
 const MAX_ANNOUNCE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
-/// First retry delay after a failed announce of a torrent without known interval (doubled at each
-/// further failure). Torrents with a known interval retry after that interval (JOAL).
+/// Doubled per failure; torrents with a known interval retry after it (JOAL).
 const RETRY_BASE_DELAY: Duration = Duration::from_secs(5);
-/// Longest retry delay after failures.
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(60 * 60);
-/// Failed announces in a row after which a torrent is archived (JOAL: 5).
+/// JOAL: 5.
 const MAX_CONSECUTIVE_FAILURES: u32 = 5;
-/// Announces in flight at the same time.
 const MAX_CONCURRENT_ANNOUNCES: usize = 16;
-/// Deadline for the `stopped` announces sent when seeding stops.
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
-/// Period after which a new random global speed is drawn (JOAL: 20 minutes).
+/// JOAL: 20 minutes.
 const SPEED_REFRESH_INTERVAL: Duration = Duration::from_secs(20 * 60);
 /// How long an invalid `.torrent` must stay unchanged before it is archived.
 const INVALID_TORRENT_GRACE: Duration = Duration::from_secs(2);
-/// External address refresh period (JOAL: 90 minutes for `{ip}`; `{ipv6}` follows it too).
+/// JOAL: 90 minutes.
 const IP_REFRESH: Duration = Duration::from_secs(90 * 60);
-/// Delay used to coalesce bursts of file system notifications.
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
-/// The result of one announce.
 type Outcome = Result<AnnounceResponse, TrackerError>;
 
-/// Messages from tasks spawned by the actor.
 enum Internal {
     Announced {
         meta: AnnounceMeta,
         result: Outcome,
         exchange: Exchange,
     },
-    /// The task `id` of a torrent's lane ended (see [`Lane`]).
     LaneIdle {
         info_hash: InfoHash,
         id: u64,
@@ -86,30 +75,22 @@ enum Internal {
 /// Identifies what an announce result belongs to, so stale results are ignored.
 #[derive(Debug, Clone, Copy)]
 struct AnnounceMeta {
-    /// The activation of the torrent that sent it: activation ids are never reused, so a result
-    /// of an earlier activation, or of an earlier session, never matches.
+    /// Activation ids are never reused, so results of earlier activations never match.
     activation: u64,
     info_hash: InfoHash,
     event: AnnounceEvent,
     tracker: usize,
-    /// The exact upload of the tracker session when the announce was sent (the request reports
-    /// it in whole blocks, see [`bandwidth::reported_upload`]).
+    /// Exact; the request reports it in whole blocks.
     uploaded: u64,
 }
 
-/// How an announce went on the wire, for the announce log.
 struct Exchange {
-    /// When it was sent.
     at: Timestamp,
-    /// [`TrackerUrl::origin`] of the tracker.
     tracker: String,
-    /// The `uploaded` value of the request.
     uploaded: u64,
-    /// Round trip.
     elapsed: Duration,
 }
 
-/// Sends an announce, timing it.
 async fn exchange(announcer: &dyn Announcer, request: AnnounceRequest) -> (Outcome, Exchange) {
     let tracker = request.url.origin();
     let uploaded = request.uploaded;
@@ -125,28 +106,20 @@ async fn exchange(announcer: &dyn Announcer, request: AnnounceRequest) -> (Outco
     (result, exchange)
 }
 
-/// The latest announce task of a torrent.
-///
-/// Announces of one torrent are serialised: every task first waits for the previous one of its
-/// lane, so a `stopped` never races an earlier `started` or regular announce (if it landed last,
-/// the tracker would keep us registered), and a new `started` never races an earlier `stopped`.
+/// Serialises a torrent's announces, so a `stopped` never races a `started` and vice versa.
 struct Lane {
     id: u64,
-    /// Resolves when the task ends: with the outcome of its announce for an announce task; closed
-    /// without a value for a `stopped` task, or if the task was cancelled.
+    /// Closed without a value for a `stopped` task or a cancelled one.
     done: oneshot::Receiver<Outcome>,
     abort: AbortHandle,
-    /// `(event, tracker index)` of the announce the task sends; `None` for a `stopped` task.
+    /// `None` for a `stopped` task.
     announce: Option<(AnnounceEvent, usize)>,
 }
 
-/// The `stopped` announce(s) of a torrent leaving the swarm, queued behind its previous task.
 struct StopJob {
     previous: Option<Lane>,
-    /// To the tracker that acknowledged our `started`.
     acknowledged: Option<(AnnounceRequest, AnnounceMeta)>,
-    /// To the tracker of a `started` still in flight: sent unless that `started` turns out to
-    /// have certainly not registered us.
+    /// For a `started` in flight: sent unless it certainly did not register us.
     unconfirmed: Option<(AnnounceRequest, AnnounceMeta)>,
 }
 
@@ -155,8 +128,6 @@ impl StopJob {
         self.acknowledged.is_none() && self.unconfirmed.is_none()
     }
 
-    /// Waits for the previous task of the lane (at most `wait`, then cancels it), then sends the
-    /// `stopped` announces; their results are reported as [`Internal::Announced`].
     async fn run(
         self,
         announcer: Arc<dyn Announcer>,
@@ -170,7 +141,7 @@ impl StopJob {
             None | Some(Ok(_)) => true,
             Some(Err(error)) => error.may_have_reached(),
         });
-        // The semaphore is never closed, so acquiring only fails if it were.
+        // The semaphore is never closed.
         let _permit = match semaphore {
             Some(semaphore) => semaphore.acquire_owned().await.ok(),
             None => None,
@@ -186,8 +157,7 @@ impl StopJob {
     }
 }
 
-/// Waits for the previous task of a lane, at most `limit` (then cancels it). Returns the outcome
-/// of its announce; `None` if it was cancelled or was a `stopped` task.
+/// Cancels the task past `limit`; `None` if cancelled or a `stopped` task.
 async fn wait_previous(previous: Option<Lane>, limit: Option<Duration>) -> Option<Outcome> {
     let mut lane = previous?;
     let finished = match limit {
@@ -203,32 +173,29 @@ async fn wait_previous(previous: Option<Lane>, limit: Option<Duration>) -> Optio
     }
 }
 
-/// Per-torrent state of the current seeding session.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct SeedState {
     active: bool,
-    /// Unique id of the activation (0 = never activated).
+    /// 0: never activated.
     activation: u64,
     meter: Meter,
-    /// Exact upload at the last successful announce (what the ratio target is checked against).
+    /// Exact upload at the last successful announce, for the ratio target.
     reported: u64,
     speed: BytesPerSecond,
     seeders: Option<u32>,
     leechers: Option<u32>,
     interval: Option<u32>,
     last_announce: Option<LastAnnounce>,
-    /// When the next announce is due; `None` while one is in flight (or when inactive).
+    /// `None` while an announce is in flight, or when inactive.
     next_announce: Option<Instant>,
     failures: u32,
-    /// Index into `Entry::trackers` of the tracker in use.
+    /// Index into `Entry::trackers`.
     tracker: usize,
-    /// The tracker that acknowledged our `started` announce.
+    /// The tracker that acknowledged our `started`.
     started_on: Option<usize>,
 }
 
 impl SeedState {
-    /// The tracker reported no other seeder or no leecher (JOAL removes such torrents unless
-    /// `keepTorrentWithZeroLeechers`).
     fn starved(&self) -> bool {
         self.seeders == Some(0) || self.leechers == Some(0)
     }
@@ -237,16 +204,14 @@ impl SeedState {
 struct Entry {
     path: PathBuf,
     meta: Metainfo,
-    /// Every parseable tracker URL of the torrent, tiers flattened, deduplicated.
     all_trackers: Vec<TrackerUrl>,
-    /// Trackers usable by the current session (UDP is skipped behind a proxy).
+    /// Without UDP behind a proxy.
     trackers: Vec<TrackerUrl>,
-    /// Insertion sequence number (see scans).
+    /// Insertion order: a scan ignores entries newer than itself.
     seq: u64,
-    /// Paused by the user: never picked for seeding (kept in `state.json`).
     paused: bool,
     s: SeedState,
-    /// The last announces, oldest first (in memory only).
+    /// Oldest first.
     log: VecDeque<AnnounceRecord>,
 }
 
@@ -335,9 +300,7 @@ struct Session {
     next_stats: Instant,
     next_speed_refresh: Instant,
     next_ip_refresh: Option<Instant>,
-    /// The profile uses `{ip}` and discovery is enabled.
     discover_ipv4: bool,
-    /// The profile uses `{ipv6}`, discovery is enabled and no proxy is used.
     discover_ipv6: bool,
     ipv4: Option<Ipv4Addr>,
     ipv6: Option<Ipv6Addr>,
@@ -350,9 +313,8 @@ struct PendingStop {
 }
 
 struct ScanState {
-    /// `None` while a scan runs (the cache is inside the scan task).
+    /// `None` while a scan runs.
     cache: Option<ScanCache>,
-    /// A rescan was requested while one was running.
     pending: bool,
     debounce_at: Option<Instant>,
     next_periodic: Instant,
@@ -364,23 +326,17 @@ pub(crate) struct Actor {
     env: HeaderEnvironment,
     factory: AnnouncerFactory,
     local_ipv6: fn() -> Option<Ipv6Addr>,
-    /// Exclusive ownership of the data directory, released when the engine has stopped.
     lock: Option<InstanceLock>,
-    /// UDP sockets on the peer port, shared by every session.
     udp: Option<Arc<Endpoint>>,
-    /// The latest announce task of each torrent (see [`Lane`]).
     lanes: HashMap<InfoHash, Lane>,
     lane_ids: u64,
     events: broadcast::Sender<Event>,
     internal: mpsc::UnboundedSender<Internal>,
     config: Config,
-    /// `state.json` as loaded at startup; its paused set follows the torrents (see
-    /// [`Actor::save_state`]).
     state: State,
     available_clients: Vec<String>,
     torrents: BTreeMap<InfoHash, Entry>,
-    /// Removed torrents whose file could not be archived or deleted: scans leave them out for as
-    /// long as the file is there, or they would come back, and announce, at every scan.
+    /// Removed torrents whose file stays: scans skip them, or they would come back.
     left_behind: HashSet<InfoHash>,
     session: Option<Session>,
     stopping: Option<PendingStop>,
@@ -395,7 +351,6 @@ pub(crate) struct Actor {
     last_total_uploaded: u64,
     scan: ScanState,
     clients_rescan_at: Option<Instant>,
-    /// When to re-read `config.json` after it changed on disk (debounced).
     config_reload_at: Option<Instant>,
     accept_task: JoinHandle<()>,
     _watcher: Option<Watcher>,
@@ -503,8 +458,7 @@ impl Actor {
         Ok(())
     }
 
-    /// Fills the list from the startup scan. Pauses of torrents that left the directory while no
-    /// engine ran are forgotten.
+    /// Also forgets pauses of torrents that left the directory meanwhile.
     fn load(&mut self, outcome: ScanOutcome) {
         for (name, reason) in &outcome.archived_invalid {
             tracing::warn!(file = %Escaped(name), reason = %Escaped(reason), "invalid torrent archived");
@@ -542,7 +496,6 @@ impl Actor {
                     if let Some(command) = command {
                         self.on_command(command);
                     } else {
-                        // Every handle is gone: shut down gracefully.
                         commands_open = false;
                         self.begin_shutdown();
                     }
@@ -552,8 +505,7 @@ impl Actor {
             }
             self.on_timers(Instant::now());
         }
-        // Free the port and the data directory before reporting the shutdown, so that a new
-        // engine can use them as soon as `shutdown` returns.
+        // Released before answering, so a new engine can start once `shutdown` returns.
         self.accept_task.abort();
         let _ = (&mut self.accept_task).await;
         if let Some(udp) = self.udp.take() {
@@ -579,10 +531,6 @@ impl Actor {
         }
         self.emit(Event::Notice { level, message });
     }
-
-    // -----------------------------------------------------------------------------------------
-    // Commands
-    // -----------------------------------------------------------------------------------------
 
     fn on_command(&mut self, command: Command) {
         match command {
@@ -687,7 +635,7 @@ impl Actor {
         if self.shutting_down {
             return Err(Error::EngineStopped);
         }
-        // Like JOAL, a start picks up manual edits of config.json.
+        // Like JOAL, a start picks up manual edits.
         if self.data_dir.config_file().exists() {
             let config = self.data_dir.load_config()?;
             if config != self.config {
@@ -734,11 +682,10 @@ impl Actor {
             session.discover_ipv4 = session.profile.query.uses(Placeholder::Ip);
             session.discover_ipv6 = session.profile.query.uses(Placeholder::Ipv6) && !proxied;
             if session.discover_ipv6 {
-                // A local route lookup: cheap, and needed by the very first announces.
+                // Cheap, and needed by the very first announces.
                 session.ipv6 = (self.local_ipv6)();
             }
             if session.discover_ipv4 {
-                // Through the network: in the background, right away.
                 session.next_ip_refresh = Some(now);
             } else if session.discover_ipv6 {
                 session.next_ip_refresh = Some(now + IP_REFRESH);
@@ -766,8 +713,6 @@ impl Actor {
         Ok(())
     }
 
-    /// Ends the session: every active torrent sends its `stopped`, and the stop completes once
-    /// every task of the lanes has ended, or at [`STOP_TIMEOUT`].
     fn begin_stop(&mut self) {
         let now = Instant::now();
         let active: Vec<InfoHash> = self
@@ -783,8 +728,7 @@ impl Actor {
             return;
         };
         self.last_total_uploaded = session.total_uploaded;
-        // Besides the `stopped` just queued, those of torrents paused or removed a moment ago may
-        // still be on their way: the stop waits for every lane.
+        // Every lane: `stopped` of torrents paused or removed a moment ago may still be in flight.
         let mut lanes: Vec<Lane> = self.lanes.drain().map(|(_, lane)| lane).collect();
         tracing::info!(
             torrents = lanes.len(),
@@ -845,7 +789,7 @@ impl Actor {
         }
     }
 
-    /// Ends the run loop; shutdown waiters are answered once resources are released.
+    /// Waiters are answered by `run`, once resources are released.
     fn finish_shutdown(&mut self) {
         self.finished = true;
     }
@@ -857,7 +801,6 @@ impl Actor {
         Ok(self.config.clone())
     }
 
-    /// What `update_config` accepts: a valid configuration whose client profile loads.
     fn check_config(&self, config: &Config) -> Result<()> {
         config.validate()?;
         self.data_dir
@@ -866,10 +809,7 @@ impl Actor {
         Ok(())
     }
 
-    /// Re-reads `config.json` after it changed on disk (another front-end such as
-    /// `roal config set`, or a manual edit) and applies it like `update_config`, without
-    /// writing it back. Our own writes read back unchanged and change nothing. An invalid file is
-    /// reported and ignored: the running configuration stays (and is what a later save writes).
+    /// Applies `config.json` changed on disk; an invalid file is reported and ignored.
     fn reload_config(&mut self) {
         let path = self.data_dir.config_file();
         if !path.exists() {
@@ -895,7 +835,7 @@ impl Actor {
         }
     }
 
-    /// Makes `config` (already checked) the current configuration and applies it to the session.
+    /// `config` must already be checked.
     #[allow(clippy::float_cmp)] // whether the ratio target setting changed: exact on purpose
     fn apply_config(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
@@ -968,7 +908,6 @@ impl Actor {
             .ok_or_else(|| Error::NotFound(format!("torrent {hash}")))
     }
 
-    /// Adds a torrent to the list (not activated) and announces it.
     fn insert(&mut self, path: PathBuf, metainfo: Metainfo) {
         self.seq += 1;
         let hash = metainfo.info_hash();
@@ -984,9 +923,7 @@ impl Actor {
         self.emit(Event::TorrentAdded { torrent });
     }
 
-    /// Removes a torrent from the list. Unless the reason is `TooManyFailures`, an active torrent
-    /// sends a one-shot `stopped`. The file of a torrent the user removed is deleted; the engine
-    /// archives the ones it removes itself.
+    /// No `stopped` after `TooManyFailures`; user removals delete the file, others archive it.
     fn remove(&mut self, hash: InfoHash, reason: RemovalReason, now: Instant) -> Result<()> {
         let Some(entry) = self.torrents.remove(&hash) else {
             return Ok(());
@@ -1042,10 +979,6 @@ impl Actor {
         }
     }
 
-    /// Pauses or resumes a torrent (idempotent). Pausing an active torrent sends its `stopped`
-    /// and gives its slot to another torrent; a paused torrent stays in the list but is never
-    /// picked for seeding, so nothing removes it but the user (or its file disappearing).
-    /// Resuming makes it a candidate again: it takes a free slot at once, or waits for one.
     fn set_paused(&mut self, hash: InfoHash, paused: bool) -> Result<()> {
         let now = Instant::now();
         let Some(entry) = self.torrents.get_mut(&hash) else {
@@ -1071,8 +1004,6 @@ impl Actor {
         Ok(())
     }
 
-    /// Writes `state.json` with the paused torrents of the list. A failure is reported; the
-    /// pauses still hold until the engine stops.
     fn save_state(&mut self) {
         self.state.paused = self
             .torrents
@@ -1088,11 +1019,6 @@ impl Actor {
         }
     }
 
-    // -----------------------------------------------------------------------------------------
-    // Seeding
-    // -----------------------------------------------------------------------------------------
-
-    /// Activates random inactive torrents (not paused) until `simultaneousSeed` are active.
     fn fill_slots(&mut self, now: Instant) {
         if self.session.is_none() {
             return;
@@ -1125,7 +1051,7 @@ impl Actor {
         }
     }
 
-    /// Deactivates the slowest (then most recently activated) torrents above `simultaneousSeed`.
+    /// Slowest first, then most recently activated.
     fn deactivate_excess(&mut self, now: Instant) {
         let limit = self.config.simultaneous_seed as usize;
         let mut active: Vec<(BytesPerSecond, u64, InfoHash)> = self
@@ -1144,9 +1070,6 @@ impl Actor {
         }
     }
 
-    /// Takes an active torrent out of the session (its slot is free once this returns): it
-    /// sends its `stopped` and stays in the list, inactive. `seeding_stops`: see
-    /// [`Actor::spawn_stop_job`].
     fn deactivate(&mut self, hash: InfoHash, now: Instant, seeding_stops: bool) {
         let (Some(session), Some(entry)) = (self.session.as_mut(), self.torrents.get_mut(&hash))
         else {
@@ -1170,11 +1093,7 @@ impl Actor {
         self.spawn_stop_job(hash, job, seeding_stops);
     }
 
-    /// Runs the `stopped` announce(s) of a torrent leaving the session, as the new last task of
-    /// its lane. They wait for the announce in flight up to [`STOP_TIMEOUT`], then for a slot
-    /// among the concurrent announces. When the whole session stops (`seeding_stops`), the
-    /// `stopped` of every torrent must fit in that deadline: the announce in flight gets half of
-    /// it, and they are all sent at once.
+    /// When seeding stops, every `stopped` must fit in `STOP_TIMEOUT`: half the wait, no semaphore.
     fn spawn_stop_job(&mut self, info_hash: InfoHash, job: StopJob, seeding_stops: bool) {
         if job.is_empty() {
             if let Some(previous) = job.previous {
@@ -1212,9 +1131,7 @@ impl Actor {
         );
     }
 
-    /// Adds the upload since the last accrual to every active torrent. The run loop calls it
-    /// before handling each message and the timers, so that whatever they change (speeds, the
-    /// active set, the session) applies from that moment on.
+    /// Called before every change, so the change applies from that moment on.
     fn accrue(&mut self, now: Instant) {
         let Some(session) = self.session.as_mut() else {
             return;
@@ -1243,7 +1160,6 @@ impl Actor {
         self.recompute_speeds();
     }
 
-    /// Splits the global speed between active torrents by swarm weight; emits `stats`.
     fn recompute_speeds(&mut self) {
         let Some(session) = &self.session else {
             return;
@@ -1292,8 +1208,7 @@ impl Actor {
         else {
             return;
         };
-        // Only torrents with a tracker are activated, and the tracker index stays below their
-        // count (the list only changes at the start of a session, before any activation).
+        // In bounds: trackers only change at session start, before any activation.
         let tracker = entry.s.tracker;
         let event = if entry.s.started_on == Some(tracker) {
             AnnounceEvent::None
@@ -1335,7 +1250,7 @@ impl Actor {
             // If a `stopped` of an earlier activation is still being sent, let it land first.
             wait_previous(previous, None).await;
             let (result, exchange) = {
-                // The semaphore is never closed, so acquiring only fails if it were.
+                // The semaphore is never closed.
                 let _permit = semaphore.acquire_owned().await.ok();
                 exchange(announcer.as_ref(), request).await
             };
@@ -1361,9 +1276,6 @@ impl Actor {
         );
     }
 
-    /// Adds an announce to the log of its torrent, if still in the list (the oldest beyond
-    /// [`ANNOUNCE_LOG_LEN`] is dropped), and traces a success (failures are traced with their
-    /// consequences).
     fn log_announce(&mut self, meta: &AnnounceMeta, result: &Outcome, exchange: Exchange) {
         let Some(entry) = self.torrents.get_mut(&meta.info_hash) else {
             return;
@@ -1412,7 +1324,6 @@ impl Actor {
             error: result.as_ref().err().map(ToString::to_string),
         };
         if meta.event == AnnounceEvent::Stopped {
-            // Session over (or torrent deactivated): only record the outcome.
             if let Some(entry) = self.torrents.get_mut(&meta.info_hash)
                 && !entry.s.active
                 && entry.s.activation == meta.activation
@@ -1486,10 +1397,6 @@ impl Actor {
             }
         }
     }
-
-    // -----------------------------------------------------------------------------------------
-    // Timers, scans, internal messages
-    // -----------------------------------------------------------------------------------------
 
     fn next_wake(&self) -> Instant {
         let mut wake = Instant::now() + Duration::from_secs(3600);
@@ -1570,7 +1477,6 @@ impl Actor {
         }
     }
 
-    /// Refreshes the addresses for `{ipv6}` (local lookup) and `{ip}` (in the background).
     fn refresh_addresses(&mut self, now: Instant) {
         let Some(session) = self.session.as_mut() else {
             return;
@@ -1727,8 +1633,6 @@ fn client_info(session: &Session) -> ClientInfo {
     }
 }
 
-/// The wait before the next announce for a tracker interval of `seconds`: at least `min` (the
-/// engine's lower bound), at most [`MAX_ANNOUNCE_INTERVAL`] unless `min` is longer.
 fn announce_interval(seconds: u32, min: Duration) -> Duration {
     Duration::from_secs(u64::from(seconds)).clamp(min, MAX_ANNOUNCE_INTERVAL.max(min))
 }
@@ -1738,10 +1642,7 @@ fn ratio_reached(uploaded: u64, size: u64, target: f64) -> bool {
     uploaded as f64 >= target * size as f64
 }
 
-/// The `stopped` announce(s) of an active torrent leaving the swarm, queued behind `previous`
-/// (its lane's last task): to the tracker that acknowledged `started`, and to the tracker of a
-/// `started` still in flight, which may register us after all. Empty when no tracker can know
-/// about us.
+/// Also targets the tracker of a `started` in flight, which may register us after all.
 fn prepare_stop(
     session: &mut Session,
     entry: &Entry,
@@ -1802,8 +1703,6 @@ fn prepare_stop(
     job
 }
 
-/// Watches the torrents and clients directories and `config.json`; `None` (periodic rescans
-/// only, no live configuration reload) if the platform refuses.
 fn start_watcher(data_dir: &DataDir, tx: mpsc::UnboundedSender<DirChange>) -> Option<Watcher> {
     match Watcher::start(data_dir, tx) {
         Ok(watcher) => Some(watcher),

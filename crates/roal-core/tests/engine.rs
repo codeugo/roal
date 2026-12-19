@@ -1,5 +1,4 @@
-//! End-to-end engine test through the public API, against in-process mock HTTP and UDP
-//! trackers on localhost (real time, short intervals). No external network access.
+//! End-to-end engine tests against in-process mock HTTP and UDP trackers.
 
 // Test code: a panic is the failure report, and the scenario reads best as one function.
 #![allow(clippy::unwrap_used, clippy::too_many_lines)]
@@ -15,9 +14,9 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
 use tokio::sync::broadcast;
 
-/// What a mock tracker saw: (tracker kind, event, uploaded, info hash).
+/// `(tracker kind, event, uploaded, info hash)`.
 type Log = Arc<Mutex<Vec<(&'static str, AnnounceEvent, u64, InfoHash)>>>;
-/// UDP announces: (peer port in the announce, source port of the datagram).
+/// `(peer port in the announce, source port of the datagram)`.
 type Ports = Arc<Mutex<Vec<(u16, u16)>>>;
 
 fn torrent(name: &str, size: u64, announce: &str) -> Vec<u8> {
@@ -202,7 +201,6 @@ async fn full_engine_against_mock_trackers() {
             locale: "en-US".into(),
         }),
         ip_discovery: false,
-        // The default: a random port free for TCP and UDP, saved in state.json.
         listen_port: None,
         min_announce_interval: Duration::from_secs(1),
         stats_interval: Duration::from_millis(200),
@@ -214,7 +212,6 @@ async fn full_engine_against_mock_trackers() {
     let engine = EngineHandle::spawn(data.clone(), options).await.unwrap();
     let mut events = engine.subscribe();
 
-    // Start: both torrents announce `started`, then share the global speed evenly.
     engine.start().await.unwrap();
     wait_for(&mut events, "seedingStarted", |e| {
         matches!(e, Event::SeedingStarted { .. })
@@ -236,7 +233,6 @@ async fn full_engine_against_mock_trackers() {
     assert_eq!(count(&log, "http", AnnounceEvent::Started), 1);
     assert_eq!(count(&log, "udp", AnnounceEvent::Started), 1);
 
-    // Regular announces report a growing upload.
     wait_for(&mut events, "regular announces", |_| {
         count(&log, "http", AnnounceEvent::None) >= 1
             && count(&log, "udp", AnnounceEvent::None) >= 1
@@ -259,7 +255,6 @@ async fn full_engine_against_mock_trackers() {
     assert_eq!((http_view.seeders, http_view.leechers), (Some(4), Some(3)));
     assert_eq!(http_view.tracker.as_deref(), Some("127.0.0.1"));
 
-    // Each torrent's announce log, newest first: what the tracker answered, as it counted.
     for (hash, origin) in [
         (http_hash, format!("http://127.0.0.1:{http}")),
         (udp_hash, format!("udp://127.0.0.1:{udp}")),
@@ -281,7 +276,6 @@ async fn full_engine_against_mock_trackers() {
         }
     }
 
-    // The watcher picks up a new file, which takes the free slot...
     let dropped = torrent(
         "dropped-in",
         5000,
@@ -299,14 +293,12 @@ async fn full_engine_against_mock_trackers() {
         matches!(e, Event::TorrentUpdated { torrent } if torrent.info_hash == dropped_hash && torrent.last_announce.as_ref().is_some_and(|a| a.ok))
     })
     .await;
-    // ...and notices its deletion (a `stopped` is sent).
     std::fs::remove_file(data.torrents_dir().join("dropped-in.torrent")).unwrap();
     wait_for(&mut events, "torrentRemoved fileRemoved", |e| {
         matches!(e, Event::TorrentRemoved { info_hash, reason: RemovalReason::FileRemoved, .. } if *info_hash == dropped_hash)
     })
     .await;
 
-    // Ratio target: applied live from the reported upload; files are archived after `stopped`.
     let mut config = engine.snapshot().await.unwrap().config;
     config.upload_ratio_target = 0.01;
     engine.update_config(config).await.unwrap();
@@ -332,7 +324,6 @@ async fn full_engine_against_mock_trackers() {
     assert!(data.archive_dir().join("over-http.torrent").exists());
     assert!(data.archive_dir().join("over-udp.torrent").exists());
 
-    // Bring one back and stop: `stopped` is sent before seedingStopped.
     let back = engine
         .add_torrent("back.torrent", http_torrent.clone())
         .await
@@ -342,7 +333,7 @@ async fn full_engine_against_mock_trackers() {
         matches!(e, Event::TorrentUpdated { torrent } if torrent.info_hash == http_hash && torrent.last_announce.as_ref().is_some_and(|a| a.ok && a.event == AnnounceEvent::Started))
     })
     .await;
-    // Removals send their `stopped` in the background: one for `dropped-in`, one for the ratio.
+    // Background `stopped` from the removals: `dropped-in` and the ratio.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while count(&log, "http", AnnounceEvent::Stopped) < 2 {
         assert!(
@@ -366,12 +357,11 @@ async fn full_engine_against_mock_trackers() {
 
     engine.shutdown().await.unwrap();
 
-    // Every announce, over HTTP and UDP and whatever its event, reported whole 16 KiB blocks.
     let reported: Vec<u64> = log.lock().unwrap().iter().map(|(_, _, u, _)| *u).collect();
     assert!(reported.iter().all(|u| u % 16_384 == 0), "{reported:?}");
     assert!(reported.iter().any(|u| *u > 0), "{reported:?}");
 
-    // UDP announces left from the peer port they report, which was saved for the next runs.
+    // UDP announces leave from the peer port they report, saved in `state.json`.
     let state: serde_json::Value =
         serde_json::from_slice(&std::fs::read(data.state_file()).unwrap()).unwrap();
     let saved = u16::try_from(state["peerPort"].as_u64().unwrap()).unwrap();
@@ -383,8 +373,6 @@ async fn full_engine_against_mock_trackers() {
     );
 }
 
-/// `config.json` written by another process (`roal config set` while the desktop app runs, a
-/// manual edit) is applied live; an invalid one is reported and ignored.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn config_changed_on_disk_is_applied_live() {
     let dir = tempfile::tempdir().unwrap();
@@ -399,7 +387,6 @@ async fn config_changed_on_disk_is_applied_live() {
     let mut events = engine.subscribe();
     let initial = engine.snapshot().await.unwrap().config;
 
-    // Another writer changes the rates.
     let mut edited = initial.clone();
     edited.min_upload_rate = 77;
     edited.max_upload_rate = 99;
@@ -412,7 +399,6 @@ async fn config_changed_on_disk_is_applied_live() {
     .await;
     assert_eq!(engine.snapshot().await.unwrap().config, edited);
 
-    // An invalid file is reported, not applied, and not overwritten.
     std::fs::write(
         data.config_file(),
         r#"{"minUploadRate": 50, "maxUploadRate": 10}"#,
@@ -426,7 +412,7 @@ async fn config_changed_on_disk_is_applied_live() {
     .await;
     assert_eq!(engine.snapshot().await.unwrap().config, edited);
 
-    // The engine's own saves read back unchanged: no spurious configChanged.
+    // The engine's own save must not echo back as a second `configChanged`.
     let mut ours = edited.clone();
     ours.simultaneous_seed = 2;
     engine.update_config(ours.clone()).await.unwrap();

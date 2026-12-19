@@ -1,6 +1,3 @@
-//! What every command needs: the data directory, output painters, and how to reach the running
-//! instance.
-
 use std::path::PathBuf;
 
 use anyhow::Context as _;
@@ -13,13 +10,10 @@ use crate::error::Failure;
 use crate::instance;
 use crate::output::Painter;
 
-/// Shared command context.
 #[derive(Debug)]
 pub(crate) struct Ctx {
     pub(crate) data_dir: DataDir,
-    /// Colors for stdout.
     pub(crate) out: Painter,
-    /// Colors for stderr.
     pub(crate) err: Painter,
 }
 
@@ -39,12 +33,7 @@ impl Ctx {
         })
     }
 
-    /// The running instance if there is one, else `None` (work on the data directory).
-    ///
-    /// With `--url`, the remote instance is always used. Otherwise the data directory's lock is
-    /// checked before anything else: an `instance.json` whose engine is gone (a crash) is stale,
-    /// and is removed without contacting the URL it names, where another program may listen now
-    /// and would receive the token. The token is only sent once `/health` answered (without it).
+    /// Checks the lock first: a stale `instance.json` URL may now belong to another program.
     pub(crate) async fn instance(
         &self,
         connect: &ConnectArgs,
@@ -109,8 +98,6 @@ impl Ctx {
         }
     }
 
-    /// The running instance; fails with exit status 3 when there is none, or when the engine on
-    /// the data directory has no control endpoint (the desktop app).
     pub(crate) async fn require_instance(
         &self,
         connect: &ConnectArgs,
@@ -136,9 +123,7 @@ impl Ctx {
         .into())
     }
 
-    /// Whether an engine without control endpoint (the desktop app, `roal run --no-control`)
-    /// runs on the data directory. Meaningful once [`Ctx::instance`] returned `None`: file
-    /// commands then change files that engine watches.
+    /// Meaningful only once [`Ctx::instance`] returned `None`.
     pub(crate) fn engine_without_control(&self) -> bool {
         instance::is_running(&self.data_dir)
     }

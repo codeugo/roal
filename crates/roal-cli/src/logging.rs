@@ -1,5 +1,3 @@
-//! `tracing` setup: stderr, text or JSON, level from `-v`/`-q` or `ROAL_LOG`.
-
 use tracing::level_filters::LevelFilter;
 use tracing_subscriber::filter::Targets;
 use tracing_subscriber::layer::SubscriberExt as _;
@@ -7,14 +5,10 @@ use tracing_subscriber::util::SubscriberInitExt as _;
 
 use crate::cli::LogFormat;
 
-/// Crates whose logs follow the verbosity flags; dependencies are capped at `warn` unless
-/// `ROAL_LOG` says otherwise.
+/// Follow the verbosity flags; dependencies are capped at `warn`.
 const OUR_CRATES: [&str; 3] = ["roal", "roal_core", "roal_server"];
 
-/// Installs the global subscriber.
-///
-/// `default_level` applies without `-v`/`-q` (info for `run`, warnings for one-shot commands).
-/// `ROAL_LOG` (e.g. `debug`, `roal_core=trace,info`) replaces the computed filter.
+/// `ROAL_LOG` replaces the computed filter.
 pub(crate) fn init(
     format: LogFormat,
     verbose: u8,
@@ -54,7 +48,6 @@ pub(crate) fn init(
             .with(base.json().flatten_event(true).with_current_span(false))
             .init(),
         (LogFormat::Text, true) => registry.with(base.with_ansi(color)).init(),
-        // One-shot commands: no timestamps, the message is what matters.
         (LogFormat::Text, false) => registry.with(base.with_ansi(color).without_time()).init(),
     }
 }

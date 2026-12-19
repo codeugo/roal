@@ -1,5 +1,3 @@
-//! Engine tests with a scripted in-memory tracker and paused (virtual) time.
-
 use std::net::Ipv6Addr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU16, Ordering};
@@ -19,12 +17,10 @@ type Script =
 type Delay = dyn Fn(&AnnounceRequest) -> Duration + Send + Sync;
 
 struct FakeTracker {
-    /// Requests in the order they were sent.
     log: Mutex<Vec<AnnounceRequest>>,
-    /// `(event, info hash)` in the order the tracker processed them (after their delay).
+    /// In the order processed, after their delay.
     landed: Arc<Mutex<Vec<(AnnounceEvent, InfoHash)>>>,
     script: Box<Script>,
-    /// How long the tracker takes to process a request.
     delay: Box<Delay>,
 }
 
@@ -114,7 +110,6 @@ fn no_ipv6() -> Option<Ipv6Addr> {
     None
 }
 
-/// Test-specific engine setup.
 struct Setup {
     options: EngineOptions,
     delay: Box<Delay>,
@@ -202,7 +197,6 @@ impl Harness {
         }
     }
 
-    /// Shuts the engine down, then starts a new one on the same data directory and tracker.
     async fn restart(&mut self) {
         self.handle.clone().shutdown().await.unwrap();
         self.handle = EngineHandle::spawn_with(
@@ -237,7 +231,7 @@ impl Harness {
     }
 }
 
-/// Lets spawned tasks run; virtual time advances only as far as needed.
+/// Lets spawned tasks run under paused time.
 async fn settle() {
     tokio::time::sleep(Duration::from_millis(1)).await;
 }
@@ -274,7 +268,7 @@ async fn seeding_lifecycle_with_wall_clock_accounting() {
     assert!(before.torrents.iter().all(|t| !t.active && t.uploaded == 0));
 
     h.handle.start().await.unwrap();
-    h.handle.start().await.unwrap(); // idempotent
+    h.handle.start().await.unwrap();
     settle().await;
     let snapshot = h.handle.snapshot().await.unwrap();
     assert!(snapshot.seeding);
@@ -294,15 +288,12 @@ async fn seeding_lifecycle_with_wall_clock_accounting() {
         let last = t.last_announce.as_ref().unwrap();
         assert_eq!((last.event, last.ok), (AnnounceEvent::Started, true));
         assert!(t.next_announce_at.is_some());
-        // Same swarm shape: the global speed is split evenly.
         assert_eq!(t.speed.get(), global / 2);
     }
     let events = h.drain();
     assert!(matches!(events.first(), Some(Event::SeedingStarted { .. })));
     assert!(events.iter().any(|e| matches!(e, Event::Stats { .. })));
 
-    // Regular announces after the interval report speed * elapsed (the interval is shorter than
-    // the 20 min speed refresh), in whole 16 KiB blocks.
     tokio::time::sleep(Duration::from_secs(1000)).await;
     settle().await;
     for t in &active {
@@ -322,8 +313,6 @@ async fn seeding_lifecycle_with_wall_clock_accounting() {
     assert_eq!(snapshot.total_uploaded, total);
     assert!(total >= (global / 2) * 2 * 1000);
 
-    // Stop: `stopped` announces carry the final upload (in whole blocks; the list shows it
-    // exactly), then seedingStopped.
     h.handle.stop().await.unwrap();
     let after = h.handle.snapshot().await.unwrap();
     assert!(!after.seeding);
@@ -347,7 +336,7 @@ async fn seeding_lifecycle_with_wall_clock_accounting() {
     let events = h.drain();
     assert!(matches!(events.last(), Some(Event::SeedingStopped)));
     let count = h.tracker.requests().len();
-    h.handle.stop().await.unwrap(); // idempotent
+    h.handle.stop().await.unwrap();
     assert_eq!(h.tracker.requests().len(), count);
     h.handle.clone().shutdown().await.unwrap();
     assert!(matches!(
@@ -381,7 +370,6 @@ async fn ratio_target_archives_and_replaces() {
         .find(|t| t.active)
         .unwrap();
     assert_eq!(first.speed, BytesPerSecond(100_000));
-    // 60 s at 100 kB/s = 6 MB reported, way above 0.5 * 1 MB.
     tokio::time::sleep(Duration::from_secs(60)).await;
     settle().await;
     let events = h.drain();
@@ -446,7 +434,6 @@ async fn swarm_without_leechers_is_dropped_unless_kept() {
     assert!(torrent.active);
     assert_eq!(torrent.speed, BytesPerSecond::ZERO, "no leecher, no upload");
 
-    // Turning the option off applies immediately.
     let mut config = kept.handle.snapshot().await.unwrap().config;
     config.keep_torrent_with_zero_leechers = false;
     kept.handle.update_config(config).await.unwrap();
@@ -466,7 +453,7 @@ async fn torrent_that_cannot_be_archived_stays_out() {
     )
     .await;
     let hash = h.hashes[0];
-    // A file where the archive directory should be: nothing can be moved there.
+    // A file in place of the archive directory: nothing can be moved there.
     std::fs::remove_dir(h.data.archive_dir()).unwrap();
     std::fs::write(h.data.archive_dir(), b"").unwrap();
     h.handle.start().await.unwrap();
@@ -475,14 +462,11 @@ async fn torrent_that_cannot_be_archived_stays_out() {
     let file = h.data.torrents_dir().join("stuck.torrent");
     assert!(file.exists());
 
-    // The scans that still find the file do not bring it back (it used to announce `started`
-    // then `stopped` at every scan).
     tokio::time::sleep(Duration::from_secs(95)).await;
     settle().await;
     assert!(h.torrent(hash).await.is_none());
     assert_eq!(h.tracker.sent(hash), [Started, Stopped]);
 
-    // Once the file has gone, the torrent can be added again.
     let bytes = std::fs::read(&file).unwrap();
     std::fs::remove_file(&file).unwrap();
     tokio::time::sleep(Duration::from_secs(30)).await;
@@ -520,7 +504,6 @@ async fn failing_trackers_rotate_back_off_and_give_up() {
     settle().await;
     let requests = h.tracker.requests();
     assert_eq!(requests.len(), 5);
-    // Every attempt is a `started` (no tracker acknowledged us), alternating trackers.
     assert!(requests.iter().all(|r| r.event == AnnounceEvent::Started));
     let hosts: Vec<String> = requests.iter().map(|r| r.url.host().to_string()).collect();
     assert_eq!(
@@ -533,7 +516,6 @@ async fn failing_trackers_rotate_back_off_and_give_up() {
             "down.test"
         ]
     );
-    // Exponential backoff: 0, 5, 15, 35, 75 s.
     assert_eq!(times, [0, 5, 15, 35, 75]);
     let events = h.drain();
     assert_eq!(
@@ -608,7 +590,6 @@ async fn live_config_changes() {
     assert!(snapshot.restart_required);
     assert_eq!(snapshot.client.unwrap().file, "qbittorrent-5.0.0.client");
 
-    // Invalid configurations are rejected and change nothing.
     let mut bad = config.clone();
     bad.client = "nope.client".into();
     assert_eq!(
@@ -623,7 +604,6 @@ async fn live_config_changes() {
     );
     assert_eq!(h.handle.snapshot().await.unwrap().config, config);
 
-    // Restarting applies the new client.
     h.handle.stop().await.unwrap();
     h.handle.start().await.unwrap();
     settle().await;
@@ -709,10 +689,6 @@ async fn add_and_remove_torrents() {
     assert_eq!(missing.code(), crate::ErrorCode::NotFound);
 }
 
-// ---------------------------------------------------------------------------------------------
-// Pausing a torrent
-// ---------------------------------------------------------------------------------------------
-
 fn paused_in_state(data: &DataDir) -> Vec<InfoHash> {
     State::load(&data.state_file()).paused.into_iter().collect()
 }
@@ -743,7 +719,6 @@ async fn pausing_frees_the_slot_and_survives_restarts() {
     let queued = *h.hashes.iter().find(|x| !before.contains(x)).unwrap();
     assert_eq!(h.tracker.sent(queued), Vec::new());
 
-    // The paused torrent leaves the swarm; the queued one takes its slot.
     h.handle.pause_torrent(paused).await.unwrap();
     settle().await;
     assert_eq!(h.tracker.sent(paused), [Started, Stopped]);
@@ -758,7 +733,6 @@ async fn pausing_frees_the_slot_and_survives_restarts() {
     assert_eq!(now_active, expected);
     assert_eq!(paused_in_state(&h.data), [paused]);
 
-    // Idempotent; unknown torrents are reported.
     let count = h.tracker.requests().len();
     h.handle.pause_torrent(paused).await.unwrap();
     settle().await;
@@ -771,7 +745,6 @@ async fn pausing_frees_the_slot_and_survives_restarts() {
         assert_eq!(result.unwrap_err().code(), crate::ErrorCode::NotFound);
     }
 
-    // Stopping and starting seeding keep the pause; so does a restart of the engine.
     h.handle.stop().await.unwrap();
     h.handle.start().await.unwrap();
     settle().await;
@@ -790,7 +763,6 @@ async fn pausing_frees_the_slot_and_survives_restarts() {
     assert_eq!(active(&h.handle.snapshot().await.unwrap()).len(), 2);
     assert_eq!(h.tracker.sent(paused), [Started, Stopped]);
 
-    // Resumed while every slot is taken: queued, then picked when a slot frees up.
     h.handle.resume_torrent(paused).await.unwrap();
     settle().await;
     let torrent = h.torrent(paused).await.unwrap();
@@ -801,7 +773,6 @@ async fn pausing_frees_the_slot_and_survives_restarts() {
     assert!(h.torrent(paused).await.unwrap().active);
     assert_eq!(h.tracker.sent(paused), [Started, Stopped, Started]);
 
-    // A paused torrent that leaves the list leaves state.json too.
     assert_eq!(paused_in_state(&h.data), [kept]);
     h.handle.remove_torrent(kept).await.unwrap();
     assert_eq!(paused_in_state(&h.data), Vec::new());
@@ -819,12 +790,11 @@ async fn paused_torrents_are_never_removed_by_the_engine() {
     let hash = h.hashes[0];
     h.handle.start().await.unwrap();
     settle().await;
-    // Paused while its `started` is in flight: the answer (no leechers) lands afterwards.
+    // Paused while its `started` (no leechers) is in flight.
     h.handle.pause_torrent(hash).await.unwrap();
     tokio::time::sleep(Duration::from_secs(6)).await;
     settle().await;
     assert_eq!(h.tracker.landed(hash), [Started, Stopped]);
-    // Rules applied to the whole list when the configuration changes skip it too.
     let mut config = h.handle.snapshot().await.unwrap().config;
     config.upload_ratio_target = 0.0;
     h.handle.update_config(config).await.unwrap();
@@ -834,10 +804,6 @@ async fn paused_torrents_are_never_removed_by_the_engine() {
     assert!(torrent.paused && !torrent.active);
     assert!(h.data.torrents_dir().join("lonely.torrent").exists());
 }
-
-// ---------------------------------------------------------------------------------------------
-// Announce log
-// ---------------------------------------------------------------------------------------------
 
 #[tokio::test(start_paused = true)]
 async fn announce_log_records_each_exchange_without_secrets() {
@@ -860,7 +826,6 @@ async fn announce_log_records_each_exchange_without_secrets() {
     settle().await;
     h.handle.stop().await.unwrap();
 
-    // Newest first, each with the value the request reported.
     let log = h.handle.announce_log(hash).await.unwrap();
     let events: Vec<AnnounceEvent> = log.iter().map(|r| r.event).collect();
     assert_eq!(events, [Stopped, Regular, Started]);
@@ -885,7 +850,6 @@ async fn announce_log_records_each_exchange_without_secrets() {
             error: "tracker error: unregistered torrent".into()
         }
     );
-    // The tracker without its path and query, where private trackers put the passkey.
     assert!(log.iter().all(|r| r.tracker == "https://t.example:8443"));
     let json = serde_json::to_string(&log).unwrap();
     assert!(
@@ -893,7 +857,6 @@ async fn announce_log_records_each_exchange_without_secrets() {
         "{json}"
     );
 
-    // Unknown torrents are reported; the log leaves with its torrent.
     let unknown = InfoHash::new([0x42; 20]);
     let missing = h.handle.announce_log(unknown).await.unwrap_err();
     assert_eq!(missing.code(), crate::ErrorCode::NotFound);
@@ -921,7 +884,6 @@ async fn announce_log_keeps_the_last_fifty() {
     assert!(sent.len() > ANNOUNCE_LOG_LEN, "{}", sent.len());
     let log = h.handle.announce_log(hash).await.unwrap();
     assert_eq!(log.len(), ANNOUNCE_LOG_LEN);
-    // The oldest ones (the `started` among them) were dropped.
     let kept: Vec<(AnnounceEvent, u64)> = log.iter().rev().map(|r| (r.event, r.uploaded)).collect();
     assert_eq!(kept, sent[sent.len() - ANNOUNCE_LOG_LEN..]);
 }
@@ -945,7 +907,6 @@ async fn stop_is_bounded_by_the_deadline() {
     let start = tokio::time::Instant::now();
     h.handle.stop().await.unwrap();
     assert_eq!(start.elapsed().as_secs(), 10);
-    // A start requested right after works.
     h.handle.start().await.unwrap();
     assert!(h.handle.snapshot().await.unwrap().seeding);
 }
@@ -968,10 +929,6 @@ async fn torrent_without_acknowledged_start_sends_no_stopped() {
             .all(|r| r.event == AnnounceEvent::Started)
     );
 }
-
-// ---------------------------------------------------------------------------------------------
-// Per-torrent ordering of announces (a `stopped` never races an earlier announce)
-// ---------------------------------------------------------------------------------------------
 
 fn delay_for(event: AnnounceEvent, seconds: u64) -> Box<Delay> {
     Box::new(move |r: &AnnounceRequest| {
@@ -996,7 +953,6 @@ async fn removal_waits_for_the_started_in_flight_then_sends_stopped() {
     h.handle.start().await.unwrap();
     settle().await;
     assert_eq!(h.tracker.sent(hash), [Started]);
-    // Removed while its `started` is in flight (it used to get no `stopped` at all).
     h.handle.remove_torrent(hash).await.unwrap();
     tokio::time::sleep(Duration::from_secs(4)).await;
     assert_eq!(h.tracker.sent(hash), [Started], "the stopped waits");
@@ -1023,7 +979,7 @@ async fn stop_lands_after_a_regular_announce_in_flight() {
     assert_eq!(h.tracker.sent(hash), [Started, Regular]);
     let start = tokio::time::Instant::now();
     h.handle.stop().await.unwrap();
-    // The regular announce lands 3 s after it was sent, just before `stop` was called.
+    // The regular announce in flight lands 3 s after it was sent.
     let waited = start.elapsed();
     assert!(
         waited > Duration::from_secs(2) && waited <= Duration::from_secs(3),
@@ -1054,8 +1010,7 @@ async fn unanswered_started_is_cancelled_at_half_the_deadline_and_still_stopped(
     settle().await;
     let start = tokio::time::Instant::now();
     h.handle.stop().await.unwrap();
-    // STOP_TIMEOUT is 10 s: 5 s for the announce in flight, then the `stopped` (it may have
-    // registered us).
+    // Half of `STOP_TIMEOUT` for the announce in flight, then the `stopped`.
     assert_eq!(start.elapsed().as_secs(), 5);
     assert_eq!(h.tracker.sent(hash), [Started, Stopped]);
 }
@@ -1110,10 +1065,6 @@ async fn readded_torrent_starts_after_its_previous_stopped_landed() {
     assert_eq!(torrent.last_announce.unwrap().event, Started);
 }
 
-// ---------------------------------------------------------------------------------------------
-// External addresses
-// ---------------------------------------------------------------------------------------------
-
 static IPV6_LOOKUPS: AtomicU16 = AtomicU16::new(0);
 
 #[tokio::test(start_paused = true)]
@@ -1129,13 +1080,11 @@ async fn shutdown_waits_for_the_stopped_of_a_torrent_paused_just_before() {
     h.handle.start().await.unwrap();
     settle().await;
     h.handle.pause_torrent(hash).await.unwrap();
-    // No torrent is active any more: the shutdown used to return at once, cutting the
-    // `stopped` short.
     h.handle.clone().shutdown().await.unwrap();
     assert_eq!(h.tracker.landed(hash), [Started, Stopped]);
 }
 
-/// A new address at every lookup: `2001:4860::<lookup number>`.
+/// `2001:4860::<lookup number>`.
 #[allow(clippy::unnecessary_wraps)] // the signature of `Backend::local_ipv6`
 fn changing_ipv6() -> Option<Ipv6Addr> {
     let n = IPV6_LOOKUPS.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1167,10 +1116,6 @@ async fn ipv6_is_refreshed_on_the_ip_timer() {
         .collect();
     assert_eq!(addresses, [Some(1), Some(1), Some(1), Some(2)]);
 }
-
-// ---------------------------------------------------------------------------------------------
-// Data directory ownership and the persistent peer port (real time, real sockets)
-// ---------------------------------------------------------------------------------------------
 
 async fn bare_engine(data: &DataDir, listen_port: Option<u16>) -> Result<EngineHandle> {
     let tracker = Arc::new(FakeTracker {
@@ -1208,7 +1153,6 @@ async fn one_engine_per_data_directory() {
     let second = bare_engine(&data, Some(0)).await.unwrap_err();
     assert_eq!(second.code(), crate::ErrorCode::Conflict);
     assert!(second.to_string().contains("already running"), "{second}");
-    // The engine that was refused did not stop the first one.
     assert!(!first.snapshot().await.unwrap().seeding);
 
     first.shutdown().await.unwrap();
@@ -1217,7 +1161,6 @@ async fn one_engine_per_data_directory() {
         "released before shutdown returns"
     );
 
-    // Dropping every handle shuts the engine down, which releases the directory too.
     drop(bare_engine(&data, Some(0)).await.unwrap());
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     while data.is_locked().unwrap() {
@@ -1247,7 +1190,6 @@ async fn peer_port_is_kept_across_restarts() {
     assert!(std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).is_err());
     engine.shutdown().await.unwrap();
 
-    // Taken by another program: a new port is chosen, and saved.
     let squatter = std::net::TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)).unwrap();
     let engine = bare_engine(&data, None).await.unwrap();
     let new_port = saved_port(&data).unwrap();
@@ -1255,7 +1197,6 @@ async fn peer_port_is_kept_across_restarts() {
     engine.shutdown().await.unwrap();
     drop(squatter);
 
-    // An explicit port wins and is not saved.
     let engine = bare_engine(&data, Some(0)).await.unwrap();
     assert_eq!(saved_port(&data), Some(new_port));
     engine.shutdown().await.unwrap();

@@ -36,17 +36,7 @@ embed-resource = "3.0.12"
 [target.'cfg(target_os = "linux")'.dependencies]
 zbus = { version = "6.6.0", default-features = false, features = ["tokio"] }
 
-# Installers, built from an existing release binary (build it first):
-#   cargo build --release --locked -p roal-desktop
-#   cargo packager --release -p roal-desktop -f deb,appimage    # Linux
-#   cargo generate-rpm -p crates/roal-desktop                   # Linux (.rpm)
-# Windows, without the Visual C++ runtime DLLs (as the release workflow does):
-#   $env:CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS = "-C target-feature=+crt-static"
-#   cargo build --release --locked -p roal-desktop --target x86_64-pc-windows-msvc
-#   cargo packager --release -p roal-desktop --target x86_64-pc-windows-msvc -f nsis,wix
-# macOS: build both architectures, `lipo` them into target/universal-apple-darwin/release, then
-#   cargo packager --release -p roal-desktop --target universal-apple-darwin -f app,dmg
-# Output: target/packages (cargo-packager), target/[<triple>/]generate-rpm (RPM).
+# Installers are packaged from an already built release binary; see .github/workflows/release.yml.
 [package.metadata.packager]
 product-name = "ROAL"
 identifier = "app.roal.desktop"
@@ -67,12 +57,11 @@ file-associations = [
 installer-mode = "currentUser"
 installer-icon = "icons/icon.ico"
 languages = ["English", "French"]
-# Offered (unticked) by the uninstaller: logs and instance state, not the data directory (shared
-# with the `roal` CLI).
+# Not the data directory: it is shared with the `roal` CLI.
 appdata-paths = ["$LOCALAPPDATA/$IDENTIFIER"]
 
 [package.metadata.packager.wix]
-# One MSI (one per language otherwise); the NSIS installer is bilingual.
+# One MSI instead of one per language.
 languages = ["en-US"]
 fragment-paths = ["windows/torrent-association.wxs"]
 component-refs = ["TorrentAssociation"]
@@ -84,8 +73,7 @@ minimum-system-version = "11.0"
 package-name = "roal-desktop"
 section = "net"
 desktop-template = "linux/roal-desktop.desktop"
-# Runtime libraries of the binary built on Ubuntu 24.04 (GTK 3 wxWidgets, statically linked);
-# the alternatives keep the package installable on Debian 12 / Ubuntu 22.04.
+# Built on Ubuntu 24.04; the alternatives keep it installable on Debian 12 / Ubuntu 22.04.
 depends = [
   "libgtk-3-0t64 | libgtk-3-0",
   "libayatana-appindicator3-1",
@@ -103,7 +91,7 @@ depends = [
 ]
 
 [package.metadata.packager.appimage]
-# Bundles GTK's runtime data (pixbuf loaders, settings, immodules) with the libraries.
+# Bundles GTK's runtime data (pixbuf loaders, immodules).
 linuxdeploy-plugins = { gtk = "https://raw.githubusercontent.com/linuxdeploy/linuxdeploy-plugin-gtk/master/linuxdeploy-plugin-gtk.sh" }
 
 [package.metadata.generate-rpm]

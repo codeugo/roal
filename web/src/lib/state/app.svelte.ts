@@ -14,13 +14,11 @@ import { initialState, reduce, type UiState } from './reducer';
 
 export type Phase = 'init' | 'auth' | 'app';
 
-/** An error shown in the message area under the toolbar until dismissed. */
 export interface Message {
   id: number;
   text: string;
 }
 
-/** How long a transient notice stays in the status bar. */
 const NOTICE_MS = 8000;
 
 function readToken(): string | null {
@@ -40,7 +38,7 @@ function writeToken(token: string | null): void {
   }
 }
 
-/** `#token=...` in the URL fragment, stripped from the address bar. */
+/** Also strips `#token=` from the address bar. */
 function takeTokenFromHash(): string | null {
   const hash = window.location.hash.replace(/^#/, '');
   if (!hash) return null;
@@ -65,7 +63,7 @@ class AppStore {
   kind = $state<TransportKind | null>(null);
   connection = $state<ConnectionStatus>({ state: 'connecting' });
   ui = $state.raw<UiState>(initialState());
-  /** Shared 1 Hz clock driving the interpolated counters and countdowns. */
+  /** Shared 1 Hz clock. */
   now = $state(Date.now());
   busy = $state<'starting' | 'stopping' | null>(null);
   authMessage = $state<{ key: MessageKey; detail?: string } | null>(null);
@@ -129,14 +127,12 @@ class AppStore {
     }
   }
 
-  /** Shows `text` in the status bar for a few seconds. */
   flash(text: string): void {
     clearTimeout(this.#noticeTimer);
     this.notice = text;
     this.#noticeTimer = setTimeout(() => (this.notice = null), NOTICE_MS);
   }
 
-  /** Adds an error to the message area (kept until dismissed). */
   error(text: string): void {
     this.messages = [...this.messages, { id: this.#nextMessage++, text }].slice(-20);
   }
@@ -145,7 +141,6 @@ class AppStore {
     this.messages = id === undefined ? [] : this.messages.filter((m) => m.id !== id);
   }
 
-  /** Validates a token against the server, then stores it and goes live. */
   async signIn(token: string): Promise<{ key: MessageKey; detail?: string } | null> {
     const transport = this.#transport;
     const candidate = token.trim();
@@ -187,7 +182,6 @@ class AppStore {
     this.#connect();
   }
 
-  /** Normalises an error and signs out on 401. */
   #fail(err: unknown): ApiError {
     const e = ApiError.from(err);
     if (e.unauthorized && this.kind === 'http') this.signOut('auth.expired');
@@ -231,8 +225,7 @@ class AppStore {
     let added = 0;
     for (const r of results) {
       if (r.ok) {
-        // The reply shows the torrent as it was when added: it must not replace a row the
-        // stream has brought up to date since (the other files were still being sent).
+        // The reply is older than what the stream may have delivered since.
         if (!this.ui.torrents.some((t) => t.infoHash === r.torrent.infoHash)) {
           this.#onMessage({ type: 'torrentAdded', torrent: r.torrent });
         }
@@ -248,7 +241,7 @@ class AppStore {
     if (added > 0) this.flash(tn('add.done', added));
   }
 
-  /** Removes the torrents one by one; returns the info hashes actually removed. */
+  /** Returns the info hashes actually removed. */
   async remove(torrents: { infoHash: string; name: string }[]): Promise<string[]> {
     const transport = this.#transport;
     if (!transport) return [];
@@ -268,7 +261,6 @@ class AppStore {
     return removed;
   }
 
-  /** Pauses or resumes the torrents one by one (the engine's events update the list). */
   async setPaused(torrents: { infoHash: string; name: string }[], paused: boolean): Promise<void> {
     const transport = this.#transport;
     if (!transport) return;
@@ -283,7 +275,7 @@ class AppStore {
     }
   }
 
-  /** The torrent's announce log, newest first; throws `ApiError` so the dialog can show it. */
+  /** Throws `ApiError` so the dialog can show it. */
   async announces(infoHash: string): Promise<AnnounceRecord[]> {
     if (!this.#transport) throw new ApiError('network', 'Not connected');
     try {

@@ -1,6 +1,3 @@
-//! A small client for the ROAL HTTP API (one connection per request, HTTP/1.1, optional TLS)
-//! and its WebSocket event stream.
-
 use std::io;
 use std::pin::Pin;
 use std::task::{Context, Poll};
@@ -28,45 +25,37 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_RESPONSE: usize = 64 * 1024 * 1024;
 
-/// Errors of API calls.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ClientError {
-    /// The URL cannot be used.
     #[error("invalid URL `{url}`: {reason}")]
     InvalidUrl { url: String, reason: &'static str },
-    /// Connection refused, timed out, TLS failure...
     #[error("cannot reach {url}: {source}")]
     Unreachable {
         url: String,
         #[source]
         source: io::Error,
     },
-    /// The server answered with an error envelope (or an unexpected status).
     #[error("{message}")]
     Api { status: StatusCode, message: String },
-    /// The server's answer could not be understood.
     #[error("unexpected response from the server: {0}")]
     Protocol(String),
 }
 
 impl ClientError {
-    /// Whether the server could not be reached at all.
     pub(crate) fn is_unreachable(&self) -> bool {
         matches!(self, Self::Unreachable { .. })
     }
 }
 
-/// A ROAL API endpoint.
 #[derive(Clone)]
 pub(crate) struct ApiClient {
-    /// The base URL as given (for messages).
     url: String,
-    /// Host to connect to (IPv6 without brackets).
+    /// IPv6 without brackets.
     host: String,
     port: u16,
     /// `Host` header value.
     authority: String,
-    /// Path of the UI root, ending with `/`.
+    /// UI root path, ending with `/`.
     base_path: String,
     tls: Option<TlsConnector>,
     token: SecretToken,
@@ -81,7 +70,7 @@ impl std::fmt::Debug for ApiClient {
 }
 
 impl ApiClient {
-    /// A client for the instance whose UI root (or API root) is `url`.
+    /// `url` is the UI root or the API root.
     pub(crate) fn new(url: &str, token: SecretToken) -> Result<Self, ClientError> {
         let invalid = |reason| ClientError::InvalidUrl {
             url: url.to_owned(),
@@ -100,8 +89,7 @@ impl ApiClient {
             .trim_end_matches(']')
             .to_owned();
         let port = authority.port_u16().unwrap_or(if tls { 443 } else { 80 });
-        // Accept the UI root as well as a URL pointing at the API root; the path is the
-        // sub-path a reverse proxy may mount ROAL under.
+        // The path is the sub-path a reverse proxy may mount ROAL under.
         let mut base_path = uri.path().to_owned();
         for suffix in ["/api/v1/", "/api/v1"] {
             if let Some(stripped) = base_path.strip_suffix(suffix) {
@@ -158,13 +146,10 @@ impl ApiClient {
         Ok(Stream::Tls(Box::new(tls)))
     }
 
-    /// The URL as given.
     pub(crate) fn url(&self) -> &str {
         &self.url
     }
 
-    /// Whether the token would travel unencrypted beyond this machine: plain `http://` to a host
-    /// other than a loopback address or `localhost`.
     pub(crate) fn sends_token_in_clear(&self) -> bool {
         let loopback = self.host.eq_ignore_ascii_case("localhost")
             || self
@@ -174,7 +159,7 @@ impl ApiClient {
         self.tls.is_none() && !loopback
     }
 
-    /// `GET /health`, without the token: whoever answers there gets no secret.
+    /// Without the token: whoever answers there gets no secret.
     pub(crate) async fn health(&self) -> Result<(), ClientError> {
         let (status, body) = self.send_as(Method::GET, "/health", None, false).await?;
         Self::check(status, &body)
@@ -291,12 +276,10 @@ impl ApiClient {
         Self::check(status, &body)
     }
 
-    /// `GET path`, JSON answer.
     pub(crate) async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
         self.call(Method::GET, path, None).await
     }
 
-    /// `PUT path` with a JSON body, JSON answer.
     pub(crate) async fn put<B: Serialize, T: DeserializeOwned>(
         &self,
         path: &str,
@@ -311,17 +294,14 @@ impl ApiClient {
         .await
     }
 
-    /// `POST path` without body, expecting no content.
     pub(crate) async fn post(&self, path: &str) -> Result<(), ClientError> {
         self.call_empty(Method::POST, path).await
     }
 
-    /// `DELETE path`, expecting no content.
     pub(crate) async fn delete(&self, path: &str) -> Result<(), ClientError> {
         self.call_empty(Method::DELETE, path).await
     }
 
-    /// `POST path` with one multipart `file` part, JSON answer.
     pub(crate) async fn upload<T: DeserializeOwned>(
         &self,
         path: &str,
@@ -333,7 +313,6 @@ impl ApiClient {
             .await
     }
 
-    /// Opens and authenticates the event stream (the first frame received is the snapshot).
     pub(crate) async fn events(&self) -> Result<WebSocketStream<Stream>, ClientError> {
         let scheme = if self.tls.is_some() { "wss" } else { "ws" };
         let url = format!(
@@ -353,14 +332,14 @@ impl ApiClient {
     }
 }
 
-/// A `multipart/form-data` body with one `file` part: (content type, body).
+/// Returns (content type, body).
 fn multipart(file_name: &str, bytes: &[u8]) -> Result<(String, Vec<u8>), ClientError> {
     let mut random = [0_u8; 12];
     getrandom::fill(&mut random).map_err(|e| ClientError::Protocol(e.to_string()))?;
     let boundary: String = std::iter::once("roal-".to_owned())
         .chain(random.iter().map(|b| format!("{b:02x}")))
         .collect();
-    // Quotes and line breaks cannot appear in a quoted parameter: replace them.
+    // Quotes and line breaks cannot appear in a quoted parameter.
     let safe_name: String = file_name
         .chars()
         .map(|c| {
@@ -384,7 +363,6 @@ fn multipart(file_name: &str, bytes: &[u8]) -> Result<(String, Vec<u8>), ClientE
     Ok((format!("multipart/form-data; boundary={boundary}"), body))
 }
 
-/// A TCP stream, optionally wrapped in TLS.
 pub(crate) enum Stream {
     Plain(TcpStream),
     Tls(Box<TlsStream<TcpStream>>),
@@ -467,8 +445,6 @@ mod tests {
         assert!(clear("http://192.168.1.10:8080/"));
     }
 
-    /// Regression: the health probe of a (possibly stale) instance.json sent the token to
-    /// whatever listened on the port it names.
     #[tokio::test]
     async fn health_probes_carry_no_token() {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};

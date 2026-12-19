@@ -1,6 +1,3 @@
-//! The seeding engine: a single actor task that owns all state, driven by commands from
-//! [`EngineHandle`]s and publishing [`Event`]s.
-
 mod actor;
 mod net;
 #[cfg(test)]
@@ -25,33 +22,26 @@ use crate::tracker::{Announcer, TrackerClient, TrackerError, TransportSettings};
 use crate::types::InfoHash;
 use crate::url::ProxyUrl;
 
-/// Tunables of an engine ([`EngineHandle::spawn`]). `EngineOptions::default()` is what
-/// production uses; tests shorten the timings.
+/// Engine tunables; the default is production.
 #[derive(Debug, Clone)]
 pub struct EngineOptions {
-    /// Values for `{java}`, `{os}`, `{locale}` header placeholders (`None`: detect).
+    /// Header placeholder values (`None`: detect).
     pub header_environment: Option<HeaderEnvironment>,
-    /// Peer listening port reported to trackers. `None`: the port of earlier runs, kept in
-    /// `<data-dir>/state.json` (real clients keep one port across restarts); the first time, or if
-    /// it cannot be bound any more, the first free port from a random starting point in
-    /// 49152..=65534, which is then saved. An explicit port is not saved.
-    ///
-    /// The port is bound for the lifetime of the engine, for TCP and, when possible, for UDP
-    /// (UDP tracker traffic leaves from it, like libtorrent's and Transmission's).
+    /// Peer port (`None`: the saved one, else a random free one).
     pub listen_port: Option<u16>,
-    /// Discover external addresses when the profile's query uses `{ip}` / `{ipv6}`.
+    /// Discover external addresses for `{ip}` / `{ipv6}`.
     pub ip_discovery: bool,
-    /// Watch the torrents and clients directories for changes.
+    /// Watch the torrents and clients directories.
     pub watch_filesystem: bool,
-    /// Seed for the random generator (peer ids, keys, speeds, torrent selection).
+    /// Random generator seed.
     pub rng_seed: Option<u64>,
-    /// Period of `stats` events while seeding.
+    /// Period of `stats` events.
     pub stats_interval: Duration,
-    /// Lower bound applied to tracker intervals.
+    /// Lower bound on tracker intervals.
     pub min_announce_interval: Duration,
-    /// First UDP retransmission timeout (BEP 15: 15 s, doubled at each attempt).
+    /// First UDP retransmission timeout (doubled per attempt).
     pub udp_timeout: Duration,
-    /// Period of full rescans of the torrents directory (in addition to watching).
+    /// Period of full torrents directory rescans.
     pub rescan_interval: Duration,
 }
 
@@ -71,27 +61,21 @@ impl Default for EngineOptions {
     }
 }
 
-/// Capacity of the event channel; slow subscribers miss events beyond it.
 const EVENT_CAPACITY: usize = 1024;
-/// TCP connect (and TLS / proxy handshake) timeout.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
-/// Timeout of one HTTP request/response exchange.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
-/// UDP attempts before giving up.
 const UDP_MAX_ATTEMPTS: u32 = 3;
 
-/// Builds the tracker transport of a session from its proxy and the engine's UDP endpoint.
 pub(crate) type AnnouncerFactory = Arc<
     dyn Fn(Option<ProxyUrl>, Option<Arc<udp::Endpoint>>) -> Result<Arc<dyn Announcer>, TrackerError>
         + Send
         + Sync,
 >;
 
-/// How the engine reaches the outside world (replaced by fakes in tests).
+/// How the engine reaches the outside world (faked in tests).
 #[derive(Clone)]
 pub(crate) struct Backend {
     pub(crate) announcers: AnnouncerFactory,
-    /// The global IPv6 address the OS would use to reach the Internet (`{ipv6}`).
     pub(crate) local_ipv6: fn() -> Option<Ipv6Addr>,
 }
 
@@ -116,7 +100,6 @@ fn real_backend(options: &EngineOptions) -> Backend {
     }
 }
 
-/// Commands sent by handles to the actor.
 pub(crate) enum Command {
     Snapshot(oneshot::Sender<Snapshot>),
     Start(oneshot::Sender<Result<()>>),
@@ -147,17 +130,7 @@ pub struct EngineHandle {
 }
 
 impl EngineHandle {
-    /// Takes the data directory's lock ([`InstanceLock`]), prepares the directory
-    /// ([`DataDir::ensure`]), loads the configuration, scans the torrents directory, binds the
-    /// peer port and spawns the engine. Seeding does not start until [`EngineHandle::start`].
-    ///
-    /// Fails with [`Error::Conflict`] if another engine, in this process or another one, runs on
-    /// the same data directory. The lock is held until the engine has shut down (it is released
-    /// before [`EngineHandle::shutdown`] returns) or its process exits.
-    ///
-    /// Must be called within a Tokio runtime.
-    ///
-    /// [`InstanceLock`]: crate::InstanceLock
+    /// Locks the data directory and spawns a stopped engine; `Conflict` if already locked.
     pub async fn spawn(data_dir: DataDir, options: EngineOptions) -> Result<Self> {
         let backend = real_backend(&options);
         Self::spawn_with(data_dir, options, backend).await
@@ -193,33 +166,27 @@ impl EngineHandle {
         self.request(Command::Snapshot).await
     }
 
-    /// Subscribes to engine events. Pair with [`EngineHandle::snapshot`] after subscribing to
-    /// get a consistent view; on `RecvError::Lagged`, take a fresh snapshot.
+    /// Engine events; on `Lagged`, take a fresh snapshot.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
         self.events.subscribe()
     }
 
-    /// Starts seeding (no-op when already seeding). Re-reads `config.json` first.
+    /// Re-reads `config.json` and starts seeding.
     pub async fn start(&self) -> Result<()> {
         self.request(Command::Start).await?
     }
 
-    /// Stops seeding (no-op when stopped): sends `stopped` announces, within a 10-second
-    /// deadline, and returns once they are done.
+    /// Stops seeding once `stopped` announces are sent.
     pub async fn stop(&self) -> Result<()> {
         self.request(Command::Stop).await?
     }
 
-    /// Validates, saves and applies a configuration; returns it as applied.
+    /// Validates, saves and applies a configuration.
     pub async fn update_config(&self, config: Config) -> Result<Config> {
         self.request(|tx| Command::UpdateConfig(config, tx)).await?
     }
 
     /// Validates a `.torrent` and writes it into the torrents directory.
-    ///
-    /// `file_name` is only a hint: it is sanitized, and a unique name is chosen on collision.
-    /// Fails with `Conflict` if a torrent with the same info hash is already present. Parsing
-    /// runs on the blocking thread pool.
     pub async fn add_torrent(&self, file_name: &str, bytes: Vec<u8>) -> Result<Torrent> {
         if bytes.len() > MAX_TORRENT_FILE_SIZE {
             return Err(Error::PayloadTooLarge {
@@ -236,7 +203,7 @@ impl EngineHandle {
         self.request(|tx| Command::Contains(info_hash, tx)).await
     }
 
-    /// [`EngineHandle::add_torrent`] for a torrent already parsed (it is not parsed again).
+    /// [`EngineHandle::add_torrent`] for an already parsed torrent.
     pub async fn add_parsed_torrent(
         &self,
         file_name: &str,
@@ -275,17 +242,12 @@ impl EngineHandle {
         self.request(|tx| Command::Remove(info_hash, tx)).await?
     }
 
-    /// Pauses a torrent: an active one sends `stopped` and frees its slot for another torrent.
-    /// A paused torrent stays in the list ([`Torrent::paused`]) but is never seeded, and the
-    /// engine never removes it by itself (ratio target, no leechers, failures). The pause is kept
-    /// in `state.json` across restarts, and dropped when the torrent leaves the list. Starting and
-    /// stopping seeding leave it alone. Idempotent; fails with `NotFound` for an unknown torrent.
+    /// Pauses a torrent, persistently, freeing its slot.
     pub async fn pause_torrent(&self, info_hash: InfoHash) -> Result<()> {
         self.set_paused(info_hash, true).await
     }
 
-    /// Resumes a paused torrent: it seeds again, at once if a slot is free, otherwise when one
-    /// frees up. Idempotent; fails with `NotFound` for an unknown torrent.
+    /// Resumes a paused torrent.
     pub async fn resume_torrent(&self, info_hash: InfoHash) -> Result<()> {
         self.set_paused(info_hash, false).await
     }
@@ -299,17 +261,13 @@ impl EngineHandle {
         .await?
     }
 
-    /// The announce log of a torrent, newest first: its last
-    /// [`ANNOUNCE_LOG_LEN`](crate::model::ANNOUNCE_LOG_LEN) announces of this run of the engine
-    /// (the log is kept in memory only, and dropped when the torrent leaves the list). Fails with
-    /// `NotFound` for an unknown torrent.
+    /// A torrent's in-memory announce log, newest first.
     pub async fn announce_log(&self, info_hash: InfoHash) -> Result<Vec<AnnounceRecord>> {
         self.request(|reply| Command::AnnounceLog(info_hash, reply))
             .await?
     }
 
-    /// Graceful shutdown: stops seeding (with `stopped` announces) and terminates the engine.
-    /// Once it returns, the peer port and the data directory are free again.
+    /// Stops seeding and terminates the engine, freeing port and lock.
     pub async fn shutdown(self) -> Result<()> {
         match self.request(Command::Shutdown).await {
             Err(Error::EngineStopped) => Ok(()),

@@ -1,11 +1,4 @@
 #!/usr/bin/env bash
-# Launch test of a built `roal-desktop` binary (Linux).
-#
-# Starts the app on a private Xvfb display, with a scratch home (settings, state and logs) and an
-# empty scratch data directory (no torrent, so no tracker is contacted), checks that it is still
-# running after a few seconds, then asks it to quit with `--quit` and checks that it exits with
-# status 0.
-#
 # Usage: smoke-test-desktop.sh <path/to/roal-desktop> [seconds]
 set -euo pipefail
 
@@ -31,7 +24,7 @@ fail() {
   exit 1
 }
 
-# Sets `status` to the exit status of the app, which has ended.
+# Sets `status`.
 reap() {
   status=0
   wait "$app" || status=$?

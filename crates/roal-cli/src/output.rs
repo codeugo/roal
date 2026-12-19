@@ -1,5 +1,3 @@
-//! Terminal output: colors, aligned tables, human-readable units.
-
 use std::fmt::Write as _;
 use std::io::{self, IsTerminal as _, Write as _};
 
@@ -9,7 +7,6 @@ use unicode_width::{UnicodeWidthChar as _, UnicodeWidthStr as _};
 
 use crate::cli::ColorMode;
 
-/// Styles used across commands.
 pub(crate) mod style {
     use super::{AnsiColor, Style};
 
@@ -19,13 +16,12 @@ pub(crate) mod style {
     pub(crate) const GOOD: Style = AnsiColor::Green.on_default();
     pub(crate) const WARN: Style = AnsiColor::Yellow.on_default();
     pub(crate) const BAD: Style = AnsiColor::Red.on_default();
-    /// Emphasis in the terminal's own text colour (no brand colour).
+    /// Deliberately the terminal's own text colour.
     pub(crate) const ACCENT: Style = Style::new();
     pub(crate) const ERROR: Style = AnsiColor::Red.on_default().bold();
     pub(crate) const HINT: Style = AnsiColor::Cyan.on_default();
 }
 
-/// Whether to emit ANSI sequences on a stream.
 pub(crate) fn use_color(mode: ColorMode, is_terminal: bool) -> bool {
     match mode {
         ColorMode::Always => true,
@@ -34,7 +30,6 @@ pub(crate) fn use_color(mode: ColorMode, is_terminal: bool) -> bool {
     }
 }
 
-/// Colors for one stream.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Painter {
     enabled: bool,
@@ -57,7 +52,6 @@ impl Painter {
         self.enabled
     }
 
-    /// `text` wrapped in `style` (unchanged when colors are off).
     pub(crate) fn paint(self, text: &str, style: Style) -> String {
         if self.enabled && style != Style::new() {
             format!("{}{text}{}", style.render(), style.render_reset())
@@ -67,7 +61,7 @@ impl Painter {
     }
 }
 
-/// Writes `text` to stdout. A closed pipe (`roal ... | head`) is not an error.
+/// A closed pipe (`roal ... | head`) is not an error.
 pub(crate) fn print(text: &str) -> io::Result<()> {
     let mut out = io::stdout().lock();
     match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
@@ -76,7 +70,6 @@ pub(crate) fn print(text: &str) -> io::Result<()> {
     }
 }
 
-/// Writes `text` and a newline to stdout.
 pub(crate) fn println(text: &str) -> io::Result<()> {
     let mut line = String::with_capacity(text.len() + 1);
     line.push_str(text);
@@ -84,35 +77,26 @@ pub(crate) fn println(text: &str) -> io::Result<()> {
     print(&line)
 }
 
-/// Writes `text` and a newline to stderr (errors writing to stderr are ignored).
 pub(crate) fn eprintln(text: &str) {
     let mut err = io::stderr().lock();
     let _ = writeln!(err, "{text}");
 }
 
-/// Pretty JSON on stdout.
 pub(crate) fn print_json(value: &impl serde::Serialize) -> anyhow::Result<()> {
     let mut json = serde_json::to_string_pretty(value)?;
     json.push('\n');
     Ok(print(&json)?)
 }
 
-/// Width of the terminal on stdout, if it is one.
 pub(crate) fn terminal_width() -> Option<usize> {
     terminal_size::terminal_size_of(io::stdout()).map(|(width, _)| usize::from(width.0))
 }
 
-// ---------------------------------------------------------------------------------------------
-// Units
-// ---------------------------------------------------------------------------------------------
-
-/// `1536` → `1.5 KiB`: sizes and counters in binary units, like BitTorrent clients.
 pub(crate) fn bytes(value: u64) -> String {
     scaled(value, 1024, &["B", "KiB", "MiB", "GiB", "TiB", "PiB"])
 }
 
-/// `51200` → `51.2 kB/s`: speeds in decimal kB/s, the unit of the configured upload rates
-/// (1 kB/s = 1000 bytes/s, as in JOAL), like the web UI.
+/// Decimal kB/s (1000 bytes/s, as in JOAL), the unit of the configured rates.
 pub(crate) fn speed(bytes_per_second: u64) -> String {
     scaled(
         bytes_per_second,
@@ -140,7 +124,6 @@ fn scaled(value: u64, base: u64, units: &[&str]) -> String {
     }
 }
 
-/// `3725` → `1h 2m`, `125` → `2m 5s`, `9` → `9s`.
 pub(crate) fn duration(seconds: u64) -> String {
     let (h, m, s) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
     match (h, m) {
@@ -150,7 +133,6 @@ pub(crate) fn duration(seconds: u64) -> String {
     }
 }
 
-/// `in 2m 5s` / `2m 5s ago` relative to `now`.
 pub(crate) fn relative(at: Timestamp, now: Timestamp) -> String {
     let delta = at.unix_seconds() - now.unix_seconds();
     if delta >= 0 {
@@ -160,18 +142,12 @@ pub(crate) fn relative(at: Timestamp, now: Timestamp) -> String {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Tables
-// ---------------------------------------------------------------------------------------------
-
-/// Column alignment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Align {
     Left,
     Right,
 }
 
-/// A table cell: text and style.
 #[derive(Debug, Clone)]
 pub(crate) struct Cell {
     text: String,
@@ -206,8 +182,7 @@ impl From<&str> for Cell {
     }
 }
 
-/// A plain aligned table. One column may be designated as flexible: it is truncated (with `…`)
-/// to fit the terminal width.
+/// The flexible column, if any, is truncated to fit the terminal width.
 #[derive(Debug)]
 pub(crate) struct Table {
     columns: Vec<(&'static str, Align)>,
@@ -236,7 +211,6 @@ impl Table {
         self.rows.push(row);
     }
 
-    /// Renders the table (ending with a newline).
     pub(crate) fn render(&self, painter: Painter, max_width: Option<usize>) -> String {
         let mut widths: Vec<usize> = self.columns.iter().map(|(name, _)| name.width()).collect();
         for row in &self.rows {
@@ -286,7 +260,7 @@ impl Table {
     }
 }
 
-/// `text` cut to `width` display columns, ending with `…` when cut.
+/// Cuts to `width` display columns, not chars.
 pub(crate) fn truncate(text: &str, width: usize) -> String {
     if text.width() <= width {
         return text.to_owned();

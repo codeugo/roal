@@ -2,9 +2,9 @@
 /// <reference types="vite/client" />
 
 interface ImportMetaEnv {
-  /** "1" to force the simulated backend (demo builds / screenshots). */
+  /** "1" forces the simulated backend. */
   readonly VITE_MOCK?: string;
-  /** Dev proxy target for `/api` (default http://127.0.0.1:8080). Used by vite.config.ts only. */
+  /** Dev proxy target for `/api`. */
   readonly VITE_API_TARGET?: string;
 }
 

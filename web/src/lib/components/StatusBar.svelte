@@ -84,7 +84,7 @@
     text-overflow: ellipsis;
   }
 
-  /* An empty message keeps its place without drawing a separator next to nothing. */
+  /* No separator next to a possibly empty message. */
   .message + .item {
     border-inline-start-color: transparent;
   }

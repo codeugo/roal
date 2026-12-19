@@ -1,23 +1,19 @@
 [workspace]
 resolver = "3"
-# Every crate under `crates/` is a member: new crates are picked up without touching this list.
 members = ["crates/*"]
-# Crates built by a bare `cargo build` / `cargo test`. The desktop app is deliberately left out:
-# it builds wxWidgets from source (a C++ toolchain, CMake, libclang and, on Linux, the GTK 3
-# development packages).
+# The desktop app is left out: it builds wxWidgets from source (C++ toolchain, CMake, libclang).
 default-members = ["crates/roal-core", "crates/roal-server", "crates/roal-cli"]
 
 [workspace.package]
 version = "0.5.4"
 edition = "2024"
-# 1.89: the single-engine-per-data-directory lock uses `File::try_lock`.
+# 1.89 for `File::try_lock` (data directory lock).
 rust-version = "1.89"
 license = "Apache-2.0"
 
 [workspace.dependencies]
 roal-core = { path = "crates/roal-core" }
 roal-server = { path = "crates/roal-server" }
-# Used by more than one crate: one version for all (features are added where needed).
 directories = "6.0.0"
 flate2 = "1.1.11"
 getrandom = "0.4.4"
@@ -43,15 +39,13 @@ rust_2018_idioms = { level = "warn", priority = -1 }
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
-# Justified allow-list:
-# - module_name_repetitions: `profile::ClientProfile`, `tracker::TrackerUrl` read better than the alternatives.
+# `profile::ClientProfile` reads better than the alternatives.
 module_name_repetitions = "allow"
-# - missing_errors_doc: every fallible public fn returns the crate `Error`, documented once on the type.
+# Fallible fns return the crate `Error`, documented once on the type.
 missing_errors_doc = "allow"
-# - must_use_candidate: too noisy on trivial getters; important results are marked explicitly.
+# Too noisy on trivial getters; important results are marked explicitly.
 must_use_candidate = "allow"
-# Hard rules:
-# - unwrap_used: a value that cannot be missing is taken with `expect`, whose message states why.
+# Use `expect` with a message saying why the value cannot be missing.
 unwrap_used = "warn"
 dbg_macro = "warn"
 todo = "warn"
@@ -63,9 +57,8 @@ lto = "fat"
 codegen-units = 1
 strip = "symbols"
 opt-level = 3
-# `panic = "abort"` is intentionally NOT set: graceful shutdown (sending `stopped` announces)
-# relies on unwinding so a panicking task cannot take the whole process down with it.
+# No `panic = "abort"`: unwinding keeps one panicking task from skipping the `stopped` announces.
 
 [profile.dev.package."*"]
-# Dependencies are rarely debugged; optimising them keeps tests (SHA-1, inflate, ChaCha) fast.
+# Optimised dependencies keep tests (SHA-1, inflate, ChaCha) fast.
 opt-level = 2

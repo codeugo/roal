@@ -1,23 +1,6 @@
 name: Release
 
-# Builds every deliverable, then publishes them together:
-#
-#   prepare ──┬─────────────────────────────┐
-#   web ──────┴─► build (Linux | macOS | Windows) ─► publish
-#
-# - prepare: checks that the tag matches the workspace version; decides whether to publish.
-# - web: builds the SPA once; every build leg embeds that exact web/dist.
-# - build: per OS, the `roal` CLI archives, the desktop installers and the portable Windows
-#   archive (one runner per OS, so dependencies are compiled once per platform). The desktop
-#   app is native (wxWidgets, built from source by wxdragon-sys) and packaged by cargo-packager
-#   (+ cargo-generate-rpm): no Node.
-# - publish: SHA256SUMS, multi-arch container image (from the musl binaries, no QEMU), GitHub
-#   Release. Nothing is published unless every leg succeeded.
-#
-# Manual runs (Actions > Release > Run workflow) build everything; with "dry run" (the default)
-# nothing is pushed or released. A non-dry manual run from main releases the workspace version,
-# creating its tag.
-
+# Nothing is published unless every build leg succeeded; a non-dry manual run on main creates the tag.
 on:
   push:
     tags: ["v*"]
@@ -43,10 +26,9 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   NODE_VERSION: "24"
-  # Zig drives the Linux musl cross-compilation (cargo-zigbuild); 0.17.0 is in cargo-zigbuild's
-  # CI matrix, including rustls/ring builds for aarch64.
+  # For cargo-zigbuild; a version in its CI matrix (incl. ring on aarch64).
   ZIG_VERSION: "0.17.0"
-  # Desktop packaging tools (cargo-packager has no RPM output).
+  # cargo-packager has no RPM output, hence cargo-generate-rpm.
   CARGO_PACKAGER_VERSION: "0.11.8"
   CARGO_GENERATE_RPM_VERSION: "0.21.1"
 
@@ -142,13 +124,12 @@ jobs:
     needs: [prepare, web]
     runs-on: ${{ matrix.os }}
     strategy:
-      # Let every leg finish: nothing is published unless all three succeed anyway, and one run
-      # then shows every failure instead of the first.
+      # One run shows every failure; publishing needs all legs anyway.
       fail-fast: false
       matrix:
         include:
           - name: Linux
-            # The desktop bundles link against the runner's glibc (2.39 on 24.04).
+            # The desktop bundles link against the runner's glibc.
             os: ubuntu-24.04
             cargo: zigbuild
             cli-targets: x86_64-unknown-linux-musl aarch64-unknown-linux-musl
@@ -170,8 +151,7 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
       CLI_TARGETS: ${{ matrix.cli-targets }}
-      # The wxWidgets source and C++ builds of the desktop app live outside target/ (rust-cache
-      # only keeps target/*/{build,deps,.fingerprint}) and have a cache of their own.
+      # Outside target/, which rust-cache only partly keeps: wxWidgets has a cache of its own.
       WX_ROOT: ${{ github.workspace }}/.wx
       WXWIDGETS_DIR: ${{ github.workspace }}/.wx/src
     steps:
@@ -188,12 +168,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.name }}
-          # Caches written by tag runs are only visible to that tag: save from main only (a
-          # manual dry run on main warms the cache for the next tagged release).
+          # Tag-run caches are visible to that tag only; a dry run on main warms the cache.
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # wxWidgets (GTK 3) for the desktop app, kept in sync with the desktop job of ci.yml; file and
-      # qemu-user-static check the CLI binaries.
+      # Keep in sync with the desktop job of ci.yml.
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -213,10 +191,9 @@ jobs:
         with:
           tool: cargo-zigbuild
 
-      # ---------------------------------------------------------------- CLI
       - name: Build the CLI
         env:
-          # Self-contained Windows binary: no dependency on the Visual C++ runtime DLLs.
+          # No dependency on the Visual C++ runtime DLLs.
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
         run: |
           args=()
@@ -247,7 +224,6 @@ jobs:
               "$exe" --data-dir "$RUNNER_TEMP/roal-check" init
               "$exe" --data-dir "$RUNNER_TEMP/roal-check" config show
               "$exe" --data-dir "$RUNNER_TEMP/roal-check" clients list >/dev/null
-              # Portable mode: with the marker next to it, the executable uses ./data.
               mkdir -p "$RUNNER_TEMP/roal-portable"
               cp "$exe" crates/roal-desktop/windows/portable.txt "$RUNNER_TEMP/roal-portable/"
               (unset ROAL_DATA_DIR; "$RUNNER_TEMP/roal-portable/roal.exe" init)
@@ -276,9 +252,6 @@ jobs:
           done
           ls -l dist
 
-      # ------------------------------------------------------------ Desktop
-      # cargo-binstall fetches a prebuilt binary when one exists and compiles otherwise (the
-      # result lands in ~/.cargo/bin, which rust-cache keeps).
       - uses: cargo-bins/cargo-binstall@v1.30.0
       - name: Install the packaging tools
         run: |
@@ -286,11 +259,10 @@ jobs:
           if [ "$RUNNER_OS" = Linux ]; then
             cargo binstall --no-confirm --locked "cargo-generate-rpm@${CARGO_GENERATE_RPM_VERSION}"
           fi
-      # wxdragon-sys builds wxWidgets with CMake + Ninja and MSVC: put cl.exe & co. on the PATH.
+      # wxdragon-sys needs cl.exe & co. on the PATH.
       - if: runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@v1
-      # With the MSVC environment set, rustc resolves `link.exe` through PATH, where Git Bash
-      # puts its coreutils `link.exe` first: drop that one (the runner is ephemeral).
+      # Git Bash's coreutils `link.exe` comes first on PATH and would shadow MSVC's.
       - if: runner.os == 'Windows'
         name: Unshadow the MSVC linker
         run: rm -f /usr/bin/link.exe
@@ -299,9 +271,7 @@ jobs:
         name: wxWidgets cache key
         run: |
           version=$(awk '$0 == "name = \"wxdragon-sys\"" { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
-          # The cached CMake build directories embed the absolute workspace path, which
-          # contains the repository name: keep it in the key. So does, on Linux, the set of
-          # system libraries wxWidgets was configured against (libnotify, for notifications).
+          # CMake caches embed the workspace path (repo name) and the libraries configured against.
           libraries=""
           if [ "$RUNNER_OS" = Linux ]; then libraries="-libnotify"; fi
           echo "key=wx-$RUNNER_OS-release-${GITHUB_REPOSITORY##*/}-$version$libraries" >> "$GITHUB_OUTPUT"
@@ -310,11 +280,7 @@ jobs:
         with:
           path: .wx
           key: ${{ steps.wx-key.outputs.key }}
-      # Without its C++ build, a wxdragon-sys that cargo still deems fresh (from rust-cache) would
-      # keep the wxWidgets it was built with, or leave the link step without its libraries: make
-      # its build script run again. Both layouts of cargo's build directory are covered:
-      # build/wxdragon-sys/<hash>/ (with its fingerprint), and the older build/wxdragon-sys-<hash>/
-      # next to .fingerprint/wxdragon-sys-<hash>/.
+      # A wxdragon-sys cargo deems fresh would link against a missing C++ build: force its build script.
       - name: Rebuild wxWidgets if its cache is missing
         if: steps.wx-cache.outputs.cache-hit != 'true'
         run: |
@@ -324,9 +290,9 @@ jobs:
 
       - name: Build the desktop app
         env:
-          # Self-contained Windows executable, as the CLI (and sharing its dependency builds).
+          # Same as the CLI, so dependency builds are shared.
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
-          # Matches minimum-system-version in crates/roal-desktop/Cargo.toml (wxWidgets too).
+          # Matches minimum-system-version in crates/roal-desktop/Cargo.toml.
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
           build() { # <target>: one C++ build directory per target
@@ -349,13 +315,12 @@ jobs:
 
       - name: Package the desktop app
         env:
-          # linuxdeploy (AppImage) is itself an AppImage: run it without FUSE, and do not let its
-          # old `strip` choke on binaries produced by the current toolchain.
+          # linuxdeploy runs without FUSE; its old `strip` chokes on current binaries.
           APPIMAGE_EXTRACT_AND_RUN: "1"
           NO_STRIP: "true"
         run: |
           rm -rf target/packages target/x86_64-unknown-linux-gnu/generate-rpm
-          package() { # <target> <formats>
+          package() {
             cargo packager --release -p roal-desktop --target "$1" -f "$2"
           }
           case "$RUNNER_OS" in
@@ -377,7 +342,7 @@ jobs:
               ;;
           esac
 
-      # Libraries only: the object files are rebuilt on demand if the build script ever reruns.
+      # Object files are rebuilt on demand if the build script reruns.
       - name: Trim the wxWidgets build for its cache
         if: github.ref == 'refs/heads/main' && steps.wx-cache.outputs.cache-hit != 'true'
         run: find .wx -type f \( -name '*.o' -o -name '*.obj' -o -name '*.gch' -o -name '*.pch' -o -name '*.pdb' \) -delete
@@ -390,7 +355,7 @@ jobs:
       - name: Collect the desktop bundles
         run: |
           shopt -s nullglob
-          take() { # <glob> <destination name>
+          take() {
             # shellcheck disable=SC2206 # the pattern is meant to be expanded
             local matches=($1)
             if [ "${#matches[@]}" -ne 1 ]; then
@@ -414,9 +379,7 @@ jobs:
               if [ "$PRERELEASE" != true ]; then
                 take 'target/packages/*.msi' "$base-windows-x64.msi"
               fi
-              # Portable: the executable and the marker that makes it keep its data next to
-              # itself (crates/roal-core/src/data_dir.rs). The folder name carries no version,
-              # so that extracting a newer archive over an older one keeps the data folder.
+              # No version in the folder name: extracting a newer archive over it keeps the data.
               mkdir -p staging/ROAL
               cp target/x86_64-pc-windows-msvc/release/roal-desktop.exe LICENSE NOTICE \
                 crates/roal-desktop/windows/portable.txt staging/ROAL/
@@ -438,8 +401,8 @@ jobs:
     needs: [prepare, build]
     runs-on: ubuntu-24.04
     permissions:
-      contents: write # create the release (and its tag on manual runs)
-      packages: write # push to ghcr.io
+      contents: write
+      packages: write
     env:
       VERSION: ${{ needs.prepare.outputs.version }}
       TAG: ${{ needs.prepare.outputs.tag }}
@@ -461,7 +424,6 @@ jobs:
           sha256sum -- * > SHA256SUMS
           cat SHA256SUMS
 
-      # ------------------------------------------------------ Container image
       - name: Stage the musl binaries for the image
         run: |
           for pair in amd64:x86_64 arm64:aarch64; do
@@ -515,7 +477,6 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           push: ${{ env.PUBLISH == 'true' }}
 
-      # ------------------------------------------------------- GitHub Release
       - name: Write the release notes
         env:
           REPOSITORY: ${{ github.repository }}

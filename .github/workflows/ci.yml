@@ -10,8 +10,7 @@ on:
     paths-ignore:
       - "**/*.md"
       - "docs/**"
-  # Run everything by hand, on any branch (e.g. on the pull requests opened by the
-  # update-clients workflow, whose GITHUB_TOKEN-created events do not trigger CI).
+  # For update-clients pull requests: events created with GITHUB_TOKEN do not trigger CI.
   workflow_dispatch:
 
 permissions:
@@ -24,13 +23,11 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Pinned in .github/workflows/*.yml only; bump together.
+  # Bump together with the other workflows.
   NODE_VERSION: "24"
   ACTIONLINT_VERSION: "1.7.12"
 
 jobs:
-  # Type check, lint and unit tests of the web UI. Its production build is made by the Linux job,
-  # which embeds it.
   web:
     name: Web UI
     runs-on: ubuntu-24.04
@@ -67,12 +64,11 @@ jobs:
     name: Clippy and tests (Linux)
     runs-on: ubuntu-24.04
     env:
-      # Line tables only (the default is full debug info): smaller target/ and cache, faster
-      # linking, backtraces still have file and line.
+      # Smaller target/ and cache, faster linking; backtraces keep file and line.
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
-      # roal-server embeds web/dist at compile time: build it first (a few seconds).
+      # roal-server embeds web/dist at compile time.
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -90,19 +86,17 @@ jobs:
         with:
           shared-key: linux
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Default members only (core, server, cli); the desktop app has its own job.
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
       - name: Smoke test (debug binary, embedded UI)
         run: bash .github/scripts/smoke-test.sh target/debug/roal
 
-  # Windows and macOS build without web/dist on purpose: they exercise the placeholder-UI code
-  # path (the Linux job covers the embedded UI) and need no Node.
+  # No web/dist on purpose: Windows and macOS cover the placeholder-UI code path.
   windows:
     name: Tests (Windows)
     runs-on: windows-latest
     env:
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only # as in the Linux job
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -118,7 +112,7 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
     env:
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only # as in the Linux job
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -128,21 +122,18 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --locked
 
-  # The desktop app (wxWidgets, built from source by wxdragon-sys) on Linux only: its Windows and
-  # macOS builds are exercised by the release workflow (a manual dry run builds everything).
+  # Windows and macOS desktop builds are covered by the release workflow's dry run.
   desktop:
     name: Desktop app (Linux)
     runs-on: ubuntu-24.04
     env:
-      # The wxWidgets source and C++ builds live outside target/ (rust-cache only keeps
-      # target/*/{build,deps,.fingerprint}) and have a cache of their own, keyed on the
-      # wxdragon-sys version.
+      # Outside target/, which rust-cache only partly keeps: wxWidgets has a cache of its own.
       WXWIDGETS_DIR: ${{ github.workspace }}/.wx/src
       WXWIDGETS_BUILD_DIR: ${{ github.workspace }}/.wx/build
       WXDRAGON_SYS_BUILD_DIR: ${{ github.workspace }}/.wx/wrapper
     steps:
       - uses: actions/checkout@v7
-      # Keep in sync with the Linux leg of release.yml (xvfb is for the launch test only).
+      # Keep in sync with the Linux leg of release.yml.
       - name: Install system libraries
         run: |
           sudo apt-get update
@@ -162,20 +153,14 @@ jobs:
         name: wxWidgets cache key
         run: |
           version=$(awk '$0 == "name = \"wxdragon-sys\"" { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock)
-          # The cached CMake build directories embed the absolute workspace path, which
-          # contains the repository name: keep it in the key. So does the set of system
-          # libraries wxWidgets was configured against (libnotify, for desktop notifications).
+          # CMake caches embed the workspace path (repo name) and the libraries configured against.
           echo "key=wx-$RUNNER_OS-debug-${GITHUB_REPOSITORY##*/}-$version-libnotify" >> "$GITHUB_OUTPUT"
       - id: wx-cache
         uses: actions/cache/restore@v6
         with:
           path: .wx
           key: ${{ steps.wx-key.outputs.key }}
-      # Without its C++ build, a wxdragon-sys that cargo still deems fresh (from rust-cache) would
-      # keep the wxWidgets it was built with, or leave the link step without its libraries: make
-      # its build script run again. Both layouts of cargo's build directory are covered:
-      # build/wxdragon-sys/<hash>/ (with its fingerprint), and the older build/wxdragon-sys-<hash>/
-      # next to .fingerprint/wxdragon-sys-<hash>/.
+      # A wxdragon-sys cargo deems fresh would link against a missing C++ build: force its build script.
       - name: Rebuild wxWidgets if its cache is missing
         if: steps.wx-cache.outputs.cache-hit != 'true'
         run: |
@@ -184,13 +169,11 @@ jobs:
           fi
       - run: cargo clippy -p roal-desktop --all-targets --locked -- -D warnings
       - run: cargo test -p roal-desktop --locked
-      # The app must start and keep running on a display with no tray (0.1.0 crashed at startup
-      # on Linux), then quit cleanly. Empty data directory: no tracker is contacted.
       - name: Launch test (Xvfb)
         run: |
           cargo build -p roal-desktop --locked
           bash .github/scripts/smoke-test-desktop.sh target/debug/roal-desktop
-      # Libraries only: the object files are rebuilt on demand if the build script ever reruns.
+      # Object files are rebuilt on demand if the build script reruns.
       - name: Trim the wxWidgets build for its cache
         if: github.ref == 'refs/heads/main' && steps.wx-cache.outputs.cache-hit != 'true'
         run: find .wx -type f \( -name '*.o' -o -name '*.gch' -o -name '*.pch' \) -delete

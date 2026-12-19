@@ -1,47 +1,31 @@
-//! Server configuration: listening address, secret token, allowed hosts and limits.
-
 use std::fmt;
 use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
 
 /// Configuration of a [`Server`](crate::Server).
-///
-/// Build it with [`ServerConfig::new`] and adjust the public fields; the defaults are suitable
-/// for production.
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
-    /// Address to listen on. Port 0 picks a free port (see
-    /// [`Server::local_addr`](crate::Server::local_addr)).
+    /// Address to listen on; port 0 picks a free port.
     pub bind: SocketAddr,
-    /// The secret every API request (and the WebSocket auth frame) must present.
+    /// Secret every API request must present.
     pub token: SecretToken,
-    /// Serve the embedded web UI. When `false`, only the API is served.
+    /// Serve the embedded web UI.
     pub serve_ui: bool,
-    /// Allow the UI to be embedded in frames of other origins (JOAL's `joal.iframe.enabled`).
-    /// When `false`, `X-Frame-Options: DENY` and `frame-ancestors 'none'` are sent.
+    /// Allow the UI inside frames of other origins.
     pub allow_iframe: bool,
-    /// Largest accepted `POST /torrents` body, in bytes (413 `payload_too_large` beyond).
+    /// Largest accepted `POST /torrents` body, in bytes.
     pub max_upload_bytes: usize,
-    /// Maximum number of simultaneous connections from one client (IPv4 address or IPv6 /64);
-    /// further ones are closed at once. Behind a reverse proxy every client shares the proxy's
-    /// address, so keep it well above what one browser opens (about ten).
+    /// Simultaneous connections per client; a reverse proxy counts as one client.
     pub max_connections_per_ip: usize,
-    /// Maximum number of simultaneous authenticated WebSocket sessions (503 beyond, or close
-    /// code 1013 when the last slot was taken during authentication).
+    /// Simultaneous authenticated WebSocket sessions.
     pub max_event_streams: usize,
-    /// Host names the server answers to, besides `localhost` (and `*.localhost`) and IP
-    /// addresses, which are always accepted. Requests naming another host (in `Host`) get a bare
-    /// 404: this defeats DNS rebinding, where a web page of another site reaches the server
-    /// through a host name of its own that it points at this machine.
-    ///
-    /// Empty (the default): only those names when [`ServerConfig::bind`] is a loopback address,
-    /// any host otherwise.
+    /// Host names answered besides localhost and IPs (DNS-rebinding guard).
     pub allowed_hosts: Vec<AllowedHost>,
 }
 
 impl ServerConfig {
-    /// A configuration with production defaults: UI served, frames denied, 10 MiB uploads.
+    /// A configuration with production defaults.
     pub fn new(bind: SocketAddr, token: SecretToken) -> Self {
         Self {
             bind,
@@ -56,11 +40,10 @@ impl ServerConfig {
     }
 }
 
-/// A host name the server answers to (see [`ServerConfig::allowed_hosts`]), optionally with a
-/// port: `roal.example.org` (any port) or `roal.example.org:8443`.
+/// A host name the server answers to, optionally with a port.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllowedHost {
-    /// Lowercase, without a trailing dot (IPv6 addresses without brackets).
+    /// Lowercase, no trailing dot, IPv6 without brackets.
     name: Arc<str>,
     port: Option<u16>,
 }
@@ -95,7 +78,6 @@ impl AllowedHost {
         })
     }
 
-    /// Whether a request for `name` (normalized: lowercase, no trailing dot) on `port` matches.
     pub(crate) fn matches(&self, name: &str, port: Option<u16>) -> bool {
         *self.name == *name && self.port.is_none_or(|wanted| Some(wanted) == port)
     }
@@ -124,8 +106,6 @@ impl fmt::Display for AllowedHost {
     }
 }
 
-/// Splits `host[:port]` / `[v6][:port]` into the host (IPv6 without brackets) and the port;
-/// `None` when malformed (an empty host, or a port that is not a number).
 pub(crate) fn split_authority(authority: &str) -> Option<(&str, Option<u16>)> {
     let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
         let (host, rest) = rest.split_once(']')?;
@@ -154,8 +134,7 @@ pub(crate) fn split_authority(authority: &str) -> Option<(&str, Option<u16>)> {
     Some((host, port))
 }
 
-/// The API secret. Its `Debug` output is redacted and it has no `Display`: use
-/// [`SecretToken::expose`] where the value is really needed.
+/// The API secret, redacted in `Debug`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SecretToken(Arc<str>);
 
@@ -165,7 +144,7 @@ pub enum InvalidToken {
     /// The token is empty.
     #[error("the token must not be empty")]
     Empty,
-    /// The token is longer than [`SecretToken::MAX_LEN`].
+    /// The token is too long.
     #[error("the token must be at most {} characters long", SecretToken::MAX_LEN)]
     TooLong,
     /// The token contains whitespace, control or non-ASCII characters.
@@ -177,8 +156,7 @@ impl SecretToken {
     /// Longest accepted token, in bytes.
     pub const MAX_LEN: usize = 512;
 
-    /// Validates a user-provided token: 1 to [`Self::MAX_LEN`] printable ASCII characters,
-    /// without whitespace (it must fit in an HTTP header and a URL fragment unchanged).
+    /// Validates a user-provided token: printable ASCII, no whitespace.
     pub fn new(token: &str) -> Result<Self, InvalidToken> {
         if token.is_empty() {
             return Err(InvalidToken::Empty);
@@ -192,7 +170,7 @@ impl SecretToken {
         Ok(Self(Arc::from(token)))
     }
 
-    /// A fresh random token: 256 bits from the operating system's CSPRNG, as 64 hex digits.
+    /// A fresh random 256-bit token, as hex.
     pub fn generate() -> std::io::Result<Self> {
         let mut bytes = [0_u8; 32];
         getrandom::fill(&mut bytes).map_err(std::io::Error::other)?;
@@ -209,8 +187,7 @@ impl SecretToken {
         &self.0
     }
 
-    /// The token percent-encoded for a URL fragment such as `#token=...` (unreserved
-    /// characters are kept, everything else is escaped).
+    /// The token percent-encoded for a URL fragment.
     pub fn to_fragment_value(&self) -> String {
         let mut out = String::with_capacity(self.0.len());
         for byte in self.0.bytes() {
@@ -225,11 +202,9 @@ impl SecretToken {
         out
     }
 
-    /// Constant-time comparison with a presented candidate.
+    /// Constant-time in the content; the length is not secret.
     pub(crate) fn matches(&self, candidate: &[u8]) -> bool {
         use subtle::ConstantTimeEq as _;
-        // The length is not secret (and `ct_eq` returns early on a length mismatch); the content
-        // is compared without data-dependent branches.
         bool::from(self.0.as_bytes().ct_eq(candidate))
     }
 }

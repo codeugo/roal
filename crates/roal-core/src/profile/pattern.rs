@@ -1,17 +1,10 @@
-//! Regex-driven byte-string generation (JOAL used Generex) and single-character matching.
-//!
-//! Patterns are parsed with `regex-syntax` (whose syntax is a superset of what the profiles use:
-//! literals, escapes, classes, groups, alternations and counted repetitions) and compiled into a
-//! tiny generator tree. Every character is mapped to one byte through ISO-8859-1, exactly as JOAL
-//! did (`new String(bytes, ISO_8859_1)`): a profile class such as `[\u0001-ÿ]` yields bytes
-//! `0x01..=0xFF`. Characters above U+00FF cannot be represented and are rejected at load time.
+//! Regex-driven byte generation (JOAL's Generex): each character is one ISO-8859-1 byte, like JOAL.
 
 use rand::{Rng, RngExt};
 use regex_syntax::hir::{Class, Hir, HirKind};
 
-/// Extra repetitions allowed for unbounded quantifiers (`*`, `+`, `{n,}`).
+/// Extra repetitions allowed for unbounded quantifiers.
 const UNBOUNDED_EXTRA: u32 = 8;
-/// Hard cap on a single quantifier, to bound generated sizes.
 const MAX_REPEAT: u32 = 256;
 
 /// Why a pattern cannot be used.
@@ -23,15 +16,14 @@ pub enum PatternError {
     /// A literal character outside ISO-8859-1.
     #[error("character {0:?} is outside ISO-8859-1 and cannot be sent as a single byte")]
     NonLatin1(char),
-    /// A character class that contains no ISO-8859-1 character.
+    /// A character class with no ISO-8859-1 character.
     #[error("a character class matches no ISO-8859-1 character")]
     EmptyClass,
-    /// A quantifier larger than the supported maximum.
+    /// A quantifier above the supported maximum.
     #[error("repetition count larger than {MAX_REPEAT}")]
     RepetitionTooLarge,
 }
 
-/// Parses a pattern with the default `regex-syntax` settings.
 pub(crate) fn parse(pattern: &str) -> Result<Hir, PatternError> {
     regex_syntax::parse(pattern).map_err(|e| {
         PatternError::Syntax(
@@ -45,7 +37,6 @@ pub(crate) fn parse(pattern: &str) -> Result<Hir, PatternError> {
     })
 }
 
-/// A compiled byte-string generator.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pattern {
     source: String,
@@ -55,7 +46,7 @@ pub(crate) struct Pattern {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Node {
     Bytes(Vec<u8>),
-    /// A character class, as the list of its bytes in ascending order (never empty).
+    /// Never empty.
     Class(Vec<u8>),
     Repeat {
         node: Box<Node>,
@@ -67,7 +58,6 @@ enum Node {
 }
 
 impl Pattern {
-    /// Compiles `pattern` for generation.
     pub(crate) fn compile(pattern: &str) -> Result<Self, PatternError> {
         let hir = parse(pattern)?;
         Ok(Self {
@@ -76,22 +66,18 @@ impl Pattern {
         })
     }
 
-    /// The original pattern text.
     pub(crate) fn source(&self) -> &str {
         &self.source
     }
 
-    /// Appends one random match to `out`.
     pub(crate) fn generate_into(&self, rng: &mut impl Rng, out: &mut Vec<u8>) {
         generate(&self.root, rng, out);
     }
 
-    /// Minimum and maximum generated lengths, in bytes.
     pub(crate) fn length_bounds(&self) -> (u64, u64) {
         bounds(&self.root)
     }
 
-    /// Every byte the generator can emit.
     pub(crate) fn possible_bytes(&self) -> [bool; 256] {
         let mut set = [false; 256];
         collect_bytes(&self.root, &mut set);
@@ -111,7 +97,6 @@ fn compile(hir: &Hir) -> Result<Node, PatternError> {
             Node::Bytes(text.chars().map(latin1).collect::<Result<_, _>>()?)
         }
         HirKind::Class(class) => {
-            // Characters above U+00FF are left out: they have no ISO-8859-1 byte.
             let bytes: Vec<u8> = match class {
                 Class::Unicode(unicode) => unicode
                     .ranges()
@@ -225,7 +210,7 @@ fn can_match_empty(hir: &Hir) -> bool {
     }
 }
 
-/// Whether `hir` matches exactly the one-character string `c` (Java `Pattern.matches`).
+/// A whole-string match, like Java's `Pattern.matches`.
 pub(crate) fn matches_single_char(hir: &Hir, c: char) -> bool {
     match hir.kind() {
         HirKind::Empty | HirKind::Look(_) => false,
@@ -295,7 +280,7 @@ mod tests {
 
     #[test]
     fn utorrent_pattern_maps_latin1_to_single_bytes() {
-        // As decoded by the JSON parser from "-UT3500-(\u008c«)[\u0001-ÿ]{10}".
+        // As JSON-decoded from "-UT3500-(\u008c«)[\u0001-ÿ]{10}".
         let pattern = Pattern::compile("-UT3500-(\u{8c}\u{ab})[\u{1}-\u{ff}]{10}").unwrap();
         assert_eq!(pattern.length_bounds(), (20, 20));
         let mut rng = rng();

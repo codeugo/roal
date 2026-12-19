@@ -1,5 +1,3 @@
-//! The torrents directory: scanning, adding, archiving, and change notifications.
-
 use std::collections::HashMap;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -12,10 +10,8 @@ use crate::error::{Error, Result};
 use crate::files;
 use crate::metainfo::{MAX_TORRENT_FILE_SIZE, Metainfo, MetainfoError};
 
-/// Name of the archive sub-directory of the torrents directory.
 pub(crate) const ARCHIVE_DIR: &str = "archived";
 
-/// Identity of a file version: an unchanged stamp means the file need not be parsed again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct FileStamp {
     len: u64,
@@ -26,38 +22,35 @@ struct FileStamp {
 struct CachedFile {
     stamp: FileStamp,
     parsed: Result<Metainfo, MetainfoError>,
-    /// When the file was first seen with this stamp: an invalid file settles from then on.
+    /// An invalid file settles from then on.
     seen_since: Instant,
 }
 
-/// Parse cache carried from one scan to the next (moved into the blocking scan task and back).
 #[derive(Debug, Default)]
 pub(crate) struct ScanCache {
     files: HashMap<PathBuf, CachedFile>,
 }
 
-/// A torrent file found by a scan.
 #[derive(Debug, Clone)]
 pub(crate) struct FoundTorrent {
     pub(crate) path: PathBuf,
     pub(crate) metainfo: Metainfo,
 }
 
-/// Result of a scan.
 #[derive(Debug, Default)]
 pub(crate) struct ScanOutcome {
-    /// Valid torrents, one per info hash (the first file name wins), sorted by path.
+    /// One per info hash, the first path wins.
     pub(crate) torrents: Vec<FoundTorrent>,
-    /// Invalid files that were archived (file name, reason).
+    /// `(file name, reason)`.
     pub(crate) archived_invalid: Vec<(String, String)>,
 }
 
-/// A `.torrent` file of a torrents directory, as listed by [`list_torrents`].
+/// A `.torrent` file of the torrents directory.
 #[derive(Debug)]
 pub struct LocalTorrent {
     /// Full path.
     pub path: PathBuf,
-    /// Parsed metainfo, or why the file could not be read or is invalid.
+    /// Parsed metainfo, or why it is unreadable or invalid.
     pub metainfo: Result<Metainfo>,
 }
 
@@ -82,7 +75,7 @@ fn torrent_paths(dir: &Path) -> Result<Vec<(PathBuf, FileStamp)>> {
         if !is_torrent_file(&name) {
             continue;
         }
-        // Follow symlinks: metadata() rather than entry.metadata().
+        // Follows symlinks, unlike `entry.metadata()`.
         let Ok(meta) = std::fs::metadata(entry.path()) else {
             continue;
         };
@@ -100,9 +93,7 @@ fn torrent_paths(dir: &Path) -> Result<Vec<(PathBuf, FileStamp)>> {
     Ok(paths)
 }
 
-/// Reads and parses a torrent file. A file that cannot be read (the outer error) says nothing
-/// about its content, and may be readable a moment later (locked by another program on Windows,
-/// opened by an antivirus): only the inner error means an invalid torrent.
+/// Only the inner error means invalid: an unreadable file may be locked for a moment on Windows.
 fn parse_file(path: &Path, stamp: FileStamp) -> std::io::Result<Result<Metainfo, MetainfoError>> {
     if stamp.len > MAX_TORRENT_FILE_SIZE as u64 {
         return Ok(Err(MetainfoError::TooLarge));
@@ -110,7 +101,6 @@ fn parse_file(path: &Path, stamp: FileStamp) -> std::io::Result<Result<Metainfo,
     Ok(Metainfo::from_bytes(&std::fs::read(path)?))
 }
 
-/// Lists the `.torrent` files of `dir` (not recursive), parsed, sorted by path.
 pub(crate) fn list_torrents(dir: &Path) -> Result<Vec<LocalTorrent>> {
     Ok(torrent_paths(dir)?
         .into_iter()
@@ -124,8 +114,7 @@ pub(crate) fn list_torrents(dir: &Path) -> Result<Vec<LocalTorrent>> {
         .collect())
 }
 
-/// Scans `dir` (blocking). Files invalid with an unchanged stamp for at least `settle` are moved
-/// to the archive: a file still being copied gets a second chance.
+/// Blocking. Archives files invalid for `settle`, so a file being copied gets a second chance.
 pub(crate) fn scan(
     dir: &Path,
     mut cache: ScanCache,
@@ -148,8 +137,7 @@ pub(crate) fn scan(
                     parsed,
                     seen_since: now,
                 },
-                // What the file held before still stands: a torrent it described is not taken
-                // for removed. Its old stamp makes the next scan read it again.
+                // Keep the previous content; its old stamp makes the next scan read it again.
                 Err(e) => {
                     tracing::warn!(path = %path.display(), error = %e, "cannot read torrent file");
                     let Some(previous) = previous else {
@@ -190,7 +178,6 @@ pub(crate) fn scan(
     (cache, Ok(outcome))
 }
 
-/// Moves a torrent file into `<dir>/archived/`, replacing a file of the same name.
 pub(crate) fn archive(dir: &Path, path: &Path) -> Result<PathBuf> {
     let archive_dir = dir.join(ARCHIVE_DIR);
     files::create_private_dir_all(&archive_dir)
@@ -211,7 +198,6 @@ pub(crate) fn archive(dir: &Path, path: &Path) -> Result<PathBuf> {
     }
 }
 
-/// Deletes a torrent file. A file that is already gone is not an error.
 pub(crate) fn delete(path: &Path) -> Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -220,8 +206,6 @@ pub(crate) fn delete(path: &Path) -> Result<()> {
     }
 }
 
-/// A safe file name for an uploaded torrent: the last path component of `requested`, stripped of
-/// characters that are invalid on common file systems, ending in `.torrent`.
 pub(crate) fn sanitize_file_name(requested: &str, fallback: &str) -> String {
     let last = requested.rsplit(['/', '\\']).next().unwrap_or_default();
     let clean = |s: &str| -> String {
@@ -232,7 +216,7 @@ pub(crate) fn sanitize_file_name(requested: &str, fallback: &str) -> String {
                     && !matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*')
             })
             .collect();
-        // ASCII lowercasing keeps byte offsets, and ".torrent" is ASCII: the cut is on a boundary.
+        // ASCII lowercasing keeps byte offsets, so the cut is on a char boundary.
         if kept.to_ascii_lowercase().ends_with(".torrent") {
             kept.truncate(kept.len() - ".torrent".len());
         }
@@ -248,7 +232,6 @@ pub(crate) fn sanitize_file_name(requested: &str, fallback: &str) -> String {
     if stem.is_empty() {
         "torrent".clone_into(&mut stem);
     }
-    // Keep names reasonably short (bytes), on a char boundary.
     let mut end = stem.len().min(200);
     while !stem.is_char_boundary(end) {
         end -= 1;
@@ -257,12 +240,7 @@ pub(crate) fn sanitize_file_name(requested: &str, fallback: &str) -> String {
     format!("{stem}.torrent")
 }
 
-/// Writes a new torrent file into `dir` under a unique name (`name (2).torrent` on collision),
-/// owner-only on Unix.
-///
-/// Safe against concurrent writers, in this process or others: the content goes to a hidden
-/// temporary file with a unique name (ignored by scans), then a free final name is claimed
-/// atomically, never replacing an existing file.
+/// Safe against concurrent writers: a free name is claimed atomically, never replacing a file.
 pub(crate) fn write_new(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<PathBuf> {
     files::create_private_dir_all(dir)
         .map_err(|e| Error::io(format!("cannot create {}", dir.display()), e))?;
@@ -292,11 +270,7 @@ fn claim_free_name(dir: &Path, stem: &str, tmp: &Path, hard_links: bool) -> Resu
     Err(Error::Conflict(format!("too many files named {stem}")))
 }
 
-/// Gives the complete file `tmp` the name `path` unless that name is taken (`AlreadyExists`),
-/// atomically on Unix and Windows alike: a hard link never replaces an existing file. File systems
-/// without hard links (FAT, some network shares) get an exclusive create of `path` instead, an
-/// empty placeholder at once replaced by renaming `tmp` over it (scans may see the placeholder for
-/// an instant, as an incomplete file).
+/// A hard link never replaces a file; without them, an exclusive placeholder is renamed over.
 fn claim(tmp: &Path, path: &Path, hard_links: bool) -> std::io::Result<()> {
     if hard_links {
         match std::fs::hard_link(tmp, path) {
@@ -309,24 +283,18 @@ fn claim(tmp: &Path, path: &Path, hard_links: bool) -> std::io::Result<()> {
     }
     drop(files::create_private_file(path)?);
     std::fs::rename(tmp, path).inspect_err(|_| {
-        // Our own placeholder.
         let _ = std::fs::remove_file(path);
     })
 }
 
-/// What changed on disk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum DirChange {
     Torrents,
     Clients,
-    /// `config.json` was written, replaced or removed.
     Config,
 }
 
-/// A watched location under both of the spellings an event may carry: the path as configured,
-/// and its canonical form. Some backends (`FSEvents` on macOS) report canonical paths, which
-/// differ from the configured one whenever the data directory is reached through a symlink
-/// (`/var/…` → `/private/var/…`).
+/// Matched as given and canonical: `FSEvents` reports canonical paths (`/var` → `/private/var`).
 #[derive(Debug)]
 struct WatchedPath {
     given: PathBuf,
@@ -346,12 +314,10 @@ impl WatchedPath {
     }
 }
 
-/// Maps the path of a file-system event to what it means for the engine.
 #[derive(Debug)]
 struct WatchTargets {
     torrents: WatchedPath,
     clients: WatchedPath,
-    /// The data-directory root, which holds `config.json`.
     root: WatchedPath,
 }
 
@@ -381,8 +347,6 @@ impl WatchTargets {
     }
 }
 
-/// Watches the torrents and clients directories and the configuration file (non-recursive).
-/// Dropping it stops watching.
 pub(crate) struct Watcher {
     _inner: notify::RecommendedWatcher,
 }
@@ -394,8 +358,7 @@ impl std::fmt::Debug for Watcher {
 }
 
 impl Watcher {
-    /// Starts watching; changes are sent on `tx`, possibly several times for one event (the
-    /// receiver coalesces them).
+    /// May send a change several times; the receiver coalesces them.
     pub(crate) fn start(
         data_dir: &DataDir,
         tx: mpsc::UnboundedSender<DirChange>,
@@ -407,8 +370,7 @@ impl Watcher {
                 let event = match event {
                     Ok(event) if matches!(event.kind, notify::EventKind::Access(_)) => return,
                     Ok(event) if !event.paths.is_empty() => event,
-                    // Watcher errors and events without paths: every reload, as they are cheap
-                    // and self-correcting.
+                    // Errors and pathless events: reload everything, cheap and self-correcting.
                     _ => {
                         for change in [DirChange::Torrents, DirChange::Clients, DirChange::Config] {
                             let _ = tx.send(change);
@@ -428,7 +390,7 @@ impl Watcher {
         if clients_dir.is_dir() {
             watcher.watch(&clients_dir, notify::RecursiveMode::NonRecursive)?;
         }
-        // The file itself cannot be watched: editors and `Config::save` replace it by renaming.
+        // Not `config.json` itself: editors and `Config::save` replace it by renaming.
         if data_dir.root().is_dir() {
             watcher.watch(data_dir.root(), notify::RecursiveMode::NonRecursive)?;
         }
@@ -447,7 +409,6 @@ mod tests {
             given: PathBuf::from(given),
             canonical: Some(PathBuf::from(canonical)),
         };
-        // What FSEvents does on macOS: `/var` is a symlink to `/private/var`.
         let targets = WatchTargets {
             torrents: watched("/var/data/torrents", "/private/var/data/torrents"),
             clients: watched("/var/data/clients", "/private/var/data/clients"),
@@ -510,17 +471,14 @@ mod tests {
             .iter()
             .map(|t| t.metainfo.name().to_owned())
             .collect();
-        // `a-copy.torrent` sorts first and wins; `a.TORRENT` is a duplicate.
         assert_eq!(names, ["a", "b"]);
         assert_eq!(outcome.torrents[0].path, root.join("a-copy.torrent"));
         assert_eq!(outcome.archived_invalid.len(), 0);
 
-        // Still invalid, but not settled: kept.
         let (cache, outcome) = scan(root, cache, Duration::from_secs(3600));
         assert_eq!(outcome.unwrap().archived_invalid.len(), 0);
         assert!(root.join("broken.torrent").exists());
 
-        // Settled: archived.
         let (_, outcome) = scan(root, cache, Duration::ZERO);
         let outcome = outcome.unwrap();
         assert_eq!(outcome.archived_invalid.len(), 1);
@@ -529,7 +487,6 @@ mod tests {
         assert!(root.join(ARCHIVE_DIR).join("broken.torrent").exists());
     }
 
-    /// Regression: a file that could not be read was taken for an invalid torrent and archived.
     #[cfg(windows)]
     #[test]
     fn unreadable_files_are_not_archived() {
@@ -537,7 +494,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("locked.torrent");
         std::fs::write(&path, torrent_bytes("a", 100, &[])).unwrap();
-        // Opened without sharing, as some programs do while they write a file.
+        // No sharing: the file cannot be read meanwhile.
         let lock = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(0)
@@ -555,8 +512,6 @@ mod tests {
         assert_eq!(outcome.unwrap().torrents.len(), 1);
     }
 
-    /// A known torrent whose file changes and cannot be read at that moment is kept as it was,
-    /// not taken for removed, and the file is read again at the next scan.
     #[cfg(windows)]
     #[test]
     fn known_torrents_survive_a_moment_unreadable() {
@@ -620,8 +575,6 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
     }
 
-    /// Regression: concurrent writers of the same name shared one temporary file and could
-    /// replace each other's file, losing torrents while reporting success.
     #[test]
     fn concurrent_writers_never_lose_a_file() {
         for hard_links in [true, false] {

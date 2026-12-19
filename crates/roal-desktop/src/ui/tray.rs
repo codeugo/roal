@@ -1,6 +1,4 @@
-//! The notification-area (Windows, Linux) / menu bar (macOS) icon and its menu:
-//! Show/Hide · Start/Stop seeding · Open data folder · Quit. A left click toggles the window
-//! (Windows and Linux; on macOS a click opens the menu, as status items do).
+//! The tray (or macOS menu bar) icon and its menu.
 
 #[cfg(target_os = "linux")]
 use std::time::Duration;
@@ -12,15 +10,10 @@ use crate::i18n::tr;
 
 use super::{icons, ids};
 
-/// How long the start-up may wait for the session bus to say whether there is a tray (Linux).
 #[cfg(target_os = "linux")]
 const HOST_PROBE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// Whether the desktop can show a tray icon. On Linux the icon is an application indicator
-/// (status notifier item), shown only while an `org.kde.StatusNotifierWatcher` runs on the
-/// session bus: GNOME without its app indicator extension, Windows' WSL GUI or a bare window
-/// manager have none, and the icon would then be invisible, the window impossible to bring back
-/// once hidden. Same test as `wxTaskBarIcon::IsAvailable()`, which wxdragon does not expose.
+/// Without a `StatusNotifierWatcher` (bare GNOME, WSL) a hidden window could not be brought back.
 #[cfg(target_os = "linux")]
 pub(crate) fn host_available(runtime: &Runtime) -> bool {
     const WATCHER: &str = "org.kde.StatusNotifierWatcher";
@@ -55,15 +48,12 @@ pub(crate) fn host_available(runtime: &Runtime) -> bool {
     }
 }
 
-/// Whether the desktop can show a tray icon: the notification area (Windows) and the menu bar
-/// (macOS) are always there.
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn host_available(_runtime: &Runtime) -> bool {
     true
 }
 
-/// The tray icon. Its menu is a template that wxWidgets copies (at each popup; on Linux each
-/// time the icon is set), so the labels are kept current on the template.
+/// The menu is a template that wxWidgets copies at each popup, on Linux when the icon is set.
 pub(crate) struct Tray {
     icon: TaskBarIcon,
     bundle: BitmapBundle,
@@ -73,18 +63,13 @@ pub(crate) struct Tray {
 }
 
 impl Tray {
-    /// Installs the icon. `on_command` receives the menu commands (see [`ids`]); `on_click`
-    /// the left clicks.
     pub(crate) fn install(
         on_command: impl Fn(Id) + 'static,
         on_click: impl Fn() + 'static,
     ) -> Self {
         let s = tr();
         let bundle = icons::tray_icon();
-        // The menu must be in place before the icon is set: on Linux, setting the icon builds
-        // the AppIndicator, which takes its menu from wxWidgets' `CreatePopupMenu()` there and
-        // then, and wxWidgets (3.3, src/gtk/taskbar.cpp) dereferences that menu unchecked:
-        // wxdragon returns no menu until `set_popup_menu`, hence a crash at startup.
+        // Menu before icon: on Linux wxWidgets 3.3 dereferences the indicator's menu unchecked.
         let icon = TaskBarIcon::builder().build();
         let mut menu = Menu::builder()
             .append_item(ids::TOGGLE_WINDOW, s.tray_hide, "")
@@ -115,7 +100,6 @@ impl Tray {
         }
     }
 
-    /// Updates the menu labels and the tooltip.
     pub(crate) fn update(
         &mut self,
         window_visible: bool,
@@ -148,9 +132,7 @@ impl Tray {
         if tooltip_changed {
             tooltip.clone_into(&mut self.tooltip);
         }
-        // Linux (AppIndicator): the menu shown is the copy taken when the icon was last set, and
-        // there is no tooltip; setting the icon again publishes the new labels. Elsewhere the
-        // template is copied at each popup, and setting the icon updates the tooltip.
+        // On Linux setting the icon publishes the menu (no tooltip); elsewhere it sets the tooltip.
         let refresh = if cfg!(target_os = "linux") {
             state_changed
         } else {
@@ -161,18 +143,17 @@ impl Tray {
         }
     }
 
-    /// The icon, to attach notifications to it.
     pub(crate) fn icon(&self) -> &TaskBarIcon {
         &self.icon
     }
 
-    /// Removes the icon (before exiting: the hidden window behind it would keep the app alive).
+    /// Before exiting: the hidden window behind the icon would keep the app alive.
     pub(crate) fn remove(&self) {
         self.icon.remove_icon();
         self.icon.destroy();
     }
 
-    /// Takes the icon out of the notification area, keeping the object.
+    /// Keeps the object.
     pub(crate) fn hide(&self) {
         self.icon.remove_icon();
     }
@@ -184,7 +165,6 @@ impl Tray {
     }
 }
 
-/// A menu label without its `\t…` accelerator (the tray menu has no keyboard shortcuts).
 fn strip_accelerator(label: &str) -> &str {
     label.split_once('\t').map_or(label, |(text, _)| text)
 }

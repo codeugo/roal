@@ -1,5 +1,3 @@
-//! Peer listening port and external address discovery.
-
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 
@@ -10,10 +8,8 @@ use tokio::task::JoinHandle;
 use crate::error::{Error, Result};
 use crate::tracker::Announcer;
 
-/// Ephemeral port range scanned for a free peer port (JOAL: 49152..=65534).
 const PORT_RANGE: std::ops::RangeInclusive<u16> = 49152..=65534;
 
-/// Public IPv4 echo services (JOAL's list), queried in random order through the tracker transport.
 pub(crate) const IPV4_PROVIDERS: &[&str] = &[
     "http://whatismyip.akamai.com",
     "http://ipecho.net/plain",
@@ -26,21 +22,15 @@ pub(crate) const IPV4_PROVIDERS: &[&str] = &[
     "https://checkip.amazonaws.com",
 ];
 
-/// The peer port and the sockets bound on it for the lifetime of the engine.
 #[derive(Debug)]
 pub(crate) struct PeerPort {
     pub(crate) port: u16,
     pub(crate) listener: TcpListener,
-    /// UDP sockets on the same port number (IPv4, IPv6), for UDP tracker traffic.
     pub(crate) udp_v4: Option<UdpSocket>,
     pub(crate) udp_v6: Option<UdpSocket>,
 }
 
-/// Binds the peer port: `requested` if given (it must bind); else `saved`, the port of earlier
-/// runs, if it can still be bound; else the first port of the range, from a random start, free
-/// for both TCP and UDP (or for TCP only if there is none).
-///
-/// UDP is best effort: without it, UDP trackers are contacted from ephemeral ports.
+/// `requested` must bind; else `saved`; else a random free port, preferably free for UDP too.
 pub(crate) async fn bind_peer_port(
     requested: Option<u16>,
     saved: Option<u16>,
@@ -49,7 +39,7 @@ pub(crate) async fn bind_peer_port(
     if let Some(port) = requested {
         let error = |e| Error::io(format!("cannot bind peer port {port}"), e);
         let listener = bind_tcp(port).await.map_err(error)?;
-        // The port actually bound (`requested` may be 0).
+        // `requested` may be 0.
         let port = listener.local_addr().map_err(error)?.port();
         return Ok(with_udp(port, listener));
     }
@@ -91,7 +81,6 @@ async fn bind_tcp(port: u16) -> std::io::Result<TcpListener> {
     TcpListener::bind(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))).await
 }
 
-/// Adds the UDP sockets of `port`, if they can be bound.
 fn with_udp(port: u16, listener: TcpListener) -> PeerPort {
     let udp_v4 = bind_udp_v4(port)
         .map_err(|error| {
@@ -115,8 +104,7 @@ fn bind_udp_v4(port: u16) -> std::io::Result<UdpSocket> {
     UdpSocket::from_std(socket)
 }
 
-/// An IPv6-only socket (dual-stack sockets are the default on Linux, and would collide with the
-/// IPv4 socket bound on the same port).
+/// IPv6-only: a Linux dual-stack socket would collide with the IPv4 one on the same port.
 fn bind_udp_v6(port: u16) -> std::io::Result<UdpSocket> {
     use socket2::{Domain, Protocol, Socket, Type};
     let socket = Socket::new(Domain::IPV6, Type::DGRAM, Some(Protocol::UDP))?;
@@ -126,7 +114,7 @@ fn bind_udp_v6(port: u16) -> std::io::Result<UdpSocket> {
     UdpSocket::from_std(socket.into())
 }
 
-/// Accepts and immediately closes incoming connections, so the port looks like a live client.
+/// Accepts and closes connections, so the port looks like a live client.
 pub(crate) fn spawn_accept_loop(listener: TcpListener) -> JoinHandle<()> {
     tokio::spawn(async move {
         loop {
@@ -141,8 +129,7 @@ pub(crate) fn spawn_accept_loop(listener: TcpListener) -> JoinHandle<()> {
     })
 }
 
-/// The global IPv6 address the OS would use to reach the Internet, if any. Uses an unconnected
-/// UDP "connect" (route lookup only): no packet is sent.
+/// UDP "connect" is a route lookup only: no packet is sent.
 pub(crate) fn local_global_ipv6() -> Option<Ipv6Addr> {
     let socket = std::net::UdpSocket::bind((Ipv6Addr::UNSPECIFIED, 0)).ok()?;
     socket
@@ -163,7 +150,6 @@ fn is_global_ipv6(ip: Ipv6Addr) -> bool {
     (s[0] & 0xe000) == 0x2000 && !(s[0] == 0x2001 && (s[1] == 0x0db8 || s[1] == 0))
 }
 
-/// Asks the IPv4 echo services `providers` (in this order) until one answers with an address.
 pub(crate) async fn discover_ipv4(
     announcer: Arc<dyn Announcer>,
     providers: Vec<&'static str>,
@@ -202,7 +188,6 @@ mod tests {
         let mut rng = StdRng::seed_from_u64(1);
         let first = bind_peer_port(None, None, &mut rng).await.unwrap();
         assert!(PORT_RANGE.contains(&first.port));
-        // A random choice is free for UDP too, on the same port number.
         let udp = first.udp_v4.as_ref().unwrap();
         assert_eq!(udp.local_addr().unwrap().port(), first.port);
         if let Some(v6) = &first.udp_v6 {
@@ -216,7 +201,6 @@ mod tests {
                 .is_err()
         );
 
-        // A saved port is reused when free, replaced when busy.
         let busy = first.port;
         let other = bind_peer_port(None, Some(busy), &mut rng).await.unwrap();
         assert_ne!(other.port, busy);
@@ -235,7 +219,7 @@ mod tests {
         let udp = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).unwrap();
         let port = udp.local_addr().unwrap().port();
         let Ok(peer) = bind_peer_port(Some(port), None, &mut rng).await else {
-            // The TCP port of the same number happens to be taken: nothing to test.
+            // TCP port of that number already taken: nothing to test.
             return;
         };
         assert_eq!(peer.port, port);

@@ -1,5 +1,3 @@
-//! `roal config show|get|set|path`.
-
 use anyhow::Context as _;
 use roal_core::Config;
 use roal_core::model::Snapshot;
@@ -12,7 +10,6 @@ use crate::context::Ctx;
 use crate::error::Failure;
 use crate::output::{self, Align, Cell, Table, style};
 
-/// The configuration keys, their value type and a short description.
 const KEYS: [(&str, Kind, &str); 7] = [
     (
         "minUploadRate",
@@ -101,7 +98,6 @@ pub(crate) async fn run(ctx: &Ctx, command: ConfigCommand) -> anyhow::Result<()>
             assignments,
             connect,
         } => {
-            // Parse everything before touching anything.
             let mut changes = Vec::with_capacity(assignments.len());
             for assignment in &assignments {
                 let (key, raw) = assignment.split_once('=').ok_or_else(|| {
@@ -154,8 +150,6 @@ pub(crate) async fn run(ctx: &Ctx, command: ConfigCommand) -> anyhow::Result<()>
     }
 }
 
-/// After an offline `set` while an engine without control endpoint (the desktop app) runs on
-/// the data directory: it watches `config.json` and applies the change like one made from its UI.
 fn note_live_engine<'a>(ctx: &Ctx, mut keys: impl Iterator<Item = &'a str>) {
     let restart = keys.any(|key| matches!(key, "client" | "proxy"));
     output::eprintln(&ctx.err.paint(
@@ -183,7 +177,6 @@ async fn load(ctx: &Ctx, instance: Option<&ApiClient>) -> anyhow::Result<Config>
         .with_context(|| format!("cannot load {}", path.display()))
 }
 
-/// Maps `max-upload-rate`, `max_upload_rate`, `MaxUploadRate`... to `maxUploadRate`.
 fn canonical_key(key: &str) -> anyhow::Result<(&'static str, Kind)> {
     let normalize = |s: &str| -> String {
         s.chars()
@@ -245,7 +238,6 @@ fn parse_value(key: &str, kind: Kind, raw: &str) -> anyhow::Result<Value> {
     })
 }
 
-/// A value as printed by `get`/`show`: strings unquoted, `null` as `none`.
 fn display(value: &Value) -> String {
     match value {
         Value::Null => "none".to_owned(),

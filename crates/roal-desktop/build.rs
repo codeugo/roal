@@ -1,8 +1,4 @@
-//! Build script: on Windows, compiles and links the executable's resources: its icon, version
-//! information and the application manifest (`windows/roal.exe.manifest`), which enables Common
-//! Controls v6 and per-monitor DPI awareness; wxWidgets needs both to draw themed native controls.
-//! The `.rc` file is generated from `windows/roal.rc.in` with the crate version filled in.
-//! Nothing to do for other targets.
+//! Build script: embeds the Windows icon, version information and manifest.
 
 use std::env;
 use std::path::{Path, PathBuf};
@@ -19,8 +15,7 @@ fn main() {
         return;
     }
     if let Err(error) = compile_resources() {
-        // Without the manifest wxWidgets falls back to unthemed controls and warns at startup:
-        // failing the build is better than shipping that. Panicking is how a build script fails.
+        // Without the manifest wxWidgets draws unthemed controls: better to fail the build.
         panic!("cannot build the Windows resources: {error}");
     }
 }
@@ -48,7 +43,7 @@ fn compile_resources() -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// `1.2.3-beta.1` → `1,2,3,0` (the numeric form of a `VERSIONINFO`).
+/// `1.2.3-beta.1` → `1,2,3,0`.
 fn version_comma(version: &str) -> String {
     let mut parts = version
         .split(['.', '-', '+'])
@@ -57,7 +52,6 @@ fn version_comma(version: &str) -> String {
     format!("{},{},{},0", next(), next(), next())
 }
 
-/// A path as an `.rc` string literal body (backslashes doubled).
 fn rc_path(path: &Path) -> String {
     path.display().to_string().replace('\\', "\\\\")
 }

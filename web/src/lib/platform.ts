@@ -8,8 +8,8 @@ function platformName(): string {
   return data?.platform || navigator.platform || '';
 }
 
-/** Windows puts OK before Cancel; macOS and GNOME put Cancel first (like wxStdDialogButtonSizer). */
+/** Windows puts OK before Cancel; macOS and GNOME put Cancel first. */
 export const okFirst = /^win/i.test(platformName());
 
-/** The primary shortcut modifier: Cmd on Apple platforms, Ctrl elsewhere. */
+/** Cmd instead of Ctrl. */
 export const isApple = /mac|iphone|ipad/i.test(platformName());

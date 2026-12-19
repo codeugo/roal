@@ -1,7 +1,5 @@
-//! End-to-end tests: the real server on port 0 over a real engine on a temporary data directory.
-//! No tracker is ever contacted: seeding stays stopped, or the data directory has no torrent.
+//! End-to-end API tests; no tracker is ever contacted.
 
-// Test code: a panic is the failure report.
 #![allow(clippy::unwrap_used, clippy::too_many_lines)]
 
 use std::net::SocketAddr;
@@ -22,7 +20,6 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
 const TOKEN: &str = "test-token";
 
-/// A tiny valid single-file torrent (its tracker is a closed local port).
 fn torrent(name: &str, size: u64) -> Vec<u8> {
     let announce = "http://127.0.0.1:9/announce";
     let pieces = size.div_ceil(16384).max(1);
@@ -189,15 +186,12 @@ async fn rest_api_contract() {
     let addr = h.addr();
     assert_eq!(h.server.local_url(), format!("http://{addr}/"));
 
-    // Health needs no token.
     let health = get(addr, "/api/v1/health", None).await;
     assert_eq!(health.status, StatusCode::OK);
     assert_eq!(health.json(), json!({ "status": "ok" }));
     assert_eq!(health.headers[header::CACHE_CONTROL], "no-store");
 
-    // Every other route does. A wrong token goes through the same check, but it counts towards
-    // the lockout of guessing clients (10 per address, see `failed_authentication_is_damped`):
-    // it is tried on the first routes only.
+    // Wrong tokens only on the first 10 routes: more would trip the lockout.
     for (index, (method, path)) in [
         (Method::GET, "/api/v1/state"),
         (Method::POST, "/api/v1/seeding/start"),
@@ -246,7 +240,6 @@ async fn rest_api_contract() {
         }
     }
 
-    // State.
     let state = get(addr, "/api/v1/state", Some(TOKEN)).await;
     assert_eq!(state.status, StatusCode::OK);
     let snapshot = state.json();
@@ -255,11 +248,9 @@ async fn rest_api_contract() {
     assert_eq!(snapshot["torrents"], json!([]));
     assert!(snapshot["availableClients"].as_array().unwrap().len() >= 96);
 
-    // Clients.
     let clients = get(addr, "/api/v1/clients", Some(TOKEN)).await.json();
     assert_eq!(clients, snapshot["availableClients"]);
 
-    // Config: read, update, reject invalid values and malformed bodies.
     let mut config = get(addr, "/api/v1/config", Some(TOKEN)).await.json();
     assert_eq!(config, snapshot["config"]);
     config["simultaneousSeed"] = json!(7);
@@ -290,7 +281,6 @@ async fn rest_api_contract() {
     assert_eq!(malformed.status, StatusCode::BAD_REQUEST);
     assert_eq!(malformed.error_code(), "invalid_config");
 
-    // Torrents: upload, list, duplicates, invalid files, removal.
     let first = torrent("first", 100_000);
     let added = upload(addr, &[("first.torrent", &first)]).await;
     assert_eq!(added.status, StatusCode::CREATED);
@@ -322,7 +312,6 @@ async fn rest_api_contract() {
     let garbage = upload(addr, &[("bad.torrent", b"not bencode")]).await;
     assert_eq!(garbage.status, StatusCode::BAD_REQUEST);
     assert_eq!(garbage.error_code(), "invalid_torrent");
-    // A batch with one invalid file adds nothing.
     let mixed = upload(
         addr,
         &[
@@ -355,7 +344,6 @@ async fn rest_api_contract() {
     let bogus = call(addr, Method::DELETE, "/api/v1/torrents/not-a-hash").await;
     assert_eq!(bogus.error_code(), "not_found");
 
-    // Unknown API routes get the JSON envelope.
     let unknown = get(addr, "/api/v1/nope", Some(TOKEN)).await;
     assert_eq!(unknown.status, StatusCode::NOT_FOUND);
     assert_eq!(unknown.error_code(), "not_found");
@@ -365,7 +353,6 @@ async fn rest_api_contract() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn seeding_start_and_stop() {
-    // No torrent: starting a session contacts no tracker.
     let h = Harness::start(|_| {}).await;
     let addr = h.addr();
     let started = call(addr, Method::POST, "/api/v1/seeding/start").await;
@@ -374,7 +361,6 @@ async fn seeding_start_and_stop() {
     let state = get(addr, "/api/v1/state", Some(TOKEN)).await.json();
     assert_eq!(state["seeding"], true);
     assert!(state["client"]["userAgent"].is_string());
-    // Idempotent.
     assert_eq!(
         call(addr, Method::POST, "/api/v1/seeding/start")
             .await
@@ -392,7 +378,6 @@ async fn seeding_start_and_stop() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pausing_and_resuming_torrents() {
-    // Seeding stays stopped: no tracker is contacted.
     let h = Harness::start(|_| {}).await;
     let addr = h.addr();
     let bytes = torrent("held", 1000);
@@ -410,7 +395,6 @@ async fn pausing_and_resuming_torrents() {
     auth(&mut socket, TOKEN).await;
     assert_eq!(next_json(&mut socket).await["type"], "snapshot");
 
-    // Idempotent, any case; the change is broadcast and kept in state.json.
     for path in [
         format!("/api/v1/torrents/{hash}/pause"),
         format!("/api/v1/torrents/{}/pause", hash.to_uppercase()),
@@ -448,7 +432,6 @@ async fn pausing_and_resuming_torrents() {
         StatusCode::NO_CONTENT
     );
 
-    // Unknown and malformed torrents.
     for path in [
         "/api/v1/torrents/c12fe1c06bba254a9dc9f519b335aa7c1367a88a/pause",
         "/api/v1/torrents/not-a-hash/resume",
@@ -465,7 +448,7 @@ async fn pausing_and_resuming_torrents() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn announce_log_route() {
-    // Seeding stays stopped: the log is empty (its content is tested in roal-core).
+    // Seeding stays stopped: the log stays empty; its content is tested in roal-core.
     let h = Harness::start(|_| {}).await;
     let addr = h.addr();
     let bytes = torrent("logged", 1000);
@@ -511,7 +494,6 @@ async fn upload_size_limit() {
     let reply = upload(h.addr(), &[("big.torrent", &big)]).await;
     assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(reply.error_code(), "payload_too_large");
-    // Other bodies have their own (small) limit.
     let huge_config = json!({ "padding": "x".repeat(100_000) });
     let reply = put_json(h.addr(), "/api/v1/config", &huge_config).await;
     assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
@@ -543,7 +525,6 @@ async fn ui_is_served_with_security_headers_and_caching() {
     let html = String::from_utf8(index.body.to_vec()).unwrap();
     assert!(html.contains("<title>ROAL</title>"), "{html}");
 
-    // Conditional requests.
     let etag = index.headers[header::ETAG].clone();
     let revalidated = send(
         addr,
@@ -556,7 +537,6 @@ async fn ui_is_served_with_security_headers_and_caching() {
     assert_eq!(revalidated.status, StatusCode::NOT_MODIFIED);
     assert!(revalidated.body.is_empty());
 
-    // Fingerprinted assets (present when the real UI is embedded) are immutable and gzipped.
     if roal_server::UI_EMBEDDED {
         let script = html
             .split("src=\"./")
@@ -592,7 +572,6 @@ async fn ui_is_served_with_security_headers_and_caching() {
     );
     h.stop().await;
 
-    // With iframes allowed, no frame restriction is sent.
     let h = Harness::start(|config| config.allow_iframe = true).await;
     let index = get(h.addr(), "/", None).await;
     assert!(index.headers.get(header::X_FRAME_OPTIONS).is_none());
@@ -626,33 +605,28 @@ async fn failed_authentication_is_damped() {
             StatusCode::UNAUTHORIZED
         );
     }
-    // Further guesses are throttled: slowed down, then refused with 429...
     let started = std::time::Instant::now();
     let locked = get(addr, "/api/v1/state", Some("guess")).await;
     assert!(started.elapsed() >= Duration::from_millis(900));
     assert_eq!(locked.status, StatusCode::TOO_MANY_REQUESTS);
     assert_eq!(locked.error_code(), "too_many_requests");
     assert!(locked.headers.contains_key(header::RETRY_AFTER));
-    // ...but (regression) the right token is still accepted, at once, from the same address.
     let started = std::time::Instant::now();
     assert_eq!(
         get(addr, "/api/v1/state", Some(TOKEN)).await.status,
         StatusCode::OK
     );
     assert!(started.elapsed() < Duration::from_millis(900));
-    // The event stream too; a wrong token there is told to retry later (4429), not signed out.
     let mut socket = open_socket(addr, "/api/v1/events", None).await.unwrap();
     auth(&mut socket, TOKEN).await;
     assert_eq!(next_json(&mut socket).await["type"], "snapshot");
     let mut throttled = open_socket(addr, "/api/v1/events", None).await.unwrap();
     auth(&mut throttled, "guess").await;
     assert_eq!(close_code(&mut throttled).await, CloseCode::from(4429));
-    // Requests without a token are not guesses: plain 401.
     assert_eq!(
         get(addr, "/api/v1/state", None).await.status,
         StatusCode::UNAUTHORIZED
     );
-    // Health stays reachable.
     assert_eq!(
         get(addr, "/api/v1/health", None).await.status,
         StatusCode::OK
@@ -683,8 +657,6 @@ fn assert_bare_404(reply: &Reply, what: &str) {
     );
 }
 
-/// Regression: DNS rebinding. A page of `evil.example`, once that name resolves to 127.0.0.1,
-/// was same-origin with the server and could drive it with the UI's own requests.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn requests_for_other_hosts_are_refused() {
     let h = Harness::start(|_| {}).await;
@@ -722,7 +694,6 @@ async fn requests_for_other_hosts_are_refused() {
     );
     h.stop().await;
 
-    // Explicitly allowed names are served (on the given port only, when one is given).
     let h = Harness::start(|config| {
         config.allowed_hosts = vec![
             "roal.lan".parse().unwrap(),
@@ -775,8 +746,6 @@ async fn any_host_is_served_when_bound_elsewhere_without_a_list() {
     engine.shutdown().await.unwrap();
 }
 
-/// Regression: a batch was validated file by file only, then added one by one, so a duplicate
-/// (within the batch or of a listed torrent) failed half-way, leaving part of the batch added.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn batches_are_validated_as_a_whole() {
     let h = Harness::start(|_| {}).await;
@@ -817,7 +786,6 @@ async fn method_errors_reveal_routes_only_to_authenticated_clients() {
             request(method, path, None).body(Full::default()).unwrap(),
         )
     };
-    // Authenticated routes answer 401 first, whatever the method.
     assert_eq!(
         anonymous(Method::PATCH, "/api/v1/config").await.status,
         StatusCode::UNAUTHORIZED
@@ -836,8 +804,6 @@ async fn method_errors_reveal_routes_only_to_authenticated_clients() {
     h.stop().await;
 }
 
-/// Regression: unauthenticated sockets took event-stream slots (and kept them for five seconds
-/// each), so anyone could keep the owner's UI from connecting.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unauthenticated_sockets_do_not_take_event_stream_slots() {
     let h = Harness::start(|config| config.max_event_streams = 1).await;
@@ -849,7 +815,6 @@ async fn unauthenticated_sockets_do_not_take_event_stream_slots() {
     let mut socket = open_socket(addr, "/api/v1/events", None).await.unwrap();
     auth(&mut socket, TOKEN).await;
     assert_eq!(next_json(&mut socket).await["type"], "snapshot");
-    // The only slot is taken now: further clients are refused before the upgrade.
     assert!(open_socket(addr, "/api/v1/events", None).await.is_err());
     drop(idle);
     h.stop().await;
@@ -870,7 +835,6 @@ async fn connections_are_limited_per_client() {
         .expect("the extra connection is closed at once");
     assert!(matches!(read, Ok(0) | Err(_)), "{read:?}");
     drop((first, second));
-    // Freed slots are reusable.
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(
         get(addr, "/api/v1/health", None).await.status,
@@ -878,10 +842,6 @@ async fn connections_are_limited_per_client() {
     );
     h.stop().await;
 }
-
-// ---------------------------------------------------------------------------------------------
-// WebSocket
-// ---------------------------------------------------------------------------------------------
 
 type Socket = tokio_tungstenite::WebSocketStream<TcpStream>;
 
@@ -902,7 +862,6 @@ async fn open_socket(
         .map(|(socket, _)| socket)
 }
 
-/// The next text frame, as JSON (pings are answered by the library).
 async fn next_json(socket: &mut Socket) -> Value {
     loop {
         let message = tokio::time::timeout(Duration::from_secs(10), socket.next())
@@ -918,7 +877,6 @@ async fn next_json(socket: &mut Socket) -> Value {
     }
 }
 
-/// Reads until the close frame; returns its code.
 async fn close_code(socket: &mut Socket) -> CloseCode {
     loop {
         let message = tokio::time::timeout(Duration::from_secs(10), socket.next())
@@ -947,7 +905,6 @@ async fn event_stream_protocol() {
     let h = Harness::start(|_| {}).await;
     let addr = h.addr();
 
-    // Snapshot first, then events.
     let mut socket = open_socket(addr, "/api/v1/events", Some(&format!("http://{addr}")))
         .await
         .unwrap();
@@ -972,7 +929,6 @@ async fn event_stream_protocol() {
     assert_eq!(event["type"], "torrentAdded");
     assert_eq!(event["torrent"]["name"], "ws");
 
-    // Wrong token, non-auth first frame: 4401.
     let mut bad = open_socket(addr, "/api/v1/events", None).await.unwrap();
     auth(&mut bad, "wrong").await;
     assert_eq!(close_code(&mut bad).await, CloseCode::from(4401));
@@ -982,10 +938,8 @@ async fn event_stream_protocol() {
         .unwrap();
     assert_eq!(close_code(&mut bad).await, CloseCode::from(4401));
 
-    // Cross-origin pages cannot open the stream.
     let refused = open_socket(addr, "/api/v1/events", Some("https://evil.example")).await;
     assert!(refused.is_err());
-    // Not even from another port of the same host.
     let other_port = format!("http://127.0.0.1:{}", addr.port().wrapping_add(1).max(1));
     assert!(
         open_socket(addr, "/api/v1/events", Some(&other_port))
@@ -993,7 +947,6 @@ async fn event_stream_protocol() {
             .is_err()
     );
 
-    // Shutdown closes live sessions with 1001.
     let engine = h.engine.clone();
     h.server.shutdown().await;
     assert_eq!(close_code(&mut socket).await, CloseCode::Away);

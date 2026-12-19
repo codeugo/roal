@@ -1,5 +1,3 @@
-//! One module per command.
-
 mod clients;
 mod config;
 mod init;
@@ -13,7 +11,6 @@ use crate::cli::{Cli, Command, ConnectArgs, RunArgs};
 use crate::context::Ctx;
 use crate::output;
 
-/// Runs a parsed command.
 pub(crate) async fn dispatch(command: Command, ctx: &Ctx) -> anyhow::Result<()> {
     match command {
         Command::Init => init::run(ctx),

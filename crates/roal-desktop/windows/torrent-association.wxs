@@ -1,11 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  .torrent association of the MSI. cargo-packager 0.11.8's own WiX template means to write it but
-  reads a field that does not exist (`ext` instead of `extensions`), so it is declared here and
-  referenced from [package.metadata.packager.wix] (component-refs). Plain registry values, with the
-  path spelled out: the template puts the executable's component in another feature, which rules
-  out [#file] references (ICE69). Same keys as the NSIS installer writes.
--->
+<!-- MSI .torrent association: cargo-packager 0.11.8's template reads `ext`, not `extensions`.
+     Path spelled out, not [#file]: the exe's component is in another feature (ICE69). -->
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Fragment>
     <DirectoryRef Id="INSTALLDIR">

@@ -1,5 +1,3 @@
-//! Failures with a meaning for the exit status, and the final error report.
-
 use std::fmt;
 
 use hyper::StatusCode;
@@ -9,16 +7,12 @@ use roal_core::Escaped;
 use crate::client::ClientError;
 use crate::output::{self, Painter, style};
 
-/// Exit status of a failure (see `roal --help`).
+/// Exit statuses, documented in `roal --help`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Kind {
-    /// Anything unexpected: 1.
     Failure,
-    /// Invalid arguments or input: 2.
     Usage,
-    /// No running instance, or unreachable: 3.
     NotRunning,
-    /// Another instance holds the data directory: 4.
     AlreadyRunning,
 }
 
@@ -33,7 +27,6 @@ impl Kind {
     }
 }
 
-/// An error raised by the CLI itself, with an optional hint for the user.
 #[derive(Debug)]
 pub(crate) struct Failure {
     kind: Kind,
@@ -73,7 +66,6 @@ impl fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-/// The exit status for an error chain.
 pub(crate) fn kind_of(error: &anyhow::Error) -> Kind {
     for cause in error.chain() {
         if let Some(failure) = cause.downcast_ref::<Failure>() {
@@ -107,10 +99,8 @@ pub(crate) fn kind_of(error: &anyhow::Error) -> Kind {
     Kind::Failure
 }
 
-/// Prints `error: ...`, its causes and the hint (if any) on stderr.
 pub(crate) fn report(error: &anyhow::Error, painter: Painter) {
-    // Messages may embed untrusted text (torrent names, server messages, file names): escape
-    // control characters so that they cannot drive the terminal.
+    // Messages may embed untrusted text: escaped so it cannot drive the terminal.
     output::eprintln(&format!(
         "{} {}",
         painter.paint("error:", style::ERROR),

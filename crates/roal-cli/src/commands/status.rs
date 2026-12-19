@@ -1,5 +1,3 @@
-//! `roal status [--json] [--watch]`.
-
 use std::io::IsTerminal as _;
 use std::time::Duration;
 
@@ -107,7 +105,6 @@ pub(crate) async fn run(ctx: &Ctx, args: StatusArgs) -> anyhow::Result<()> {
     }
 }
 
-/// A frame of the event stream: the snapshot, or an event.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Frame {
@@ -118,7 +115,7 @@ enum Frame {
     Event(Event),
 }
 
-/// Applies an event to a snapshot, like the web UI does.
+/// Mirrors the web UI.
 fn apply(snapshot: &mut Snapshot, event: Event) {
     match event {
         Event::SeedingStarted { client } => {
@@ -207,8 +204,7 @@ fn summary_line(snapshot: &Snapshot) -> String {
     )
 }
 
-/// What the torrents upload, and the global budget they share (drawn between the configured
-/// rates and split by swarm weight: torrents without leechers get none of it).
+/// Torrents without leechers get none of the global budget, so the two differ.
 fn speed_summary(snapshot: &Snapshot) -> String {
     let uploading: u64 = snapshot
         .torrents
@@ -227,7 +223,6 @@ fn speed_summary(snapshot: &Snapshot) -> String {
     }
 }
 
-/// The human-readable status.
 pub(crate) fn render(
     snapshot: &Snapshot,
     painter: Painter,
@@ -292,7 +287,6 @@ pub(crate) fn render(
     lines.join("\n")
 }
 
-/// The torrents table shared by `status` and `torrents list`.
 pub(crate) fn torrent_table(
     torrents: &[Torrent],
     painter: Painter,
@@ -445,7 +439,6 @@ mod tests {
         let mut busy = torrent("a", 1);
         busy.active = true;
         busy.speed = BytesPerSecond(120_000);
-        // No leechers: active, but none of the budget.
         let mut starved = torrent("c", 3);
         starved.active = true;
         s.torrents.extend([busy, starved]);

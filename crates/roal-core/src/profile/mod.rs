@@ -1,9 +1,4 @@
-//! Client emulation profiles (`*.client` files): parsing, validation and lookup.
-//!
-//! A profile describes how a real BitTorrent client talks to trackers: peer id and key
-//! generators, URL encoding, the announce query template, HTTP headers and `numwant`. The JSON
-//! format is JOAL's, unchanged. Everything that can be checked statically is checked when the
-//! profile is loaded, so producing an announce never fails at run time.
+//! JOAL `.client` profiles, fully validated at load so announces never fail at run time.
 
 mod bundled;
 mod encoder;
@@ -30,7 +25,6 @@ use self::generator::MAX_KEY_LENGTH;
 use self::pattern::Pattern;
 use crate::error::{Error, Result};
 
-/// Largest `.client` file accepted, in bytes.
 const MAX_PROFILE_FILE_SIZE: u64 = 1024 * 1024;
 
 /// Why a profile is invalid.
@@ -56,14 +50,14 @@ pub enum ProfileError {
     Invalid(String),
 }
 
-/// Values substituted into `{java}`, `{os}` and `{locale}` header placeholders.
+/// Values of the `{java}`, `{os}` and `{locale}` header placeholders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeaderEnvironment {
-    /// `{java}`: Java version reported by Java-based clients (Vuze).
+    /// `{java}`: Java version.
     pub java_version: String,
-    /// `{os}`: operating system name, as Java's `os.name` reports it.
+    /// `{os}`: as Java's `os.name` reports it.
     pub os_name: String,
-    /// `{locale}`: BCP 47 language tag (`en-US`).
+    /// `{locale}`: BCP 47 language tag.
     pub locale: String,
 }
 
@@ -97,7 +91,6 @@ fn normalize_locale(raw: &str) -> Option<String> {
     valid.then_some(tag)
 }
 
-/// One HTTP request header of a profile, placeholders resolved.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Header {
     pub(crate) name: String,
@@ -179,12 +172,12 @@ impl ClientProfile {
         })
     }
 
-    /// The profile file name (e.g. `qbittorrent-5.0.0.client`).
+    /// The profile file name.
     pub fn name(&self) -> &str {
         &self.name
     }
 
-    /// The `User-Agent` header value, or `"Unknown"` when the profile sends none.
+    /// The `User-Agent` header value, or `"Unknown"`.
     pub fn user_agent(&self) -> &str {
         self.headers
             .iter()
@@ -192,19 +185,19 @@ impl ClientProfile {
             .map_or("Unknown", |h| h.value.as_str())
     }
 
-    /// The request headers, in declared order, placeholders resolved.
+    /// The request headers, placeholders resolved.
     pub fn headers(&self) -> impl Iterator<Item = (&str, &str)> {
         self.headers
             .iter()
             .map(|h| (h.name.as_str(), h.value.as_str()))
     }
 
-    /// The announce query template (with `&` runs collapsed).
+    /// The announce query template.
     pub fn query_template(&self) -> &str {
         self.query.source()
     }
 
-    /// `numwant` for `started` / regular announces.
+    /// `numwant` for all but `stopped` announces.
     pub fn numwant(&self) -> u32 {
         self.numwant
     }
@@ -222,10 +215,6 @@ impl ClientProfile {
         }
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Raw JSON shapes (JOAL's Jackson model)
-// ---------------------------------------------------------------------------------------------
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -316,7 +305,6 @@ enum RawPeerIdAlgorithm {
     },
 }
 
-/// Bytes that can appear unencoded in a query value without changing its meaning.
 fn is_query_safe(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || b"-._~!$'()*,;:@/?".contains(&byte)
 }
@@ -369,8 +357,7 @@ impl RawPeerIdGenerator {
                         "peerId algorithm charactersPool must not be empty".into(),
                     ));
                 }
-                // JOAL accepts any prefix but only a prefix of at most 19 characters generates
-                // (19 gives the prefix plus the checksum character, `charactersPool[0]`).
+                // JOAL accepts longer prefixes but then fails at generation time.
                 if prefix_bytes.len() >= PEER_ID_LENGTH {
                     return Err(ProfileError::Invalid(format!(
                         "peer id prefix is too long (at most {} bytes)",
@@ -536,11 +523,7 @@ impl RawHeader {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// Lookup: bundled profiles + `<data-dir>/clients`
-// ---------------------------------------------------------------------------------------------
-
-/// Whether `name` is an acceptable profile file name (a bare `*.client` name, no path).
+/// Whether `name` is a bare `*.client` file name.
 pub fn is_valid_client_name(name: &str) -> bool {
     name.len() > ".client".len()
         && name.ends_with(".client")
@@ -549,15 +532,11 @@ pub fn is_valid_client_name(name: &str) -> bool {
         && name.trim() == name
 }
 
-/// The profiles embedded in the binary: `(file name, JSON)`, sorted by file name.
+/// The embedded profiles as `(file name, JSON)`, sorted by name.
 pub fn bundled_profiles() -> impl ExactSizeIterator<Item = (&'static str, &'static str)> {
     bundled::BUNDLED.iter().copied()
 }
 
-/// Sorted union of bundled profile names and `*.client` files in `clients_dir`.
-///
-/// Sorting groups profiles by client and orders versions numerically
-/// (`qbittorrent-4.10.0` after `qbittorrent-4.9.0`), like JOAL.
 pub(crate) fn available_clients(clients_dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = bundled_profiles()
         .map(|(name, _)| name.to_owned())
@@ -577,7 +556,6 @@ pub(crate) fn available_clients(clients_dir: &Path) -> Vec<String> {
                 }
             }
         }
-        // No clients directory: only the bundled profiles exist.
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => tracing::warn!(
             %error,
@@ -589,12 +567,11 @@ pub(crate) fn available_clients(clients_dir: &Path) -> Vec<String> {
     names
 }
 
-/// Sorts profile file names the way [`available_clients`] does.
 fn sort_client_names(names: &mut [String]) {
     names.sort_by_cached_key(|name| client_sort_key(name));
 }
 
-/// The sort key of a profile file name: client name, then numeric version, then raw name.
+/// Client name, then numeric version (`4.10` after `4.9`, like JOAL), then raw name.
 fn client_sort_key(name: &str) -> (String, Vec<u64>, String) {
     let stem = name
         .strip_suffix(".client")
@@ -614,7 +591,6 @@ fn client_sort_key(name: &str) -> (String, Vec<u64>, String) {
     (client, version, name.to_owned())
 }
 
-/// Loads a profile: `<clients_dir>/<name>` if it exists, else the bundled profile of that name.
 pub(crate) fn load_profile(
     clients_dir: &Path,
     name: &str,
@@ -637,8 +613,7 @@ pub(crate) fn load_profile(
             std::fs::read_to_string(&user_path)
                 .map_err(|e| Error::io(format!("cannot read {}", user_path.display()), e))?
         }
-        // A user file that cannot be examined must not be silently replaced by the bundled one.
-        // A name that cannot be a file (Windows refuses `?`) is simply absent.
+        // An unreadable user file must not fall back silently; Windows refuses `?` in names.
         Err(e) if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidFilename) => {
             return Err(Error::io(format!("cannot read {}", user_path.display()), e));
         }
@@ -655,7 +630,6 @@ pub(crate) fn load_profile(
     })
 }
 
-/// The newest bundled qBittorrent profile, used for the default configuration.
 pub(crate) fn default_client_name() -> String {
     bundled_profiles()
         .map(|(name, _)| name)
@@ -794,8 +768,7 @@ mod tests {
             )
         };
 
-        // A 19-character RANDOM_POOL_WITH_CHECKSUM prefix: JOAL appends the checksum character
-        // alone, which is charactersPool[0] (no random character, so the sum is 0).
+        // A 19-character prefix gets only the checksum character, `charactersPool[0]`.
         let random_pool = |prefix: &str| {
             mutate(
                 r#"{"type": "REGEX", "pattern": "-AZ5750-[a-zA-Z0-9]{12}"}"#,
@@ -806,12 +779,10 @@ mod tests {
         };
         let (peer_id, _) = identity(random_pool("-TR3000-ABCDEFGHIJK").unwrap(), &mut rng);
         assert_eq!(peer_id.as_bytes(), b"-TR3000-ABCDEFGHIJK0");
-        // 20 characters leave no room for the checksum (JOAL fails at generation time).
         assert!(
             matches!(random_pool("-TR3000-ABCDEFGHIJKL"), Err(ProfileError::Invalid(m)) if m.contains("too long"))
         );
 
-        // Keys longer than 32 bytes.
         let key = |algorithm: &str| {
             mutate(
                 r#"{"type": "REGEX", "pattern": "[A-Za-z0-9]{8}"}"#,
@@ -827,7 +798,6 @@ mod tests {
             &mut rng,
         );
         assert_eq!(regex_key.unwrap().as_bytes().len(), 64);
-        // Still rejected: an empty key, and keys no tracker would take in a request line.
         assert!(key(r#"{"type": "HASH", "length": 0}"#).is_err());
         assert!(key(r#"{"type": "HASH", "length": 256}"#).is_err());
         assert!(key(r#"{"type": "REGEX", "pattern": "[a-f]{300}"}"#).is_err());
@@ -862,7 +832,6 @@ mod tests {
         for (name, json) in bundled_profiles() {
             let profile = ClientProfile::parse_with_env(name, json, &test_env())
                 .unwrap_or_else(|e| panic!("{name}: {e}"));
-            // JOAL's BitTorrentClientTest#shouldBeDeserializable invariants.
             let query = profile.query_template();
             for needle in [
                 "info_hash={infohash}",
@@ -911,7 +880,6 @@ mod tests {
         }
     }
 
-    // Port of BitTorrentClientProviderTest#comparatorShouldSortSemantically.
     #[test]
     fn sorts_client_names_semantically() {
         let mut names: Vec<String> = [

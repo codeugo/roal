@@ -1,13 +1,4 @@
 #!/usr/bin/env bash
-# Smoke test of a built `roal` binary.
-#
-# Serves the web UI on a loopback port with a scratch data directory (seeding paused, so no
-# tracker is contacted), then checks: the health endpoint, that the real web UI is embedded (not
-# the build-time placeholder), token authentication (read from a token file; a flood of wrong
-# tokens does not lock the right one out), that requests for a foreign host name get a bare 404
-# (DNS rebinding protection), instance discovery by `roal status`, and a clean exit on SIGTERM
-# that removes instance.json.
-#
 # Usage: smoke-test.sh <path/to/roal> [port]
 set -euo pipefail
 
@@ -52,11 +43,9 @@ code=$(curl -s -o /dev/null -w '%{http_code}' "$base/api/v1/state")
 body=$(curl -fsS -H "Authorization: Bearer $token" "$base/api/v1/state") || fail "GET /api/v1/state with the token failed"
 grep -q '"seeding":false' <<<"$body" || fail "GET /api/v1/state did not return a paused snapshot"
 
-# DNS rebinding: a foreign host name gets a bare 404, even for public routes.
 code=$(curl -s -o /dev/null -w '%{http_code}' -H 'Host: rebind.example' "$base/api/v1/health")
 [ "$code" = 404 ] || fail "GET /api/v1/health for a foreign host returned $code, expected 404"
 
-# Wrong tokens are throttled, the right one is never locked out.
 for _ in $(seq 1 12); do
   curl -s -o /dev/null -H 'Authorization: Bearer wrong' "$base/api/v1/state" || true
 done

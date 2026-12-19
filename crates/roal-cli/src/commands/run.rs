@@ -1,6 +1,3 @@
-//! `roal run` / `roal serve`: the engine in the foreground, with the control endpoint and,
-//! optionally, the web UI.
-
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -21,27 +18,21 @@ use crate::error::{Failure, Kind};
 use crate::output::{self, style};
 use crate::signals;
 
-/// Tokens shorter than this are flagged when the server is reachable from the network.
 const WEAK_TOKEN_LEN: usize = 16;
-/// Period of the "still alive" summary in the logs.
 const SUMMARY_INTERVAL: Duration = Duration::from_secs(15 * 60);
 
 pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
     let data = ctx.data_dir.clone();
-    // Read before anything starts: a bad token file is a usage error.
+    // Before anything starts: a bad token file is a usage error.
     let token = resolve_token(args.serve.token.as_ref(), args.serve.token_file.as_deref())?;
     let mut options = EngineOptions::default();
     if let Some(port) = args.serve.peer_port {
         options.listen_port = Some(port);
     }
-    // The engine takes the data directory's lock (one engine per directory, whatever the
-    // front-end: another `roal run`, the desktop app...) before touching anything. It also
-    // removes a stale instance.json.
     let engine = match EngineHandle::spawn(data.clone(), options).await {
         Ok(engine) => engine,
         Err(Error::Conflict(_)) => {
-            // Without instance.json, the owner has no control endpoint: most likely the desktop
-            // app (a `roal run` publishes the file right after taking the lock).
+            // Without instance.json the owner has no control endpoint: likely the desktop app.
             let detail = InstanceInfo::read(&data).map_or_else(
                 || " (the desktop app, or `roal run --no-control`)".to_owned(),
                 |info| format!(" (pid {}, {})", info.pid, info.url),
@@ -75,8 +66,7 @@ pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
     if args.serve.paused {
         tracing::info!("seeding is paused: start it from the UI or with `roal start`");
     } else if let Err(error) = engine.start().await {
-        // Keep running: the configuration can be fixed (UI, `roal config set`) and seeding
-        // started again without restarting the process.
+        // Keep running: the configuration can be fixed live.
         tracing::error!("cannot start seeding: {error}");
     }
 
@@ -98,10 +88,8 @@ pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
     if let Err(error) = engine.shutdown().await {
         tracing::warn!("engine shutdown: {error}");
     }
-    // Removed after the engine has released the data directory: until then, other commands
-    // see a running instance that does not answer ("starting or stopping").
+    // Only after the engine has released the data directory.
     drop(instance_file);
-    // The engine is gone: the logger drains the last events (e.g. seedingStopped) and ends.
     if !engine_died
         && tokio::time::timeout(Duration::from_secs(1), logger)
             .await
@@ -117,7 +105,6 @@ pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Starts the control endpoint (and web UI) and publishes `instance.json` for it.
 async fn start_server(
     ctx: &Ctx,
     args: &RunArgs,
@@ -190,8 +177,7 @@ async fn start_server(
     Ok((server, instance_file))
 }
 
-/// The token of a run that is not given one: the one kept in `<data-dir>/token`, generated on
-/// first use (or when the file is unusable), so that browsers stay signed in across restarts.
+/// Kept across runs so that browsers stay signed in.
 fn stored_token(data_dir: &DataDir) -> anyhow::Result<SecretToken> {
     let path = data_dir.token_file();
     let kept = read_token_file(&path)
@@ -206,8 +192,7 @@ fn stored_token(data_dir: &DataDir) -> anyhow::Result<SecretToken> {
     Ok(token)
 }
 
-/// The startup message of `--web`, printed once on stderr (the token is deliberately not
-/// logged through `tracing`).
+/// On stderr: the token is deliberately not logged through `tracing`.
 fn banner(ctx: &Ctx, server: &Server, token: &SecretToken, stored: bool, exposed: bool) {
     let paint = |text: &str, s| ctx.err.paint(text, s);
     let url = server.local_url();
@@ -250,8 +235,6 @@ fn banner(ctx: &Ctx, server: &Server, token: &SecretToken, stored: bool, exposed
     output::eprintln(&lines.join("\n"));
 }
 
-/// After the first termination request, a second one exits immediately (skipping the `stopped`
-/// announces).
 async fn force_exit_on_second_signal(instance_file: Option<PathBuf>) {
     signals::terminate().await;
     tracing::warn!("forced exit");
@@ -261,9 +244,7 @@ async fn force_exit_on_second_signal(instance_file: Option<PathBuf>) {
     std::process::exit(130);
 }
 
-/// Logs what a headless user wants to see, complementing the engine's own logs (session start,
-/// announces, removals and notices): additions, configuration changes, session stop, and a
-/// periodic summary.
+/// Complements the engine's own logs.
 async fn log_events(mut events: tokio::sync::broadcast::Receiver<Event>) {
     let mut next_summary = tokio::time::Instant::now() + SUMMARY_INTERVAL;
     loop {

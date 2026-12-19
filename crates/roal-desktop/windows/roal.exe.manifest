@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<!-- Application manifest of roal-desktop.exe (embedded by build.rs through roal.rc).
-     - Common Controls v6: themed native controls (wxWidgets requires it).
-     - Per-monitor v2 DPI awareness: crisp text and icons on high-DPI and mixed-DPI setups.
-     - Windows 10/11 compatibility GUID: no version lie, modern behaviour. -->
+<!-- wxWidgets needs Common Controls v6 for themed controls; per-monitor v2 DPI awareness. -->
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
   <assemblyIdentity type="win32" name="ROAL.Desktop" version="1.0.0.0" processorArchitecture="*"/>
   <dependency>

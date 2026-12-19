@@ -1,52 +1,27 @@
-//! A small, strict, zero-copy bencode decoder.
-//!
-//! The decoder borrows from its input: byte strings are slices of it, and every dictionary
-//! remembers the raw bytes it was decoded from, which is how the info hash is computed (SHA-1 of
-//! the exact `info` bytes, never of a re-encoding).
-//!
-//! Inputs are untrusted (torrent files, tracker responses), so decoding is defensive:
-//! nesting is bounded by [`MAX_DEPTH`], lengths are checked against the remaining input before any
-//! allocation, integers must be canonical (`i0e`, no leading zeros, no `-0`) and fit in an `i64`,
-//! and dictionary keys must be unique. Key *order* is not enforced: many real-world torrents have
-//! unsorted dictionaries and the info hash is computed over the raw bytes anyway.
+//! A strict zero-copy bencode decoder for untrusted input; key order is not enforced.
 
 use std::collections::HashSet;
 use std::fmt;
 
-/// Maximum nesting depth of lists/dictionaries accepted by the decoder.
 pub(crate) const MAX_DEPTH: usize = 64;
 
-/// Maximum number of tokens (values, dictionary keys included) one decode may produce.
-///
-/// A token costs memory out of proportion to its input (`le`, an empty list, is two bytes of
-/// input for a 24-byte [`Value`]), so their number is capped. Like libtorrent's default
-/// `max_decode_tokens`: 3 million, room for torrents of several hundred thousand files (about six
-/// tokens each), while a crafted input costs at most about 150 MB.
+/// libtorrent's `max_decode_tokens`: an empty list is 2 input bytes for a 24-byte [`Value`].
 pub(crate) const MAX_TOKENS: usize = 3_000_000;
 
-/// A decoded bencode value borrowing from the input buffer.
-///
-/// Lists are boxed slices and dictionaries boxes, so that a value is three words: decoded
-/// structures can hold millions of nodes, and every word per node counts.
+/// Kept to three words: decoded structures can hold millions of nodes.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) enum Value<'a> {
-    /// `i<digits>e`
     Integer(i64),
-    /// `<len>:<bytes>`
     Bytes(&'a [u8]),
-    /// `l...e`
     List(Box<[Value<'a>]>),
-    /// `d...e`
     Dict(Box<Dict<'a>>),
 }
 
 impl<'a> Value<'a> {
-    /// A list value.
     pub(crate) fn list(items: Vec<Value<'a>>) -> Self {
         Self::List(items.into_boxed_slice())
     }
 
-    /// The integer, if this is an integer.
     pub(crate) fn as_integer(&self) -> Option<i64> {
         match *self {
             Self::Integer(i) => Some(i),
@@ -54,7 +29,6 @@ impl<'a> Value<'a> {
         }
     }
 
-    /// The byte string, if this is a byte string.
     pub(crate) fn as_bytes(&self) -> Option<&'a [u8]> {
         match *self {
             Self::Bytes(b) => Some(b),
@@ -62,12 +36,10 @@ impl<'a> Value<'a> {
         }
     }
 
-    /// The byte string as UTF-8 text, if this is a valid UTF-8 byte string.
     pub(crate) fn as_str(&self) -> Option<&'a str> {
         self.as_bytes().and_then(|b| std::str::from_utf8(b).ok())
     }
 
-    /// The list items, if this is a list.
     pub(crate) fn as_list(&self) -> Option<&[Value<'a>]> {
         match self {
             Self::List(items) => Some(&**items),
@@ -75,7 +47,6 @@ impl<'a> Value<'a> {
         }
     }
 
-    /// The dictionary, if this is a dictionary.
     pub(crate) fn as_dict(&self) -> Option<&Dict<'a>> {
         match self {
             Self::Dict(d) => Some(&**d),
@@ -102,7 +73,7 @@ impl fmt::Debug for Value<'_> {
     }
 }
 
-/// A bencode dictionary: entries in input order plus the raw bytes it was decoded from.
+/// Entries in input order plus the raw bytes, which the info hash is computed over.
 #[derive(Clone)]
 pub(crate) struct Dict<'a> {
     entries: Vec<(&'a [u8], Value<'a>)>,
@@ -110,12 +81,11 @@ pub(crate) struct Dict<'a> {
 }
 
 impl<'a> Dict<'a> {
-    /// Looks up a key.
     pub(crate) fn get(&self, key: &[u8]) -> Option<&Value<'a>> {
         self.entries.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
     }
 
-    /// The exact input bytes of this dictionary, `d` to `e` inclusive (empty if not decoded).
+    /// `d` to `e` inclusive; empty if not decoded.
     pub(crate) fn raw(&self) -> &'a [u8] {
         self.raw
     }
@@ -158,14 +128,12 @@ pub enum DecodeError {
     /// The same key appears twice in a dictionary.
     #[error("duplicate dictionary key at byte {0}")]
     DuplicateKey(usize),
-    /// Bytes remain after the top-level value (only for [`decode`], which the tests use).
+    /// Bytes remain after the top-level value.
     #[cfg(test)]
     #[error("trailing data after byte {0}")]
     TrailingData(usize),
 }
 
-/// Decodes exactly one value spanning the whole input (the tests' strict form of
-/// [`decode_prefix`]).
 #[cfg(test)]
 pub(crate) fn decode(input: &[u8]) -> Result<Value<'_>, DecodeError> {
     let (value, consumed) = decode_prefix(input)?;
@@ -175,9 +143,7 @@ pub(crate) fn decode(input: &[u8]) -> Result<Value<'_>, DecodeError> {
     Ok(value)
 }
 
-/// Decodes the value at the start of `input`, returning it with the number of bytes consumed.
-///
-/// Trailing bytes are tolerated (some trackers append a newline to their responses).
+/// Tolerates trailing bytes: some trackers append a newline.
 pub(crate) fn decode_prefix(input: &[u8]) -> Result<(Value<'_>, usize), DecodeError> {
     let mut decoder = Decoder {
         input,
@@ -191,7 +157,6 @@ pub(crate) fn decode_prefix(input: &[u8]) -> Result<(Value<'_>, usize), DecodeEr
 struct Decoder<'a> {
     input: &'a [u8],
     pos: usize,
-    /// Tokens (values and keys) that may still be produced (see [`MAX_TOKENS`]).
     tokens_left: usize,
 }
 
@@ -203,7 +168,6 @@ impl<'a> Decoder<'a> {
             .ok_or(DecodeError::UnexpectedEof(self.pos))
     }
 
-    /// Accounts for one more token.
     fn token(&mut self) -> Result<(), DecodeError> {
         self.tokens_left = self
             .tokens_left
@@ -236,8 +200,7 @@ impl<'a> Decoder<'a> {
                 let start = self.pos;
                 self.pos += 1;
                 let mut entries: Vec<(&'a [u8], Value<'a>)> = Vec::new();
-                // Keys are normally sorted, which makes duplicate detection O(1) per key; a set is
-                // only built for (rare, possibly hostile) unsorted dictionaries to stay O(n).
+                // Sorted keys need no set; one is built only for unsorted dicts, to stay O(n).
                 let mut unsorted_keys: Option<HashSet<&'a [u8]>> = None;
                 while self.peek()? != b'e' {
                     let key_pos = self.pos;
@@ -283,7 +246,7 @@ impl<'a> Decoder<'a> {
 
     fn integer(&mut self) -> Result<i64, DecodeError> {
         let start = self.pos;
-        self.pos += 1; // 'i'
+        self.pos += 1;
         let rest = &self.input[self.pos..];
         let end = rest
             .iter()
@@ -301,7 +264,6 @@ impl<'a> Decoder<'a> {
         if !canonical {
             return Err(DecodeError::InvalidInteger(start));
         }
-        // ASCII digits with an optional sign: always valid UTF-8; overflow is reported.
         let value = std::str::from_utf8(text)
             .ok()
             .and_then(|s| s.parse::<i64>().ok())
@@ -347,21 +309,17 @@ impl<'a> Decoder<'a> {
     }
 }
 
-/// An encoder, for tests to build their inputs: ROAL itself never writes bencode.
 #[cfg(test)]
 mod encode {
     use super::{Dict, Value};
 
     impl<'a> Value<'a> {
-        /// A dictionary value, keys sorted and deduplicated as the specification requires. It has
-        /// no raw span ([`Dict::raw`] is empty) since it was not decoded.
         pub(crate) fn dict(mut entries: Vec<(&'a [u8], Value<'a>)>) -> Self {
             entries.sort_by(|a, b| a.0.cmp(b.0));
             entries.dedup_by(|a, b| a.0 == b.0);
             Self::Dict(Box::new(Dict { entries, raw: &[] }))
         }
 
-        /// The encoding of this value, dictionary entries in their stored order.
         pub(crate) fn encode(&self) -> Vec<u8> {
             let mut out = Vec::new();
             self.encode_into(&mut out);
@@ -494,12 +452,11 @@ mod tests {
 
     #[test]
     fn bounds_the_number_of_values() {
-        // A flat list of empty lists: two input bytes per value.
         let mut bomb = b"l".to_vec();
         bomb.extend(b"le".repeat(MAX_TOKENS));
         bomb.push(b'e');
         assert_eq!(decode(&bomb), Err(DecodeError::TooManyValues));
-        // Just under the cap: fine (the outer list is a token too).
+        // The outer list is a token too.
         let mut ok = b"l".to_vec();
         ok.extend(b"le".repeat(MAX_TOKENS - 1));
         ok.push(b'e');
@@ -507,7 +464,6 @@ mod tests {
             decode(&ok).unwrap().as_list().unwrap().len(),
             MAX_TOKENS - 1
         );
-        // Dictionary keys count as well.
         let mut keys = b"d".to_vec();
         for i in 0..MAX_TOKENS / 2 {
             let key = format!("{i:08}");

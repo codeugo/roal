@@ -1,8 +1,4 @@
-//! Logging: `tracing` to stderr and to a daily-rotated file in the platform log directory
-//! (release builds on Windows have no console, so the file is what bug reports can include).
-//!
-//! The filter comes from `ROAL_LOG`, read as by the `roal` CLI (e.g. `debug`,
-//! `roal_core=trace,info`), defaulting to `info`.
+//! Logging to stderr and a daily-rotated file (Windows release builds have no console).
 
 use std::io;
 use std::path::Path;
@@ -13,11 +9,8 @@ use tracing_subscriber::fmt::writer::MakeWriterExt as _;
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
 
-/// Log files kept (one per day).
 const KEPT_FILES: usize = 7;
 
-/// Installs the global subscriber. `log_dir` is created if needed; without it (or if it cannot
-/// be used) logs only go to stderr.
 pub(crate) fn init(log_dir: Option<&Path>) {
     let directives = std::env::var("ROAL_LOG")
         .ok()
@@ -63,7 +56,6 @@ pub(crate) fn init(log_dir: Option<&Path>) {
     }
 }
 
-/// The daily-rotated log file in `dir`, which is created if needed.
 fn open_log_file(dir: &Path) -> io::Result<RollingFileAppender> {
     std::fs::create_dir_all(dir)?;
     RollingFileAppender::builder()

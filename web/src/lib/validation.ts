@@ -1,6 +1,5 @@
 import type { Config } from './api/types';
 
-/** Raw form values, as typed by the user. */
 export interface ConfigForm {
   minUploadRate: string;
   maxUploadRate: string;
@@ -12,7 +11,6 @@ export interface ConfigForm {
   proxy: string;
 }
 
-/** Error message keys (resolved through i18n by the form). */
 export type ValidationKey =
   | 'v.required'
   | 'v.integer'
@@ -69,11 +67,7 @@ export function validateProxy(raw: string): ValidationKey | null {
   return null;
 }
 
-/**
- * Mirrors the server-side rules (JOAL's `AppConfiguration` + proxy URL validation):
- * rates are non-negative integers with min ≤ max, at least one simultaneous seed, a client is
- * required, the ratio target is ≥ 0 or -1 (unlimited), the proxy is empty or a supported URL.
- */
+/** Mirrors the server-side rules. */
 export function validateConfig(
   form: ConfigForm,
   availableClients: readonly string[],

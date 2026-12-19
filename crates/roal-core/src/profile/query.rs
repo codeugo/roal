@@ -1,13 +1,4 @@
-//! The announce query template (`info_hash={infohash}&peer_id={peerid}&...`).
-//!
-//! The template is parsed once into parameters made of literal and placeholder segments, so
-//! rendering is a single pass. Semantics follow JOAL:
-//! - runs of `&` collapse and leading/trailing `&` disappear;
-//! - a parameter whose whole value is `{event}` is dropped for regular announces (no event);
-//! - a parameter whose whole value is `{ip}` / `{ipv6}` is dropped when that address is unknown;
-//! - `{infohash}`, `{key}`, `{ipv6}` and (if the profile says so) `{peerid}` are URL-encoded with
-//!   the profile encoder, numbers and `{ip}` are written as-is;
-//! - any other `{placeholder}` is a load-time error (JOAL failed at announce time).
+//! The announce query template, with JOAL's semantics; unknown placeholders fail at load.
 
 use std::fmt::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr};
@@ -61,18 +52,16 @@ enum Segment {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Param {
     segments: Vec<Segment>,
-    /// Set when the parameter is `name={event}` / `name={ip}` / `name={ipv6}`.
+    /// `name={event}`, `name={ip}` or `name={ipv6}`: dropped when the value is absent.
     optional: Option<Placeholder>,
 }
 
-/// A parsed query template.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct QueryTemplate {
     source: String,
     params: Vec<Param>,
 }
 
-/// Everything a query can refer to.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct QueryValues<'a> {
     pub(crate) info_hash: &'a InfoHash,
@@ -113,7 +102,7 @@ impl QueryTemplate {
         })
     }
 
-    /// The template with `&` runs collapsed, as JOAL exposes it.
+    /// `&` runs collapsed, as JOAL exposes it.
     pub(crate) fn source(&self) -> &str {
         &self.source
     }
@@ -125,7 +114,6 @@ impl QueryTemplate {
             .any(|s| *s == Segment::Placeholder(placeholder))
     }
 
-    /// Renders the query (without the leading `?`).
     pub(crate) fn render(&self, values: &QueryValues<'_>, encoder: &UrlEncoder) -> String {
         let mut out = String::new();
         let mut first = true;
@@ -160,7 +148,6 @@ fn render_placeholder(
     encoder: &UrlEncoder,
     out: &mut String,
 ) {
-    // Writing into a String cannot fail.
     match placeholder {
         Placeholder::InfoHash => encoder.encode_into(v.info_hash.as_bytes(), out),
         Placeholder::PeerId if v.encode_peer_id => encoder.encode_into(v.peer_id.as_bytes(), out),
@@ -275,7 +262,6 @@ mod tests {
         )
     }
 
-    // Ported from JOAL's BitTorrentClientTest.
     #[test]
     fn collapses_ampersands() {
         let (h, p, _, enc) = fixtures();
@@ -370,7 +356,6 @@ mod tests {
         );
         assert!(QueryTemplate::parse("   ").is_err());
         assert!(QueryTemplate::parse("a=b c").is_err());
-        // An unclosed brace is a literal, as in JOAL.
         assert!(QueryTemplate::parse("a={b").is_ok());
     }
 

@@ -1,18 +1,10 @@
-//! Files that may hold secrets: proxy credentials (`config.json`), API tokens (`instance.json`),
-//! private trackers' passkeys (every `.torrent`).
-//!
-//! On Unix, the directories created here are `0700` and the files `0600`. A directory that already
-//! exists keeps the permissions its owner gave it. Windows offers no ACL API to safe Rust: files
-//! there inherit the permissions of their directory, which is private to the user inside the user
-//! profile (the default data directory) but often readable by every local user elsewhere (a
-//! `C:\joal-conf`, for instance).
+//! Owner-only files for secrets; on Windows they inherit their directory's ACL.
 
 use std::fs::{DirBuilder, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-/// Creates `path` and its missing parents, owner-only on Unix. Existing directories are left as
-/// they are.
+/// Creates `path` and its missing parents, owner-only on Unix.
 pub fn create_private_dir_all(path: &Path) -> io::Result<()> {
     let mut builder = DirBuilder::new();
     builder.recursive(true);
@@ -24,7 +16,6 @@ pub fn create_private_dir_all(path: &Path) -> io::Result<()> {
     builder.create(path)
 }
 
-/// Creates a new file (failing if `path` exists), writable, owner-only on Unix.
 pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -36,14 +27,12 @@ pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
     options.open(path)
 }
 
-/// Writes `bytes` to a new hidden file of `dir` with a unique name ending in `suffix`, owner-only
-/// on Unix, and returns its path. The data is flushed to disk before returning.
 pub(crate) fn write_private_temp(dir: &Path, suffix: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     loop {
         let path = dir.join(format!(".{:016x}{suffix}", rand::random::<u64>()));
         let mut file = match create_private_file(&path) {
             Ok(file) => file,
-            // 64 random bits: a collision is a stale file from an earlier crash, at most.
+            // 64 random bits: a collision is a stale file from an earlier crash.
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
         };
@@ -59,9 +48,7 @@ pub(crate) fn write_private_temp(dir: &Path, suffix: &str, bytes: &[u8]) -> io::
     }
 }
 
-/// Replaces `path` with `bytes` atomically: a complete, owner-only temporary file next to it is
-/// renamed over it, so readers see the old or the new content, never a mix, and a crash never
-/// leaves a truncated file behind.
+/// Replaces `path` with `bytes` atomically, owner-only on Unix.
 pub fn write_private_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = match path.parent() {
         Some(dir) if !dir.as_os_str().is_empty() => dir,

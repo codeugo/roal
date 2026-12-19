@@ -1,7 +1,4 @@
-//! Launch at login, through the `auto-launch` crate: a `HKCU\…\Run` value on Windows, a
-//! `LaunchAgent` on macOS, an XDG autostart entry on Linux. The registration carries
-//! `--data-dir <dir>` when the app does not use the data directory it would pick by itself (see
-//! [`crate::cli::autostart_args`]), and is rewritten each time the option is turned on.
+//! Launch at login.
 
 use std::path::Path;
 
@@ -9,17 +6,14 @@ use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 
 use crate::cli;
 
-/// Name of the registration (the Run value, `LaunchAgent` label or `.desktop` file name).
 const NAME: &str = "ROAL";
 
-/// The launch-at-login registration of this executable for `data_dir`.
 #[derive(Debug)]
 pub(crate) struct Autostart {
     inner: Option<AutoLaunch>,
 }
 
 impl Autostart {
-    /// The registration for this executable, which will start ROAL on `data_dir`.
     pub(crate) fn new(data_dir: &Path) -> Self {
         let inner = match executable() {
             Some(path) => {
@@ -43,7 +37,6 @@ impl Autostart {
         Self { inner }
     }
 
-    /// Whether ROAL is registered to start at login.
     pub(crate) fn is_enabled(&self) -> bool {
         self.inner.as_ref().is_some_and(|auto| {
             auto.is_enabled().unwrap_or_else(|error| {
@@ -53,7 +46,6 @@ impl Autostart {
         })
     }
 
-    /// Registers (`true`) or unregisters (`false`) ROAL.
     pub(crate) fn set_enabled(&self, enabled: bool) -> Result<(), String> {
         let auto = self
             .inner
@@ -68,8 +60,7 @@ impl Autostart {
     }
 }
 
-/// The program to start: the `AppImage` itself when running from one (the executable path then
-/// points into a temporary mount), else this executable.
+/// The `AppImage` itself when running from one: the executable path is a temporary mount.
 fn executable() -> Option<String> {
     if cfg!(target_os = "linux")
         && let Some(appimage) = std::env::var_os("APPIMAGE").filter(|p| !p.is_empty())

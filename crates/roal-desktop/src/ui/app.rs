@@ -1,10 +1,5 @@
-//! The controller: owns the window, the tray, the model and the engine bridge, and reacts to
-//! user commands and engine messages.
-//!
-//! wxWidgets objects live on the UI thread only, so the controller is a thread-local
-//! ([`CONTROLLER`]). Event handlers reach it through [`dispatch`], which never holds the borrow while a
-//! modal dialog runs: handlers return [`Deferred`] work (dialogs) that runs after the borrow is
-//! released, so that engine messages keep being processed while a dialog is open.
+//! The controller, a UI-thread local; dialogs run deferred, outside its borrow, so that engine
+//! messages keep flowing while one is open.
 
 use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
@@ -32,13 +27,10 @@ use super::tray::{self, Tray};
 use super::window::{Commands, MainWindow};
 use super::{announce_log_dialog, dialogs, ids, settings_dialog};
 
-/// Upper bound on a configuration change (the engine validates and saves it).
 const CONFIG_TIMEOUT: Duration = Duration::from_secs(10);
-/// Upper bound on reading an announce log (the dialog reads it every second).
 const LOG_TIMEOUT: Duration = Duration::from_millis(500);
 
 thread_local! {
-    /// The controller, while the app runs.
     static CONTROLLER: RefCell<Option<Controller>> = const { RefCell::new(None) };
     /// The controller after [`exit`], until the event loop ends.
     static RETIRED: RefCell<Option<Controller>> = const { RefCell::new(None) };
@@ -49,68 +41,43 @@ thread_local! {
 /// Work to do once the controller is no longer borrowed.
 #[derive(Debug)]
 pub(crate) enum Deferred {
-    /// An error message box.
     Error {
-        /// Title.
         title: String,
-        /// Message.
         message: String,
     },
-    /// The open dialog for `.torrent` files.
     PickTorrents,
-    /// Confirm, then remove these torrents.
     ConfirmRemove(Vec<(InfoHash, String)>),
-    /// The Settings dialog.
     Settings,
-    /// The About box.
     About,
-    /// The announce log of a torrent.
     AnnounceLog {
-        /// The torrent.
         info_hash: InfoHash,
-        /// Its name.
         name: String,
     },
-    /// The list's context menu.
     ContextMenu {
-        /// Whether Pause is enabled (a selected torrent is not paused).
         can_pause: bool,
-        /// Whether Resume is enabled (a selected torrent is paused).
         can_resume: bool,
-        /// Whether Announce Log is enabled (one torrent is selected).
         can_show_log: bool,
-        /// Whether Remove is enabled.
         can_remove: bool,
     },
     /// The engine is down: leave.
     Exit,
 }
 
-/// Everything the controller needs, assembled at startup.
 pub(crate) struct Parts {
-    /// The wxWidgets application.
     pub(crate) wx: App,
-    /// The window.
     pub(crate) window: MainWindow,
-    /// The model, empty, sorted as saved.
     pub(crate) model: Model,
-    /// `desktop.json`.
     pub(crate) settings: SettingsStore,
-    /// The engine.
     pub(crate) bridge: Bridge,
-    /// The engine's runtime.
     pub(crate) runtime: Rc<Runtime>,
-    /// The data directory.
     pub(crate) data_dir: DataDir,
-    /// Messages from the engine side.
     pub(crate) messages: mpsc::Receiver<Message>,
-    /// Set while a pump is scheduled (see `ui::sink`).
+    /// Set while a pump is scheduled.
     pub(crate) pump_scheduled: Arc<AtomicBool>,
-    /// Set when the quit starts, for the single-instance server (see `instance::Server::serve`).
+    /// Set when the quit starts, for the single-instance server.
     pub(crate) leaving: Arc<AtomicBool>,
 }
 
-/// The controller.
 #[allow(clippy::struct_excessive_bools, reason = "independent lifecycle flags")]
 pub(crate) struct Controller {
     wx: App,
@@ -127,17 +94,15 @@ pub(crate) struct Controller {
     leaving: Arc<AtomicBool>,
     /// A start or stop is in flight.
     busy: bool,
-    /// Quit requested.
     quitting: bool,
     /// The engine is down but a modal dialog is open: exit when it closes.
     exit_pending: bool,
     /// The OS is ending the session: windows close for good.
     terminating: bool,
-    /// The last notification (kept alive while it shows).
+    /// Kept alive while it shows.
     notification: Option<NotificationMessage>,
 }
 
-/// Installs the controller and wires the event handlers.
 pub(crate) fn install(parts: Parts) {
     let autostart = Autostart::new(parts.data_dir.root());
     // Without a tray, closing the window quits and the app never starts hidden.
@@ -170,7 +135,6 @@ pub(crate) fn install(parts: Parts) {
     CONTROLLER.with(|cell| *cell.borrow_mut() = Some(controller));
 }
 
-/// Wires the window's handlers to the controller.
 fn bind_window_events(window: &MainWindow) {
     let frame = window.frame;
     frame.on_menu(|event| {
@@ -185,8 +149,7 @@ fn bind_window_events(window: &MainWindow) {
             event.veto();
             dispatch(Controller::close_requested);
         } else {
-            // A close that cannot be refused: the session is ending (no-op if already done).
-            // wx then destroys the window.
+            // A close that cannot be refused: the session is ending.
             session_ending();
         }
     });
@@ -205,9 +168,7 @@ fn bind_window_events(window: &MainWindow) {
     list.on_item_right_click(|_| {
         dispatch(|c| c.context_menu());
     });
-    // macOS: the key labelled "delete" sends a backspace, and removes like the Delete key of the
-    // other keyboards. Caught on its way up to the frame, whose only control is the list (the
-    // list's own key event carries no key code in wxdragon).
+    // macOS "delete" is a backspace; caught on the frame, as wxdragon's list key event has no code.
     if cfg!(target_os = "macos") {
         frame.on_char_hook(|data| {
             if let WindowEventData::Keyboard(key) = &data
@@ -230,13 +191,11 @@ fn bind_window_events(window: &MainWindow) {
         .build();
 }
 
-/// A menu, toolbar or tray command.
 pub(crate) fn on_command(id: Id) {
     dispatch(|c| c.command(id));
 }
 
-/// Processes the pending engine messages; tried again on the next pass of the event loop when
-/// the controller is busy (the pump came in during an event it is handling).
+/// Retried on the next pass of the event loop while the controller is borrowed.
 pub(crate) fn pump() {
     if CONTROLLER.with(|cell| cell.try_borrow_mut().is_err()) {
         wxdragon::call_after(Box::new(pump));
@@ -245,7 +204,6 @@ pub(crate) fn pump() {
     }
 }
 
-/// Second launch or macOS "open file": adds `.torrent` files given by path.
 pub(crate) fn open_files(paths: Vec<PathBuf>) {
     dispatch(|c| {
         c.window.present();
@@ -254,7 +212,7 @@ pub(crate) fn open_files(paths: Vec<PathBuf>) {
     });
 }
 
-/// macOS Dock click: show the window.
+/// macOS Dock click.
 pub(crate) fn reopen() {
     dispatch(|c| {
         c.window.present();
@@ -263,27 +221,20 @@ pub(crate) fn reopen() {
     });
 }
 
-/// The OS ends the session (Windows logoff/shutdown, macOS logout): stop the engine now,
-/// bounded, and let the windows close.
 pub(crate) fn session_ending() {
     dispatch(|c| {
         c.terminating = true;
         c.end_session();
-        // Only the notification-area entry: wxWidgets deletes its top-level windows, the
-        // tray's hidden one included, and deleting it here as well would free it twice.
+        // Not `remove`: wxWidgets deletes the tray's hidden window itself (double free).
         if let Some(tray) = &c.tray {
             tray.hide();
         }
         Vec::new()
     });
-    // wxWidgets now deletes the windows and ends the process (on Windows it calls `exit()`
-    // without returning to `ui::run`): nothing is left to clean up (engine and runtime are
-    // stopped), and the controller's wxWidgets objects must not be destroyed after the toolkit
-    // is gone, so it is deliberately leaked.
+    // wx now ends the process; its objects must not be destroyed after the toolkit is gone.
     std::mem::forget(take());
 }
 
-/// Takes the controller out once the event loop has ended (dropping it stops the runtime).
 pub(crate) fn take() -> Option<Controller> {
     CONTROLLER
         .with(|cell| cell.try_borrow_mut().ok().and_then(|mut c| c.take()))
@@ -299,10 +250,7 @@ fn is_terminating() -> bool {
     })
 }
 
-/// Runs `f` on the controller, then the work it deferred. Does nothing if the controller is
-/// gone or already borrowed: a re-entrant event, raised by what the controller is doing to the
-/// widgets (selecting rows while it redraws the list, then refreshing the commands itself).
-/// [`pump`] checks first and comes back later instead.
+/// Ignores re-entrant events, raised by what the controller itself does to the widgets.
 fn dispatch(f: impl FnOnce(&mut Controller) -> Vec<Deferred>) {
     let deferred = CONTROLLER.with(|cell| {
         let mut guard = cell.try_borrow_mut().ok()?;
@@ -313,7 +261,6 @@ fn dispatch(f: impl FnOnce(&mut Controller) -> Vec<Deferred>) {
     }
 }
 
-/// Runs deferred work (the controller is not borrowed).
 fn run(work: Deferred) {
     let Some(frame) = CONTROLLER.with(|cell| {
         cell.try_borrow()
@@ -375,8 +322,7 @@ fn run(work: Deferred) {
             menu.enable_item(ids::RESUME, can_resume);
             menu.enable_item(ids::ANNOUNCE_LOG, can_show_log);
             menu.enable_item(ids::REMOVE, can_remove);
-            // Its commands reach the frame's menu handler, on Windows before `popup_menu`
-            // returns: the controller must not be borrowed here, or they would be dropped.
+            // On Windows its commands arrive before `popup_menu` returns: nothing may be borrowed.
             modal(|| frame.popup_menu(&mut menu, None));
         }
         Deferred::Exit => {
@@ -392,7 +338,7 @@ fn run(work: Deferred) {
     }
 }
 
-/// Runs a modal dialog, then exits if the engine stopped meanwhile.
+/// Exits afterwards if the engine stopped meanwhile.
 fn modal<R>(f: impl FnOnce() -> R) -> R {
     MODAL.set(MODAL.get() + 1);
     let result = f();
@@ -411,24 +357,19 @@ fn modal<R>(f: impl FnOnce() -> R) -> R {
     result
 }
 
-/// Ends the app: removes the tray icon, destroys the window, leaves the event loop.
 fn exit() {
     let Some(mut controller) = take() else {
         return;
     };
-    // Now, while the toolkit runs: a notification of wxWidgets' generic implementation (its
-    // fallback on Linux when libnotify is not available) owns a popup window, which wxWidgets
-    // deletes with the other top-level windows when the event loop ends; destroying the
-    // notification after that touches a freed window.
+    // Now: wx's generic notification owns a popup that wx frees when the event loop ends.
     controller.notification = None;
     controller.remove_tray();
     controller.window.frame.destroy();
     controller.wx.exit_main_loop();
-    // Out of reach of late events; dropped after the event loop (see `ui::run`).
+    // Out of reach of late events; dropped after the event loop.
     RETIRED.with(|cell| *cell.borrow_mut() = Some(controller));
 }
 
-/// The Settings dialog, applied live on OK.
 fn open_settings(frame: &Frame) {
     let Some((form, clients, config, engine, runtime)) = CONTROLLER.with(|cell| {
         let guard = cell.try_borrow().ok()?;
@@ -487,7 +428,6 @@ fn open_settings(frame: &Frame) {
     modal(|| settings_dialog::show(frame, &form, &clients, apply));
 }
 
-/// The announce log of a torrent, read from the engine while it is open.
 fn open_announce_log(frame: &Frame, info_hash: InfoHash, name: &str) {
     let Some((engine, runtime)) = CONTROLLER.with(|cell| {
         let guard = cell.try_borrow().ok()?;
@@ -505,7 +445,6 @@ fn open_announce_log(frame: &Frame, info_hash: InfoHash, name: &str) {
 }
 
 impl Controller {
-    /// Applies a menu, toolbar or tray command.
     fn command(&mut self, id: Id) -> Vec<Deferred> {
         let seeding = self.model.summary.seeding;
         if self.quitting && id != ids::QUIT {
@@ -537,7 +476,6 @@ impl Controller {
         Vec::new()
     }
 
-    /// Rows were selected or deselected: Remove follows the selection.
     fn selection_changed(&mut self) -> Vec<Deferred> {
         let commands = self.commands();
         self.window.set_commands(commands);
@@ -550,7 +488,6 @@ impl Controller {
         let Ok(first) = self.messages.try_recv() else {
             return Vec::new();
         };
-        // The selection, by identity, before rows move.
         let selection = self.selected_torrents();
         let focus = self.focused_torrent();
 
@@ -596,7 +533,6 @@ impl Controller {
         deferred
     }
 
-    /// Redraws the status bar, the commands and the tray.
     fn refresh_chrome(&mut self) {
         let s = tr();
         self.window.render_status(&self.model);
@@ -627,7 +563,6 @@ impl Controller {
         }
     }
 
-    /// The rows of the selected torrents.
     fn selection(&self) -> Vec<&Row> {
         self.window
             .selected_rows()
@@ -640,7 +575,6 @@ impl Controller {
         self.selection().into_iter().map(|r| r.info_hash).collect()
     }
 
-    /// The torrent of the focused row.
     fn focused_torrent(&self) -> Option<InfoHash> {
         let row = self.window.focused_row()?;
         self.model.torrents.get(row).map(|r| r.info_hash)
@@ -659,7 +593,6 @@ impl Controller {
         }
     }
 
-    /// Pauses or resumes the selected torrents that are not in that state already.
     fn set_paused(&self, paused: bool) {
         let torrents: Vec<InfoHash> = self
             .selection()
@@ -676,7 +609,6 @@ impl Controller {
         }
     }
 
-    /// The announce log of the selected torrent, if exactly one is.
     fn announce_log(&self) -> Vec<Deferred> {
         match self.selection()[..] {
             [row] => vec![Deferred::AnnounceLog {
@@ -709,7 +641,6 @@ impl Controller {
         Vec::new()
     }
 
-    /// The menu of a right click in the list, shown once the controller is released.
     fn context_menu(&self) -> Vec<Deferred> {
         if self.quitting {
             return Vec::new();
@@ -735,8 +666,7 @@ impl Controller {
         }
     }
 
-    /// Close button, Ctrl+W, or the platform's close: hide to the tray (the first time, say
-    /// so); quit when there is no tray to come back from.
+    /// Hides to the tray, or quits when there is no tray to come back from.
     fn close_requested(&mut self) -> Vec<Deferred> {
         if self.tray.is_none() {
             self.begin_quit();
@@ -766,7 +696,6 @@ impl Controller {
         Vec::new()
     }
 
-    /// Tray click: show or hide the window.
     fn toggle_window(&mut self) -> Vec<Deferred> {
         if self.quitting {
             return Vec::new();
@@ -779,8 +708,7 @@ impl Controller {
         Vec::new()
     }
 
-    /// Starts the graceful quit: hide, stop the engine (it sends the `stopped` announces), then
-    /// exit on [`Message::ShutdownComplete`].
+    /// Exits on [`Message::ShutdownComplete`].
     fn begin_quit(&mut self) {
         if self.quitting {
             return;
@@ -795,7 +723,6 @@ impl Controller {
         self.refresh_chrome();
     }
 
-    /// The session ends: shut the engine down synchronously (bounded).
     fn end_session(&mut self) {
         self.save_geometry();
         self.bridge.shutdown_for_session_end(&self.runtime);
@@ -807,7 +734,6 @@ impl Controller {
         }
     }
 
-    /// A second launch: `--quit` quits; otherwise show the window and add the files.
     fn second_launch(&mut self, request: instance::Request) {
         let args = LaunchArgs::parse(request.args, &request.cwd);
         if args.quit {
@@ -820,8 +746,7 @@ impl Controller {
         }
         self.window.present();
         if !self.window.frame.has_focus() {
-            // Windows may refuse to bring a window forward on behalf of another process: make
-            // the taskbar button ask for attention instead.
+            // Windows may refuse to bring a window forward on behalf of another process.
             self.window
                 .frame
                 .request_user_attention(wxdragon::widgets::frame::UserAttentionFlag::Info);
@@ -830,7 +755,6 @@ impl Controller {
         self.refresh_chrome();
     }
 
-    /// Saves the window geometry when it is meaningful.
     fn save_geometry(&mut self) {
         if !self.window.frame.is_shown() {
             return;
@@ -844,8 +768,7 @@ impl Controller {
         }
     }
 
-    /// Stores the desktop options of the Settings dialog (the language and the theme apply at
-    /// the next start); returns the warnings to show.
+    /// Returns the warnings to show.
     fn apply_desktop_options(
         &mut self,
         form: &Form,
@@ -857,8 +780,7 @@ impl Controller {
             stored.start_minimized = form.start_minimized;
             stored.seed_on_launch = form.seed_on_launch;
             stored.theme = form.theme;
-            // Left as it is when unchanged: a language of a later version, which this one shows
-            // as the system language, is kept.
+            // Untouched when unchanged, to keep a language of a later version.
             if stored.lang() != form.language {
                 stored.set_lang(form.language);
             }
@@ -873,7 +795,6 @@ impl Controller {
         warnings
     }
 
-    /// A notice from the engine: warnings and errors are shown as a notification.
     fn notice(&mut self, level: NoticeLevel, text: &str) {
         let style = match level {
             NoticeLevel::Info => return,
@@ -889,7 +810,6 @@ impl Controller {
         );
     }
 
-    /// The start-up actions: show or stay in the tray, add the launch files, seed.
     pub(crate) fn start(&mut self, args: &LaunchArgs) {
         let stored = self.settings.get();
         self.window.restore_geometry(stored.window);
@@ -906,7 +826,6 @@ impl Controller {
     }
 }
 
-/// Runs `f` with the controller (startup helpers).
 pub(crate) fn with_controller(f: impl FnOnce(&mut Controller)) {
     CONTROLLER.with(|cell| {
         if let Ok(mut guard) = cell.try_borrow_mut()
@@ -917,7 +836,6 @@ pub(crate) fn with_controller(f: impl FnOnce(&mut Controller)) {
     });
 }
 
-/// The message box for files that could not be added.
 fn add_failures(failures: &[(String, String)]) -> Deferred {
     let s = tr();
     match failures {

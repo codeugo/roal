@@ -1,5 +1,3 @@
-//! Peer id and key generation with JOAL's refresh policies.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -13,20 +11,16 @@ use super::pattern::Pattern;
 use crate::model::AnnounceEvent;
 use crate::types::{InfoHash, PeerId};
 
-/// Length of a peer id, in bytes.
 pub(crate) const PEER_ID_LENGTH: usize = 20;
-/// Longest key ROAL generates, in bytes. JOAL has no limit; real clients send 8 characters,
-/// and a few hundred bytes is far more than any tracker expects in a request line.
+/// JOAL has no limit; real clients send 8 characters.
 pub(crate) const MAX_KEY_LENGTH: usize = 255;
-/// `TORRENT_PERSISTENT` entries unused for this long are forgotten (JOAL: 120 minutes).
+/// JOAL: 120 minutes.
 const PERSISTENT_EVICTION: Duration = Duration::from_secs(120 * 60);
 
-/// A tracker `key`: a short byte string (in practice ASCII hex).
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct Key(Vec<u8>);
 
 impl Key {
-    /// Builds a key from its bytes.
     #[cfg(test)]
     pub(crate) fn from_slice(bytes: &[u8]) -> Self {
         Self(bytes.to_vec())
@@ -36,8 +30,7 @@ impl Key {
         &self.0
     }
 
-    /// The 32-bit key of the UDP announce (BEP 15): the key itself when it is up to eight hex
-    /// digits (how libtorrent-style clients format it over HTTP), else a stable FNV-1a hash.
+    /// BEP 15 key: the key itself if up to eight hex digits, else a stable FNV-1a hash.
     pub(crate) fn udp_value(&self) -> u32 {
         let bytes = self.as_bytes();
         if (1..=8).contains(&bytes.len()) && bytes.iter().all(u8::is_ascii_hexdigit) {
@@ -56,12 +49,10 @@ impl std::fmt::Debug for Key {
     }
 }
 
-/// How a peer id is produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum PeerIdAlgorithm {
-    /// A pattern producing exactly 20 bytes (validated at load).
     Regex(Pattern),
-    /// Transmission-style: prefix + random characters from a pool + a checksum character.
+    /// Transmission-style: prefix, random pool characters, checksum character.
     RandomPool {
         prefix: Vec<u8>,
         pool: Vec<u8>,
@@ -76,7 +67,6 @@ impl PeerIdAlgorithm {
                 let mut out = Vec::with_capacity(PEER_ID_LENGTH);
                 pattern.generate_into(rng, &mut out);
                 let mut id = [0_u8; PEER_ID_LENGTH];
-                // The pattern is validated to always produce exactly PEER_ID_LENGTH bytes.
                 let n = out.len().min(PEER_ID_LENGTH);
                 id[..n].copy_from_slice(&out[..n]);
                 PeerId::new(id)
@@ -91,7 +81,6 @@ impl PeerIdAlgorithm {
     }
 }
 
-/// The `RANDOM_POOL_WITH_CHECKSUM` construction from explicit random bytes.
 fn random_pool_peer_id(prefix: &[u8], pool: &[u8], base: u8, random: &[u8]) -> PeerId {
     let base = u32::from(base);
     let mut id = [0_u8; PEER_ID_LENGTH];
@@ -108,16 +97,11 @@ fn random_pool_peer_id(prefix: &[u8], pool: &[u8], base: u8, random: &[u8]) -> P
     PeerId::new(id)
 }
 
-/// How a key is produced (before casing).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum KeyAlgorithm {
-    /// `length` uppercase hex digits.
     Hash { length: usize },
-    /// Like `Hash`, with leading zeros stripped.
     HashNoLeadingZero { length: usize },
-    /// A pattern.
     Regex(Pattern),
-    /// A random integer in `[lower, upper]`, as lowercase hex (Java `Long.toHexString`).
     DigitRange { lower: i64, upper: i64 },
 }
 
@@ -146,31 +130,24 @@ impl KeyAlgorithm {
     }
 }
 
-/// `length` random uppercase hex digits.
 fn random_hex(rng: &mut impl Rng, length: usize) -> Vec<u8> {
     const HEX: &[u8; 16] = b"0123456789ABCDEF";
     (0..length).map(|_| HEX[rng.random_range(0..16)]).collect()
 }
 
-/// When a generated value is replaced.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refresh {
-    /// One value for the whole session.
     Never,
-    /// A new value for every announce.
     Always,
-    /// Replaced once it is older than the period.
     Timed(Duration),
-    /// Like `Timed`, and also replaced right after a `started` announce (the `started` announce
-    /// itself still carries the previous value).
+    /// Also replaced right after a `started` announce, which still carries the old value.
     TimedOrAfterStarted(Duration),
-    /// One value per torrent, forgotten after its `stopped` announce.
+    /// Per torrent, forgotten after its `stopped` announce.
     TorrentVolatile,
-    /// One value per torrent, forgotten after two hours without use.
+    /// Per torrent, forgotten after two hours unused.
     TorrentPersistent,
 }
 
-/// The mutable state behind a [`Refresh`] policy.
 #[derive(Debug)]
 pub(crate) struct Refresher<T> {
     policy: Refresh,
@@ -251,7 +228,6 @@ impl<T: Clone> Refresher<T> {
     }
 }
 
-/// Per-session emulation state: the profile plus its peer id / key generators.
 #[derive(Debug)]
 pub(crate) struct Emulator {
     profile: Arc<ClientProfile>,
@@ -273,7 +249,6 @@ impl Emulator {
         }
     }
 
-    /// The peer id and key to use for an announce of `info_hash` with `event`.
     pub(crate) fn identity(
         &mut self,
         info_hash: InfoHash,
@@ -478,7 +453,6 @@ mod tests {
         );
     }
 
-    // Port of TimedOrAfterStartedAnnounceRefreshKeyGeneratorTest.
     #[test]
     fn timed_or_after_started_refresh() {
         let (count, next) = counter();
@@ -490,12 +464,10 @@ mod tests {
             first
         );
         assert_eq!(count.get(), 1);
-        // The started announce still carries the old key...
         assert_eq!(
             r.get(hash(1), AnnounceEvent::Started, t0, || next(&count)),
             first
         );
-        // ...and the key changes right after it.
         let second = r.get(hash(1), AnnounceEvent::Stopped, t0, || next(&count));
         assert_ne!(second, first);
         assert_eq!(
@@ -503,7 +475,6 @@ mod tests {
             second
         );
         assert_eq!(count.get(), 2);
-        // And it is still refreshed by time.
         assert_eq!(
             r.get(
                 hash(1),
@@ -515,7 +486,6 @@ mod tests {
         );
     }
 
-    // Port of TorrentVolatileRefreshKeyGeneratorTest.
     #[test]
     fn torrent_volatile_refresh() {
         let (count, next) = counter();
@@ -556,7 +526,7 @@ mod tests {
             ),
             k1
         );
-        // An access from another torrent much later evicts the stale entry.
+        // Eviction happens on any access, here another torrent's.
         let _ = r.get(
             hash(2),
             AnnounceEvent::Started,

@@ -1,6 +1,3 @@
-//! Termination signals: Ctrl-C everywhere, SIGTERM on Unix, console close / shutdown on Windows.
-
-/// Resolves on the first termination request.
 pub(crate) async fn terminate() {
     #[cfg(unix)]
     {
@@ -21,7 +18,7 @@ pub(crate) async fn terminate() {
     #[cfg(windows)]
     {
         use tokio::signal::windows;
-        // Closing the console window or shutting Windows down leaves a few seconds to clean up.
+        // Console close and shutdown leave a few seconds to clean up.
         let close = async {
             match (windows::ctrl_close(), windows::ctrl_shutdown()) {
                 (Ok(mut close), Ok(mut shutdown)) => {

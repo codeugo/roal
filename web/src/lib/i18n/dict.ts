@@ -8,7 +8,6 @@ import type { Locale } from '../format';
 export type { MessageKey, PluralKey };
 export type Params = Record<string, string | number>;
 
-/** The languages offered, by native name in alphabetical order. */
 export const LOCALES: { code: Locale; label: string }[] = [
   { code: 'en', label: 'English' },
   { code: 'es', label: 'Español' },
@@ -17,10 +16,7 @@ export const LOCALES: { code: Locale; label: string }[] = [
   { code: 'zh', label: '简体中文' },
 ];
 
-/**
- * The plural categories of each language's messages: those `Intl.PluralRules` selects for whole
- * numbers. Spanish and French also have `many` (exact millions), which takes the `other` form.
- */
+/** Spanish and French `many` (exact millions) falls back to `other`. */
 interface PluralForms {
   en: 'one' | 'other';
   es: 'one' | 'other';
@@ -35,7 +31,6 @@ export function isLocale(value: unknown): value is Locale {
   return LOCALES.some((l) => l.code === value);
 }
 
-/** First supported language among the browser's preferences, English otherwise. */
 export function detectLocale(languages: readonly string[]): Locale {
   for (const lang of languages) {
     const base = lang.toLowerCase().split('-')[0];
@@ -57,10 +52,7 @@ export function translate(locale: Locale, key: MessageKey, params?: Params): str
 
 const pluralRules = new Map<Locale, Intl.PluralRules>();
 
-/**
- * Picks the form of a plural message for `count` by the locale's plural rules (the `other` form
- * for a category the language's messages do not have); `{count}` is set.
- */
+/** Falls back to the `other` form; sets `{count}`. */
 export function translatePlural(locale: Locale, base: PluralKey, count: number, params?: Params): string {
   let rules = pluralRules.get(locale);
   if (!rules) {

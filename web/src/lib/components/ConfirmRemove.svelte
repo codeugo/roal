@@ -3,7 +3,7 @@
   import { okFirst } from '../platform';
 
   interface Props {
-    /** The torrents to remove; the dialog is open while this is not empty. */
+    /** The dialog is open while this is not empty. */
     targets: { infoHash: string; name: string }[];
     onConfirm: () => void;
     onClose: () => void;

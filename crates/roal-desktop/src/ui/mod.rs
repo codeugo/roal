@@ -1,8 +1,4 @@
 //! The native user interface (wxWidgets through wxdragon).
-//!
-//! [`run`] starts the toolkit, the engine and the window, and returns the process exit code.
-//! Engine messages reach the UI thread through [`sink`]: they are queued on a channel and a
-//! single `pump` is scheduled on the UI thread with `call_after` until it has drained them.
 
 mod announce_log_dialog;
 mod app;
@@ -29,9 +25,7 @@ use crate::lifecycle;
 use crate::model::Model;
 use crate::settings::{SettingsStore, Theme};
 
-/// Runs the app until it quits, on the data directory and its desktop settings (absent when
-/// the system has no data directory). `server` serves second launches (absent when the
-/// single-instance setup failed). A start-up failure shows a dialog and exits with status 1.
+/// A start-up failure shows a dialog and exits with status 1.
 pub(crate) fn run(
     args: LaunchArgs,
     data: Option<(DataDir, SettingsStore)>,
@@ -45,12 +39,11 @@ pub(crate) fn run(
     if let Err(error) = result {
         tracing::warn!(%error, "the event loop ended with an error");
     }
-    // Drop the controller (and with it the engine runtime) now that no window is left.
     drop(app::take());
     tracing::info!("exited");
 }
 
-/// Builds everything; on failure returns the dialog `(title, message)` to show.
+/// On failure, the dialog `(title, message)` to show.
 fn start(
     wx: App,
     args: &LaunchArgs,
@@ -109,16 +102,14 @@ fn start(
         leaving: Arc::clone(&leaving),
     });
 
-    // macOS: files opened from the Finder, Dock clicks, logout.
+    // macOS: Finder opens, Dock clicks, logout.
     wx.on_open_files(|files| app::open_files(files.into_iter().map(PathBuf::from).collect()));
     wx.on_reopen_app(app::reopen);
     wx.on_should_terminate(|| {
         app::session_ending();
         true
     });
-    // Windows: logoff / shutdown (the frame is the top window, which wx forwards it from).
-    // The query is answered "yes" here: wx's default would close the window, which hides to
-    // the tray, which wx takes as a refusal that blocks the logoff.
+    // Windows: wx's default closes the window, which hides to the tray and so blocks the logoff.
     wx.on_query_end_session(|event| event.skip(false));
     wx.on_end_session(|_| app::session_ending());
 
@@ -135,10 +126,7 @@ fn start(
     Ok(())
 }
 
-/// Makes the toolkit draw every window in `theme` until the app quits; called before any
-/// window exists. The system theme is the one in use right now: it is asked for as light or
-/// dark, not as "the system's", which wxWidgets would follow when the system changes while the
-/// toolbar keeps the glyphs it was built with, drawn in the text colour of the start-up theme.
+/// Before any window exists. The system theme is pinned: the toolbar glyphs would not follow it.
 fn apply_theme(theme: Theme) {
     let apply = |appearance| {
         let result = set_appearance(appearance);
@@ -150,8 +138,7 @@ fn apply_theme(theme: Theme) {
         Theme::Light => false,
         Theme::Dark => true,
         Theme::System => {
-            // On Windows the toolkit only knows the system theme once it follows it (until
-            // then it reports the light one).
+            // On Windows the toolkit reports light until it follows the system theme.
             apply(Appearance::System);
             wxdragon::appearance::is_system_dark_mode()
         }
@@ -163,8 +150,7 @@ fn apply_theme(theme: Theme) {
     });
 }
 
-/// The channel end used by the engine side: queues the message and schedules one pump on the
-/// UI thread unless one is already pending.
+/// Schedules one pump on the UI thread unless one is already pending.
 fn sink(sender: mpsc::Sender<Message>, pump_scheduled: Arc<AtomicBool>) -> Sink {
     Arc::new(move |message| {
         let sent = sender.send(message).is_ok();
@@ -175,8 +161,6 @@ fn sink(sender: mpsc::Sender<Message>, pump_scheduled: Arc<AtomicBool>) -> Sink 
     })
 }
 
-/// Shows a startup error and exits with status 1. Nothing is running yet that needs a
-/// graceful stop (the engine did not start), so the process ends right away.
 fn fatal(title: &str, message: &str) -> ! {
     tracing::error!(title, message, "cannot start");
     let parent = Frame::builder().with_title("ROAL").build();

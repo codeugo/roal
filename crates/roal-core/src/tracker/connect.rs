@@ -1,6 +1,3 @@
-//! Outbound TCP connections: direct, through an HTTP(S) proxy (`CONNECT` or absolute-form
-//! forwarding) or through a SOCKS5 proxy, optionally wrapped in TLS.
-
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -10,26 +7,20 @@ use tokio_rustls::TlsConnector;
 use super::{TrackerError, tls};
 use crate::url::{Host, ProxyKind, ProxyUrl, Scheme, TrackerUrl};
 
-/// A bidirectional byte stream.
 pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
-/// A boxed stream (plain TCP, TLS, or TLS over TLS through an HTTPS proxy).
 pub(crate) type BoxIo = Box<dyn Io>;
 
-/// Largest proxy `CONNECT` response head accepted.
 const MAX_PROXY_RESPONSE: usize = 16 * 1024;
 
-/// An established connection ready for an HTTP request.
 pub(crate) struct Connection {
     pub(crate) io: BoxIo,
-    /// The request goes to an HTTP proxy that forwards it: use the absolute-form target.
+    /// To an HTTP proxy that forwards it: use the absolute-form target.
     pub(crate) absolute_form: bool,
-    /// `Proxy-Authorization` value to send with absolute-form requests.
     pub(crate) proxy_authorization: Option<String>,
 }
 
-/// Opens connections according to the proxy configuration.
 #[derive(Clone)]
 pub(crate) struct Connector {
     proxy: Option<ProxyUrl>,
@@ -63,7 +54,6 @@ impl Connector {
         self.proxy.as_ref()
     }
 
-    /// Connects to the host of an `http`/`https` URL.
     pub(crate) async fn connect(&self, url: &TrackerUrl) -> Result<Connection, TrackerError> {
         let Some(proxy) = &self.proxy else {
             let io = self.tcp(url.host(), url.port()).await?;
@@ -105,7 +95,6 @@ impl Connector {
         }
     }
 
-    /// Wraps `io` in TLS for an `https` URL.
     async fn finish(&self, url: &TrackerUrl, io: BoxIo) -> Result<Connection, TrackerError> {
         let io = if url.scheme() == Scheme::Https {
             Box::new(
@@ -131,8 +120,7 @@ impl Connector {
                     .map_err(|e| TrackerError::Connect(format!("{host}:{port}: {e}")))
             })
             .await?;
-        // Small request/response exchanges: disable Nagle like real clients do. Only latency is
-        // at stake, so a failure does not fail the announce.
+        // Like real clients; only latency is at stake, so a failure is not fatal.
         if let Err(error) = stream.set_nodelay(true) {
             tracing::debug!(%error, "cannot disable Nagle's algorithm");
         }
@@ -149,7 +137,6 @@ impl Connector {
     }
 }
 
-/// `Basic` credentials for `Proxy-Authorization`.
 pub(crate) fn basic_auth(user: &str, password: &str) -> String {
     format!("Basic {}", base64(format!("{user}:{password}").as_bytes()))
 }
@@ -175,7 +162,6 @@ fn base64(input: &[u8]) -> String {
     out
 }
 
-/// Opens a tunnel through an HTTP proxy.
 async fn http_connect(
     io: &mut BoxIo,
     url: &TrackerUrl,
@@ -196,8 +182,7 @@ async fn http_connect(
         .await
         .map_err(|e| TrackerError::Proxy(e.to_string()))?;
 
-    // The proxy sends nothing after its response head until we speak, so reading in chunks
-    // cannot swallow tunnel bytes.
+    // The proxy sends nothing after its head until we speak: chunked reads swallow no tunnel bytes.
     let mut buf = Vec::with_capacity(512);
     let mut chunk = [0_u8; 512];
     loop {
@@ -231,8 +216,7 @@ async fn http_connect(
     }
 }
 
-/// SOCKS5 (RFC 1928) `CONNECT` with optional username/password authentication (RFC 1929).
-/// Host names are always sent to the proxy for resolution, so no DNS query leaks locally.
+/// Host names are resolved by the proxy, so no DNS query leaks locally.
 async fn socks5_handshake(
     io: &mut BoxIo,
     proxy: &ProxyUrl,

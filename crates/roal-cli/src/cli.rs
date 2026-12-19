@@ -1,5 +1,3 @@
-//! Command-line definitions (clap derive).
-
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 
@@ -8,10 +6,8 @@ use roal_server::{AllowedHost, SecretToken};
 
 use crate::error::Failure;
 
-/// Default address of `roal serve` / `roal run --web`.
 pub(crate) const DEFAULT_WEB_PORT: u16 = 8080;
 
-/// Heading of the options accepted by every command.
 const GLOBAL: &str = "Global options";
 
 const AFTER_HELP: &str = "\
@@ -37,9 +33,6 @@ Exit status:
   4  another instance is already running on this data directory";
 
 /// ROAL: reports simulated upload to BitTorrent trackers.
-///
-/// Emulates real BitTorrent clients towards trackers and reports a believable upload, without
-/// transferring any data. Run it headless, with its web UI, or control a running instance.
 #[derive(Debug, Parser)]
 #[command(name = "roal", bin_name = "roal", version, after_long_help = AFTER_HELP, propagate_version = true)]
 pub(crate) struct Cli {
@@ -67,20 +60,15 @@ pub(crate) struct Cli {
     pub(crate) command: Command,
 }
 
-/// Log output format.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub(crate) enum LogFormat {
-    // Human-readable lines.
     #[default]
     Text,
-    // One JSON object per line.
     Json,
 }
 
-/// Color policy.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, ValueEnum)]
 pub(crate) enum ColorMode {
-    // Colors when writing to a terminal.
     #[default]
     Auto,
     Always,
@@ -89,16 +77,10 @@ pub(crate) enum ColorMode {
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum Command {
-    /// Create the data directory (default config.json, torrents/ and clients/ folders)
-    ///
-    /// Idempotent: an existing configuration is left untouched.
+    /// Create the data directory; an existing configuration is left untouched
     Init,
 
     /// Run the engine in the foreground until Ctrl-C / SIGTERM
-    ///
-    /// Seeding starts right away (unless --paused). On exit, `stopped` announces are sent to the
-    /// trackers. A local control endpoint (API only, loopback, random port and token) lets the
-    /// other commands manage the instance; --web serves the web UI as well.
     Run(RunArgs),
 
     /// Run with the web UI (alias of `run --web`)
@@ -126,8 +108,6 @@ pub(crate) enum Command {
     Clients(ClientsCommand),
 
     /// Print a shell completion script
-    ///
-    /// Example: `roal completions bash > /etc/bash_completion.d/roal`
     Completions {
         /// Target shell
         shell: clap_complete::Shell,
@@ -146,14 +126,11 @@ pub(crate) struct ServeArgs {
     #[arg(long, value_name = "ADDR[:PORT]", value_parser = parse_bind)]
     pub(crate) bind: Option<SocketAddr>,
 
-    /// API token [default: a random 256-bit token, generated once and kept in the data directory]
-    ///
-    /// Visible to other local users in the process list: prefer `ROAL_TOKEN` or --token-file.
+    /// API token, visible in the process list [default: generated, kept in the data directory]
     #[arg(long, env = "ROAL_TOKEN", hide_env_values = true, value_name = "TOKEN")]
     pub(crate) token: Option<SecretToken>,
 
-    /// Read the API token from this file (surrounding whitespace ignored); excludes --token and
-    /// `ROAL_TOKEN`
+    /// Read the API token from this file; excludes --token and `ROAL_TOKEN`
     #[arg(
         long,
         env = "ROAL_TOKEN_FILE",
@@ -162,12 +139,7 @@ pub(crate) struct ServeArgs {
     )]
     pub(crate) token_file: Option<PathBuf>,
 
-    /// Also answer to this host name (repeatable; `name` or `name:port`; comma-separated in the
-    /// environment variable)
-    ///
-    /// Requests naming any other host get a bare 404, which defeats DNS rebinding. `localhost`
-    /// and IP addresses are always accepted. Without this option, only those are accepted when
-    /// listening on a loopback address, and any host otherwise.
+    /// Also answer to this host name, `name` or `name:port` (repeatable; comma-separated in env)
     #[arg(
         long = "allowed-host",
         env = "ROAL_ALLOWED_HOSTS",
@@ -180,8 +152,7 @@ pub(crate) struct ServeArgs {
     #[arg(long)]
     pub(crate) allow_iframe: bool,
 
-    /// Port announced to trackers, and of the UDP tracker socket [default: the port of the
-    /// previous run (state.json), else a random one]
+    /// Port announced to trackers [default: the previous run's, else random]
     #[arg(
         long,
         env = "ROAL_PEER_PORT",
@@ -209,19 +180,15 @@ pub(crate) struct RunArgs {
 /// How to reach a running instance.
 #[derive(Debug, Clone, Default, Args)]
 pub(crate) struct ConnectArgs {
-    /// Control the instance at this URL instead of the local one (e.g. `https://seedbox.example.org/`)
+    /// Control the instance at this URL instead of the local one
     #[arg(long, env = "ROAL_URL", value_name = "URL")]
     pub(crate) url: Option<String>,
 
     /// API token of the instance given by --url
-    ///
-    /// Checked only with --url: a `ROAL_TOKEN` meant for something else must not break the
-    /// commands that work on the local data directory.
     #[arg(long, env = "ROAL_TOKEN", hide_env_values = true, value_name = "TOKEN")]
     pub(crate) token: Option<String>,
 
-    /// Read the token of the instance given by --url from this file; excludes --token and
-    /// `ROAL_TOKEN`
+    /// Read the token for --url from this file; excludes --token and `ROAL_TOKEN`
     #[arg(
         long,
         env = "ROAL_TOKEN_FILE",
@@ -231,11 +198,8 @@ pub(crate) struct ConnectArgs {
     pub(crate) token_file: Option<PathBuf>,
 }
 
-/// Largest token file read (a token is at most a few hundred bytes).
 const MAX_TOKEN_FILE: u64 = 64 * 1024;
 
-/// The token given by `--token` (or `ROAL_TOKEN`), else the one read from `--token-file`, if
-/// any; an unreadable file or an invalid token in it is a usage error.
 pub(crate) fn resolve_token(
     token: Option<&SecretToken>,
     file: Option<&Path>,
@@ -252,7 +216,6 @@ pub(crate) fn resolve_token(
         .map_err(|error| Failure::usage(format!("invalid token in {}: {error}", path.display())))
 }
 
-/// Reads a token file: its content without surrounding whitespace.
 pub(crate) fn read_token_file(path: &Path) -> anyhow::Result<String> {
     use anyhow::Context as _;
     use std::io::Read as _;
@@ -315,12 +278,7 @@ pub(crate) enum TorrentsCommand {
         #[command(flatten)]
         connect: ConnectArgs,
     },
-    /// Pause torrents: they leave their swarms and are not seeded until resumed
-    ///
-    /// A seeding torrent sends its `stopped` announce and gives its slot to another one. Pauses
-    /// last across restarts (kept in <data-dir>/state.json). Without a running instance, the
-    /// pause applies when the next one starts; while the desktop app runs on the data directory,
-    /// pause torrents from its window.
+    /// Pause torrents: they leave their swarms until resumed, across restarts
     Pause {
         /// Info hash, or a unique prefix of a name or info hash
         #[arg(required = true, value_name = "TORRENT")]
@@ -329,9 +287,6 @@ pub(crate) enum TorrentsCommand {
         connect: ConnectArgs,
     },
     /// Resume paused torrents
-    ///
-    /// A resumed torrent seeds again as soon as a slot is free. Same rules as `pause` without a
-    /// running instance.
     Resume {
         /// Info hash, or a unique prefix of a name or info hash
         #[arg(required = true, value_name = "TORRENT")]
@@ -339,12 +294,7 @@ pub(crate) enum TorrentsCommand {
         #[command(flatten)]
         connect: ConnectArgs,
     },
-    /// Show the last announces of a torrent, newest first
-    ///
-    /// The running instance keeps the last 50 announces of each torrent, in memory only: when it
-    /// was sent, the event, the tracker (scheme, host and port: never the path or query, where
-    /// private trackers put the passkey), its answer or the error, the upload reported and the
-    /// round trip.
+    /// Show the last announces of a torrent (kept in memory by the instance), newest first
     Log {
         /// Info hash, or a unique prefix of a name or info hash
         #[arg(value_name = "TORRENT")]
@@ -375,8 +325,6 @@ pub(crate) enum ConfigCommand {
         connect: ConnectArgs,
     },
     /// Change values (validated as a whole, then applied live when an instance runs)
-    ///
-    /// Example: `roal config set min-upload-rate=50 max-upload-rate=200 proxy=none`
     Set {
         /// Assignments
         #[arg(required = true, value_name = "KEY=VALUE")]
@@ -406,8 +354,6 @@ pub(crate) enum ClientsCommand {
         json: bool,
     },
     /// Write bundled profiles to a directory, to customise them
-    ///
-    /// Profiles in <data-dir>/clients override bundled ones of the same name.
     Export {
         /// Profiles to export [default: all bundled profiles]
         #[arg(value_name = "NAME")]
@@ -421,7 +367,6 @@ pub(crate) enum ClientsCommand {
     },
 }
 
-/// `ADDR:PORT`, or a bare `ADDR` (port 8080).
 fn parse_bind(value: &str) -> Result<SocketAddr, String> {
     if let Ok(addr) = value.parse::<SocketAddr>() {
         return Ok(addr);
@@ -490,8 +435,7 @@ mod tests {
         assert!(
             Cli::try_parse_from(["roal", "status", "--token", "x", "--token-file", "f"]).is_err()
         );
-        // A token that cannot travel in an HTTP header is refused up front by a server; a
-        // management command checks it only when it reaches an instance with it (--url).
+        // Servers validate the token up front; management commands only when used with --url.
         assert!(Cli::try_parse_from(["roal", "serve", "--token", "a\rb"]).is_err());
         assert!(Cli::try_parse_from(["roal", "status", "--token", "a\rb"]).is_ok());
     }

@@ -1,5 +1,3 @@
-//! Listening, connection handling, host filtering and graceful shutdown.
-
 use std::collections::HashMap;
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
@@ -23,17 +21,13 @@ use crate::config::{AllowedHost, ServerConfig, split_authority};
 use crate::error::ServerError;
 use crate::router;
 
-/// Maximum number of simultaneous HTTP connections (further clients wait in the backlog). A
-/// WebSocket counts as a connection until it has authenticated.
+/// A WebSocket counts as a connection until it has authenticated.
 const MAX_CONNECTIONS: usize = 256;
-/// Deadline for a client to send the request headers (also how long an idle keep-alive connection
-/// is kept).
+/// Also the idle keep-alive timeout.
 const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long [`Server::shutdown`] waits for in-flight requests and WebSocket sessions to finish.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 
-/// The HTTP server, running in background tasks. Dropping it stops it without waiting for the
-/// connections to close: [`Server::shutdown`] waits for them.
+/// The running HTTP server; dropping it stops it without waiting.
 #[derive(Debug)]
 pub struct Server {
     local_addr: SocketAddr,
@@ -43,8 +37,7 @@ pub struct Server {
 }
 
 impl Server {
-    /// Binds `config.bind` and starts serving the API (and the UI unless disabled) for `engine`
-    /// in background tasks. Must be called within a Tokio runtime.
+    /// Binds and starts serving in background tasks.
     pub async fn bind(config: ServerConfig, engine: EngineHandle) -> Result<Self, ServerError> {
         let listener =
             TcpListener::bind(config.bind)
@@ -89,15 +82,12 @@ impl Server {
         })
     }
 
-    /// The address actually bound (useful with port 0).
+    /// The address actually bound.
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
     }
 
-    /// The URL of the UI root, e.g. `http://127.0.0.1:8080/`.
-    ///
-    /// Unspecified bind addresses (`0.0.0.0`, `::`) are replaced by the matching loopback
-    /// address, so the URL is usable from this machine.
+    /// The UI root URL, with an unspecified bind address shown as loopback.
     pub fn local_url(&self) -> String {
         let mut addr = self.local_addr;
         if addr.ip().is_unspecified() {
@@ -109,15 +99,12 @@ impl Server {
         format!("http://{addr}/")
     }
 
-    /// Stops accepting connections, lets in-flight requests finish, closes WebSocket sessions
-    /// (code 1001) and waits for all of it, at most for five seconds.
+    /// Stops gracefully, waiting a few seconds for open requests and sessions.
     pub async fn shutdown(mut self) {
         self.shutdown.send_replace(true);
         if let Err(error) = self.task.await {
             tracing::error!(%error, "HTTP accept loop failed");
         }
-        // Every connection task and WebSocket session holds a sender: `recv` returns `None`
-        // once they are all gone.
         if tokio::time::timeout(SHUTDOWN_GRACE, self.drain.recv())
             .await
             .is_err()
@@ -128,7 +115,6 @@ impl Server {
     }
 }
 
-/// Resolves once the shutdown has been requested (or the server is gone).
 pub(crate) async fn stopping(signal: &mut watch::Receiver<bool>) {
     // The guard returned by `wait_for` is not `Send`: drop it right away.
     let _ = signal.wait_for(|stopping| *stopping).await.map(|_| ());
@@ -144,17 +130,15 @@ struct Acceptor {
     drain: mpsc::Sender<()>,
 }
 
-/// What a request must match before it reaches the application.
 struct Routing {
     hosts: HostPolicy,
     auth: Arc<Authenticator>,
 }
 
-/// Which `Host` values are served (see [`ServerConfig::allowed_hosts`]).
 #[derive(Debug)]
 enum HostPolicy {
     Any,
-    /// `localhost`, `*.localhost`, IP literals and these names.
+    /// Plus `localhost`, `*.localhost` and IP literals.
     Restricted(Vec<AllowedHost>),
 }
 
@@ -167,10 +151,7 @@ impl HostPolicy {
         }
     }
 
-    /// Whether a request for `authority` (`host[:port]`, from the request target or `Host`) is
-    /// served. A DNS rebinding attack needs a host name of the attacker's, never `localhost` nor
-    /// an IP address: those always pass, whatever the port (a tunnel or a port mapping may change
-    /// it).
+    /// DNS rebinding needs an attacker's host name, so localhost and IPs pass on any port.
     fn allows(&self, authority: Option<&str>) -> bool {
         let Self::Restricted(allowed) = self else {
             return true;
@@ -186,8 +167,7 @@ impl HostPolicy {
     }
 }
 
-/// Connections per client (see [`client_key`]), bounded by `limit`. The map only holds clients
-/// with open connections, so its size is bounded by the global connection limit.
+/// Holds only clients with open connections, so bounded by `MAX_CONNECTIONS`.
 struct PerClient {
     limit: usize,
     open: Mutex<HashMap<IpAddr, usize>>,
@@ -216,7 +196,6 @@ impl PerClient {
     }
 }
 
-/// One open connection of a client; released when dropped.
 struct ClientPermit {
     table: Arc<PerClient>,
     key: IpAddr,
@@ -224,7 +203,6 @@ struct ClientPermit {
 
 impl Drop for ClientPermit {
     fn drop(&mut self) {
-        // Tiny critical sections that cannot panic: a poisoned lock is still consistent.
         let mut open = self
             .table
             .open
@@ -239,9 +217,7 @@ impl Drop for ClientPermit {
     }
 }
 
-/// The share of the connection limits held by one connection. Every request carries a clone (as
-/// an extension), so that a WebSocket can keep holding it after the upgrade, until it has
-/// authenticated (see `ws`).
+/// Carried by every request so a WebSocket keeps it after the upgrade until authenticated.
 #[derive(Clone)]
 pub(crate) struct ConnectionSlot(#[allow(dead_code)] Arc<(OwnedSemaphorePermit, ClientPermit)>);
 
@@ -272,7 +248,6 @@ impl Acceptor {
                 () = stopping(&mut self.shutdown) => break,
             };
             let Some(client_permit) = self.per_client.try_acquire(remote.ip()) else {
-                // Closing at once: a client cannot take every connection slot by itself.
                 tracing::debug!(%remote, "too many connections from this client");
                 drop(stream);
                 continue;
@@ -316,7 +291,6 @@ impl Acceptor {
     }
 }
 
-/// Routes one request: enforces the allowed hosts, then hands it to the application.
 async fn dispatch(
     app: Router,
     routing: Arc<Routing>,
@@ -340,8 +314,6 @@ async fn dispatch(
     Ok(response)
 }
 
-/// The authority a request is for: from an absolute-form target, otherwise the `Host` header
-/// (HTTP/1.1 requires one of them).
 fn authority<B>(request: &Request<B>) -> Option<&str> {
     match request.uri().authority() {
         Some(authority) => Some(authority.as_str()),
@@ -349,7 +321,6 @@ fn authority<B>(request: &Request<B>) -> Option<&str> {
     }
 }
 
-/// A 404 without body nor any header revealing what is served.
 fn bare_not_found() -> Response<Body> {
     let mut response = Response::new(Body::empty());
     *response.status_mut() = StatusCode::NOT_FOUND;

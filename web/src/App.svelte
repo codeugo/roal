@@ -25,14 +25,12 @@
     app.connection.retryAt ? Math.max(0, Math.ceil((app.connection.retryAt - app.now) / 1000)) : 0,
   );
 
-  // Forget the selection of torrents that are gone, and close the log of one that is.
   $effect(() => {
     const present = new Set(app.ui.torrents.map((tr) => tr.infoHash));
     selection = prune(selection, present);
     if (logTarget && !present.has(logTarget.infoHash)) logTarget = null;
   });
 
-  // "Still trying…" hint if the first snapshot takes long.
   $effect(() => {
     if (app.phase !== 'app' || app.ui.synced) {
       slow = false;
@@ -72,7 +70,6 @@
     void app.addFiles(files);
   }
 
-  // ---- Dropping files anywhere on the page ----
   let dragDepth = 0;
 
   function hasFiles(e: DragEvent): boolean {

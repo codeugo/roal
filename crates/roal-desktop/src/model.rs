@@ -1,11 +1,4 @@
-//! The UI-side model: the engine state reduced to what the window shows, kept up to date from a
-//! [`Snapshot`] and the engine [`Event`]s.
-//!
-//! [`TorrentList`] holds the rows of the list in display order (sorted), as the list control
-//! shows them. Every update reports a [`Change`]
-//! telling the window the least it has to redraw: a few rows (a statistics tick), every row in
-//! place (seeding started or stopped), or the layout (rows added, removed or reordered). Nothing
-//! here touches wxWidgets, so it is unit-tested.
+//! The engine state reduced to what the window shows; each update says what to redraw.
 
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -17,27 +10,20 @@ use serde::{Deserialize, Serialize};
 use crate::format;
 use crate::i18n::{Lang, strings};
 
-/// The columns of the list (in display order: [`Column::ALL`]). Stored in `desktop.json` by
-/// their lower-case name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Column {
-    /// Seeding / Queued / Stopped / last announce error.
     Status,
-    /// Current upload speed.
     Speed,
-    /// Uploaded this session.
     Uploaded,
-    /// Seeders / leechers.
     Peers,
-    /// Torrent name; also what an unknown column (of a later version) reads as.
+    /// Also what an unknown column of a later version reads as.
     #[default]
     #[serde(other)]
     Name,
 }
 
 impl Column {
-    /// Every column, in display order.
     pub(crate) const ALL: [Self; 5] = [
         Self::Name,
         Self::Status,
@@ -46,31 +32,25 @@ impl Column {
         Self::Peers,
     ];
 
-    /// The column at a list position.
     pub(crate) fn from_index(index: i32) -> Option<Self> {
         usize::try_from(index)
             .ok()
             .and_then(|i| Self::ALL.get(i).copied())
     }
 
-    /// Numbers are right-aligned.
     pub(crate) const fn is_numeric(self) -> bool {
         matches!(self, Self::Speed | Self::Uploaded | Self::Peers)
     }
 }
 
-/// Sort order of the list (stored in `desktop.json`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub(crate) struct Sort {
-    /// Sorted column.
     pub(crate) column: Column,
-    /// Largest / last first.
     pub(crate) descending: bool,
 }
 
 impl Sort {
-    /// The order after a click on the header of `column`: the same column flips its direction;
-    /// another column starts ascending for text and descending for numbers (biggest first).
+    /// A new column starts descending for numbers, ascending for text.
     pub(crate) fn clicked(self, column: Column) -> Self {
         if column == self.column {
             Self {
@@ -86,18 +66,14 @@ impl Sort {
     }
 }
 
-/// What a torrent row shows in its status column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Status<'a> {
-    /// Announcing, last announce fine (or none yet).
     Seeding,
-    /// The last announce failed: its error.
+    /// The last announce's error.
     Failed(&'a str),
     /// Waiting for a free seeding slot.
     Queued,
-    /// Paused by the user (whether seeding runs or not).
     Paused,
-    /// Seeding is stopped.
     Stopped,
 }
 
@@ -112,7 +88,6 @@ impl Status<'_> {
         }
     }
 
-    /// The cell text in `lang`.
     pub(crate) fn text(self, lang: Lang) -> String {
         let s = strings(lang);
         match self {
@@ -128,39 +103,28 @@ impl Status<'_> {
 /// The status dot at the left of a torrent name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Dot {
-    /// Announcing fine: green.
     Seeding,
-    /// Anything else (stopped, queued, paused, last announce failed): grey.
     Idle,
 }
 
-/// One row of the list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
-    /// Identity.
     pub(crate) info_hash: InfoHash,
-    /// Display name.
     pub(crate) name: String,
-    /// `name` lower-cased, for sorting.
     sort_name: String,
     /// Announcing in the current session.
     pub(crate) active: bool,
-    /// Paused by the user.
     pub(crate) paused: bool,
     /// Bytes per second.
     pub(crate) speed: u64,
-    /// Bytes this session.
     pub(crate) uploaded: u64,
-    /// From the last successful announce.
     pub(crate) seeders: Option<u32>,
-    /// From the last successful announce.
     pub(crate) leechers: Option<u32>,
     /// Error of the last announce when it failed.
     pub(crate) error: Option<String>,
 }
 
 impl Row {
-    /// The row of a torrent.
     pub(crate) fn from_torrent(torrent: &Torrent) -> Self {
         let error = torrent
             .last_announce
@@ -186,7 +150,6 @@ impl Row {
         }
     }
 
-    /// The status shown for this row when the engine is (or is not) `seeding`.
     pub(crate) fn status(&self, seeding: bool) -> Status<'_> {
         match (self.paused, seeding, self.active, &self.error) {
             (true, ..) => Status::Paused,
@@ -197,7 +160,6 @@ impl Row {
         }
     }
 
-    /// The status dot shown for this row when the engine is (or is not) `seeding`.
     pub(crate) fn dot(&self, seeding: bool) -> Dot {
         match self.status(seeding) {
             Status::Seeding => Dot::Seeding,
@@ -205,7 +167,6 @@ impl Row {
         }
     }
 
-    /// The text of a cell.
     pub(crate) fn cell(&self, column: Column, seeding: bool, lang: Lang) -> String {
         match column {
             Column::Name => self.name.clone(),
@@ -221,19 +182,16 @@ impl Row {
 /// What the list control must redraw after an update.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Change {
-    /// Nothing visible changed.
     None,
-    /// These rows changed in place (indices in display order).
+    /// Display indices of rows changed in place.
     Rows(Vec<usize>),
     /// Every row may have changed in place; the order and count did not.
     All,
-    /// Rows were added, removed or reordered: reset the item count, keep the selection by
-    /// identity, redraw.
+    /// Rows were added, removed or reordered.
     Layout,
 }
 
 impl Change {
-    /// The combination of two successive changes.
     #[must_use]
     pub(crate) fn merge(self, other: Self) -> Self {
         match (self, other) {
@@ -250,7 +208,7 @@ impl Change {
     }
 }
 
-/// The rows of the list, sorted.
+/// The rows in display order.
 #[derive(Debug, Default)]
 pub(crate) struct TorrentList {
     rows: Vec<Row>,
@@ -260,7 +218,6 @@ pub(crate) struct TorrentList {
 }
 
 impl TorrentList {
-    /// An empty list sorted by `sort`.
     pub(crate) fn new(sort: Sort) -> Self {
         Self {
             sort,
@@ -268,37 +225,30 @@ impl TorrentList {
         }
     }
 
-    /// Number of rows.
     pub(crate) fn len(&self) -> usize {
         self.rows.len()
     }
 
-    /// The row at a display index.
     pub(crate) fn get(&self, index: usize) -> Option<&Row> {
         self.rows.get(index)
     }
 
-    /// The display index of a torrent.
     pub(crate) fn position(&self, info_hash: &InfoHash) -> Option<usize> {
         self.index.get(info_hash).copied()
     }
 
-    /// The current sort order.
     pub(crate) fn sort(&self) -> Sort {
         self.sort
     }
 
-    /// The text of a cell.
     pub(crate) fn cell(&self, index: usize, column: Column, lang: Lang) -> String {
         self.rows[index].cell(column, self.seeding, lang)
     }
 
-    /// The status dot of a row.
     pub(crate) fn dot(&self, index: usize) -> Dot {
         self.rows[index].dot(self.seeding)
     }
 
-    /// Replaces every row.
     pub(crate) fn reset(&mut self, torrents: &[Torrent], seeding: bool) -> Change {
         self.seeding = seeding;
         self.rows = torrents.iter().map(Row::from_torrent).collect();
@@ -306,7 +256,6 @@ impl TorrentList {
         Change::Layout
     }
 
-    /// Seeding started or stopped.
     pub(crate) fn set_seeding(&mut self, seeding: bool) -> Change {
         if self.seeding == seeding {
             return Change::None;
@@ -321,7 +270,6 @@ impl TorrentList {
         self.after_values_changed(Change::All)
     }
 
-    /// Changes the sort order.
     pub(crate) fn set_sort(&mut self, sort: Sort) -> Change {
         if sort == self.sort {
             return Change::None;
@@ -335,7 +283,6 @@ impl TorrentList {
         }
     }
 
-    /// A torrent was added or updated.
     pub(crate) fn upsert(&mut self, torrent: &Torrent) -> Change {
         let row = Row::from_torrent(torrent);
         match self.position(&torrent.info_hash) {
@@ -352,7 +299,6 @@ impl TorrentList {
         }
     }
 
-    /// A torrent left the list.
     pub(crate) fn remove(&mut self, info_hash: &InfoHash) -> Change {
         match self.position(info_hash) {
             Some(index) => {
@@ -364,8 +310,7 @@ impl TorrentList {
         }
     }
 
-    /// A statistics tick: speeds and upload counters of the active torrents. Torrents absent
-    /// from `stats` are inactive (speed 0).
+    /// Torrents absent from `stats` are inactive (speed 0).
     pub(crate) fn apply_stats(&mut self, stats: &[TorrentStats]) -> Change {
         let by_hash: HashMap<&InfoHash, &TorrentStats> =
             stats.iter().map(|s| (&s.info_hash, s)).collect();
@@ -388,7 +333,6 @@ impl TorrentList {
         }
     }
 
-    /// Values changed in place: re-sort if they broke the order (then the layout changed).
     fn after_values_changed(&mut self, change: Change) -> Change {
         if self.is_sorted() {
             change
@@ -420,8 +364,7 @@ impl TorrentList {
     }
 }
 
-/// Total order of two rows: the sorted column, then the name, then the info hash (so equal
-/// values never swap places between refreshes).
+/// A total order, so that equal values never swap places between refreshes.
 fn compare(a: &Row, b: &Row, sort: Sort, seeding: bool) -> Ordering {
     let primary = match sort.column {
         Column::Name => Ordering::Equal,
@@ -444,47 +387,35 @@ fn compare(a: &Row, b: &Row, sort: Sort, seeding: bool) -> Ordering {
     }
 }
 
-/// Everything the window shows besides the list: status bar, toolbar state, tray, settings.
+/// Everything the window shows besides the list.
 #[derive(Debug, Default)]
 pub(crate) struct Summary {
-    /// Seeding session running.
     pub(crate) seeding: bool,
-    /// The emulated client while seeding.
     pub(crate) client: Option<ClientInfo>,
     /// A configuration change waits for the next start.
     pub(crate) restart_required: bool,
-    /// The configuration in force.
     pub(crate) config: Option<Config>,
-    /// Client profiles that can be chosen.
     pub(crate) available_clients: Vec<String>,
-    /// Global upload speed, bytes per second.
+    /// Bytes per second.
     pub(crate) global_speed: u64,
-    /// Uploaded this session, bytes.
     pub(crate) total_uploaded: u64,
 }
 
-/// What an update changed, for the window to redraw.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Effects {
-    /// The list.
     pub(crate) list: Change,
-    /// The status bar, toolbar and tray.
+    /// The status bar, toolbar and tray need a redraw.
     pub(crate) summary: bool,
-    /// A user-facing message from the engine.
     pub(crate) notice: Option<(NoticeLevel, String)>,
 }
 
-/// The whole UI model.
 #[derive(Debug, Default)]
 pub(crate) struct Model {
-    /// Status bar & co.
     pub(crate) summary: Summary,
-    /// The list.
     pub(crate) torrents: TorrentList,
 }
 
 impl Model {
-    /// An empty model whose list is sorted by `sort`.
     pub(crate) fn new(sort: Sort) -> Self {
         Self {
             summary: Summary::default(),
@@ -492,7 +423,6 @@ impl Model {
         }
     }
 
-    /// Replaces everything with a snapshot.
     pub(crate) fn reset(&mut self, snapshot: &Snapshot) -> Effects {
         self.summary = Summary {
             seeding: snapshot.seeding,
@@ -510,7 +440,6 @@ impl Model {
         }
     }
 
-    /// Applies an engine event.
     pub(crate) fn apply(&mut self, event: &Event) -> Effects {
         let mut effects = Effects {
             list: Change::None,
@@ -740,7 +669,6 @@ mod tests {
         paused.paused = true;
         let mut list = TorrentList::new(Sort::default());
         list.reset(&[failing, active(2, "b", 0), torrent(3, "c"), paused], true);
-        // Failed, seeding (even at 0 B/s), queued, paused.
         assert_eq!(list.dot(0), Dot::Idle);
         assert_eq!(list.dot(1), Dot::Seeding);
         assert_eq!(list.dot(2), Dot::Idle);

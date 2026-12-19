@@ -1,9 +1,4 @@
-# Example Docker Compose setup for ROAL: docker compose up -d
-#
-# Then run `docker compose logs roal` and open the "Web UI" link it shows, with the address of
-# this machine in place of 127.0.0.1 when you browse from another one. The link signs the browser
-# in. ROAL generates its token on the first start and keeps it in the data volume, so the link
-# stays the same across restarts and updates.
+# docker compose up -d, then open the "Web UI" link shown by `docker compose logs roal`.
 
 services:
   roal:
@@ -12,30 +7,24 @@ services:
     restart: unless-stopped
     volumes:
       - roal-data:/data
-      # Or a directory of yours (an existing JOAL `joal-conf` works as is). The container runs as
-      # uid/gid 65532: `sudo chown -R 65532:65532 ./roal-data` once, or set `user:` below to the
-      # owner of the directory.
+      # Or a host directory (a JOAL `joal-conf` works as is), owned by 65532:65532 or by `user:`.
       # - ./roal-data:/data
     # user: "1000:1000"
     ports:
-      # The web UI, over plain HTTP. Behind a TLS-terminating reverse proxy on this machine,
-      # publish it on loopback only: "127.0.0.1:8080:8080".
+      # Plain HTTP web UI; use "127.0.0.1:8080:8080" behind a local TLS reverse proxy.
       - "8080:8080"
-      # With ROAL_PEER_PORT below: the peer port, reachable like a real client's.
+      # Peer port, if ROAL_PEER_PORT is set.
       # - "51413:51413/tcp"
       # - "51413:51413/udp"
     # Optional settings (an empty value is an error, not "unset"):
     # environment:
-    #   # Port announced to trackers (default: a random one, kept across restarts). Pick your
-    #   # own and publish it above.
+    #   # Port announced to trackers (default: random, kept across restarts).
     #   ROAL_PEER_PORT: "51413"
-    #   # Your own API / web UI token, 16+ random characters (e.g. `openssl rand -hex 32`), or
-    #   # ROAL_TOKEN_FILE to read it from a file such as a Compose secret.
+    #   # Web UI token, 16+ random characters (or ROAL_TOKEN_FILE, e.g. a Compose secret).
     #   ROAL_TOKEN: "..."
-    #   # Comma-separated host names of your reverse proxy (e.g. roal.example.org): requests for
-    #   # any other name get a bare 404, which protects against DNS rebinding.
+    #   # Host names of your reverse proxy; any other gets a 404 (DNS rebinding protection).
     #   ROAL_ALLOWED_HOSTS: "roal.example.org"
-    #   # Log filter (e.g. `debug` or `roal_core=trace,info`) and format (`text` or `json`).
+    #   # Log filter (e.g. `debug`) and format (`text` or `json`).
     #   ROAL_LOG: "info"
     #   ROAL_LOG_FORMAT: "text"
     # Leaves time for the `stopped` announces sent on shutdown.
@@ -44,14 +33,7 @@ services:
 volumes:
   roal-data:
 
-# --- Variant: tracker traffic through a VPN container ------------------------------------------
-#
-# ROAL shares the network namespace of the VPN container (Gluetun here), so every announce
-# leaves through the tunnel; the UI port is published by the VPN container. Alternatively, keep
-# ROAL on its own network and set the `proxy` key of config.json to a proxy that the VPN
-# container exposes (e.g. Gluetun's HTTP proxy, enabled with HTTPPROXY=on:
-# "proxy": "http://gluetun:8888"); note that UDP trackers cannot be used through a proxy.
-# ROAL_PEER_PORT should then be the port forwarded by your VPN provider, if any.
+# Variant: all tracker traffic through a VPN container, sharing its network namespace.
 #
 # services:
 #   gluetun:

@@ -1,5 +1,3 @@
-//! `roal clients list|show|export`: emulation profiles, bundled and from `<data-dir>/clients`.
-
 use std::fmt;
 use std::path::Path;
 
@@ -12,13 +10,10 @@ use crate::context::Ctx;
 use crate::error::Failure;
 use crate::output::{self, Align, Cell, Table, style};
 
-/// Where a profile comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 enum Source {
-    /// Built into ROAL.
     Bundled,
-    /// A file of `<data-dir>/clients`.
     User,
 }
 
@@ -46,9 +41,7 @@ impl fmt::Display for Source {
 struct ClientEntry {
     name: String,
     source: Source,
-    /// A user profile that replaces the bundled profile of the same name.
     overrides_bundled: bool,
-    /// The profile selected in the configuration.
     current: bool,
 }
 
@@ -130,7 +123,6 @@ fn list(ctx: &Ctx, json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `qbittorrent-5.0.0` → `qbittorrent-5.0.0.client`.
 pub(super) fn file_name(name: &str) -> String {
     if name.ends_with(".client") {
         name.to_owned()

@@ -1,4 +1,4 @@
-// Client profile names look like `qbittorrent-5.0.0.client` or `utorrent-3.5.0_43916.client`.
+// Profile names: `qbittorrent-5.0.0.client`, `utorrent-3.5.0_43916.client`.
 
 export interface ClientProfile {
   file: string;
@@ -47,7 +47,6 @@ function segments(v: string | null): number[] {
   });
 }
 
-/** Compares dotted versions numerically (`4.10.0` > `4.9.9`). */
 export function compareVersions(a: string | null, b: string | null): number {
   const x = segments(a);
   const y = segments(b);
@@ -58,7 +57,7 @@ export function compareVersions(a: string | null, b: string | null): number {
   return 0;
 }
 
-/** Groups profiles by family (families alphabetical), newest version first within a family. */
+/** Families alphabetical, newest version first within a family. */
 export function groupClients(files: readonly string[], query = ''): ClientGroup[] {
   const q = query.trim().toLowerCase();
   const groups = new Map<string, ClientGroup>();

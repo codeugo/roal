@@ -1,9 +1,4 @@
-//! The main window: menu bar, toolbar, the report list and the status bar. This module builds
-//! the widgets and redraws them from the [`Model`]; the reactions to user input live in
-//! [`super::app`].
-//!
-//! Everything is a stock control with its native look; the only styling is what keeps the
-//! chrome as flat as the system's own windows (see [`build_toolbar`] and [`build_list`]).
+//! The main window's widgets, redrawn from the [`Model`].
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -20,13 +15,10 @@ use crate::settings::WindowGeometry;
 
 use super::{icons, ids};
 
-/// Default client size of a first start (device-independent pixels).
+// Device-independent pixels.
 const DEFAULT_SIZE: (i32, i32) = (880, 520);
-
-/// Side of the square image holding a row's status dot (device-independent pixels).
 const DOT_BOX: i32 = 16;
 
-/// Width of each column (device-independent pixels).
 const fn column_width(column: Column) -> i32 {
     match column {
         Column::Name => 340,
@@ -43,38 +35,32 @@ const fn column_width(column: Column) -> i32 {
     reason = "one flag per independent command"
 )]
 pub(crate) struct Commands {
-    /// Start seeding.
     pub(crate) start: bool,
-    /// Stop seeding.
     pub(crate) stop: bool,
-    /// Remove the selection.
     pub(crate) remove: bool,
-    /// Add, Settings (everything but Quit is disabled while quitting).
+    /// Add, Settings and the like: off while quitting.
     pub(crate) general: bool,
 }
 
-/// What a list row shows, as last written to the control.
+/// A list row as last written to the control.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Shown {
     cells: [String; Column::ALL.len()],
     dot: Option<Dot>,
 }
 
-/// The widgets of the main window.
 pub(crate) struct MainWindow {
-    /// The frame.
     pub(crate) frame: Frame,
-    /// The torrent list.
     pub(crate) list: ListCtrl,
     toolbar: Option<ToolBar>,
     status: StatusBar,
     commands: Option<Commands>,
-    /// The rows in the list control, to only rewrite the cells that changed.
+    /// To only rewrite the cells that changed.
     shown: Vec<Shown>,
 }
 
 impl MainWindow {
-    /// Builds the (hidden, empty) window.
+    /// Hidden and empty.
     pub(crate) fn build() -> Self {
         let frame = Frame::builder().with_title("ROAL").build();
         frame.set_client_size(Size::new(
@@ -92,8 +78,7 @@ impl MainWindow {
         let toolbar = build_toolbar(&frame);
         let list = build_list(&frame);
         let status = build_status_bar(&frame);
-        // The dot images are bitmaps of a fixed size in physical pixels: the idle handler
-        // makes them again when the window has moved to a screen with another scale.
+        // Dot bitmaps are in physical pixels: remade when the window moves to another scale.
         let dot_side = Rc::new(Cell::new(0));
         update_dot_images(&frame, list, &dot_side);
         frame.on_idle(move |_| update_dot_images(&frame, list, &dot_side));
@@ -108,7 +93,6 @@ impl MainWindow {
         }
     }
 
-    /// Enables and disables the commands of the toolbar and the menu bar.
     pub(crate) fn set_commands(&mut self, commands: Commands) {
         if self.commands == Some(commands) {
             return;
@@ -135,8 +119,6 @@ impl MainWindow {
         }
     }
 
-    /// Rewrites the status bar: speed (or "Not seeding") · uploaded this session · emulated
-    /// client · torrent count.
     pub(crate) fn render_status(&self, model: &Model) {
         let (s, lang) = (tr(), lang());
         let summary = &model.summary;
@@ -165,8 +147,7 @@ impl MainWindow {
             .set_status_text(&s.torrent_count(model.torrents.len()), 3);
     }
 
-    /// Redraws the list after a model change. `selection` and `focus` are the selected and
-    /// focused torrents from before the change, restored by identity when rows moved.
+    /// `selection` and `focus` from before the change are restored by identity.
     pub(crate) fn render_list(
         &mut self,
         change: &Change,
@@ -224,7 +205,6 @@ impl MainWindow {
         }
     }
 
-    /// Writes the cells and the dot of a row that differ from what the control shows.
     fn render_row(&mut self, model: &Model, row: usize) {
         let Some(shown) = self.shown.get_mut(row) else {
             return;
@@ -245,7 +225,6 @@ impl MainWindow {
         }
     }
 
-    /// Display indices of the selected rows.
     pub(crate) fn selected_rows(&self) -> Vec<usize> {
         let mut rows = Vec::new();
         let mut item = -1_i64;
@@ -262,7 +241,6 @@ impl MainWindow {
         rows
     }
 
-    /// Display index of the focused row.
     pub(crate) fn focused_row(&self) -> Option<usize> {
         let item = self
             .list
@@ -270,19 +248,16 @@ impl MainWindow {
         usize::try_from(item).ok()
     }
 
-    /// Whether at least one row is selected.
     pub(crate) fn has_selection(&self) -> bool {
         self.list.get_selected_item_count() > 0
     }
 
-    /// Selects every row.
     pub(crate) fn select_all(&self) {
         self.list
             .set_item_state(-1, ListItemState::Selected, ListItemState::Selected);
     }
 
-    /// Saves-worthy geometry of the window: `None` while minimised (the position is
-    /// meaningless then). When maximised, `previous` provides the restored size.
+    /// `None` while minimised; when maximised, `previous` provides the restored size.
     pub(crate) fn geometry(&self, previous: Option<WindowGeometry>) -> Option<WindowGeometry> {
         if self.frame.is_iconized() {
             return None;
@@ -304,7 +279,6 @@ impl MainWindow {
         })
     }
 
-    /// Places the window as saved, if that is still on a screen; centred otherwise.
     pub(crate) fn restore_geometry(&self, geometry: Option<WindowGeometry>) {
         let screens: Vec<(i32, i32, i32, i32)> = Display::all()
             .map(|display| {
@@ -323,7 +297,6 @@ impl MainWindow {
         }
     }
 
-    /// Shows, restores and raises the window.
     pub(crate) fn present(&self) {
         self.frame.show(true);
         if self.frame.is_iconized() {
@@ -333,26 +306,22 @@ impl MainWindow {
         self.list.set_focus();
     }
 
-    /// Whether the window is on screen (shown and not minimised).
     pub(crate) fn is_visible(&self) -> bool {
         self.frame.is_shown() && !self.frame.is_iconized()
     }
 }
 
-/// A list index for wxWidgets.
 pub(super) fn to_item(index: usize) -> i64 {
     i64::try_from(index).unwrap_or(i64::MAX)
 }
 
-/// A column index for wxWidgets.
 pub(super) fn to_column(index: usize) -> i32 {
     i32::try_from(index).unwrap_or(i32::MAX)
 }
 
-/// The dots, in the order of the list's image list.
+/// In the order of the list's image list.
 const DOTS: [Dot; 2] = [Dot::Idle, Dot::Seeding];
 
-/// The index of a dot in the list's image list.
 const fn dot_image(dot: Dot) -> i32 {
     match dot {
         Dot::Idle => 0,
@@ -360,7 +329,6 @@ const fn dot_image(dot: Dot) -> i32 {
     }
 }
 
-/// Gives the list dot images made for the window's current scale, unless it has them already.
 fn update_dot_images(frame: &Frame, list: ListCtrl, current_side: &Cell<i32>) {
     let side = frame.from_dip_int(DOT_BOX);
     if side == current_side.get() {
@@ -405,17 +373,11 @@ fn menu_bar() -> MenuBar {
         .build()
 }
 
-/// The toolbar. Start and Stop are two tools, the one that does not apply being disabled:
-/// wxdragon can neither change a tool's image and label nor remove a tool.
-///
-/// `NoDivider`: no etched line between the menu bar and the toolbar, which keeps the chrome
-/// flat.
+/// Start and Stop are two tools: wxdragon can neither change a tool's image nor remove a tool.
 fn build_toolbar(frame: &Frame) -> Option<ToolBar> {
     let s = tr();
     let icons_only = ToolBarStyle::Default | ToolBarStyle::Flat | ToolBarStyle::NoDivider;
-    // On macOS the frame's toolbar is the system one, merged with the title bar: it shows the
-    // icons alone, as the system's own applications do (the names remain as tooltips). The
-    // toolbars of Windows and GTK name their tools under the icons.
+    // The macOS toolbar is merged with the title bar and shows icons alone, as system apps do.
     let style = if cfg!(target_os = "macos") {
         icons_only
     } else {
@@ -458,12 +420,7 @@ fn build_toolbar(frame: &Frame) -> Option<ToolBar> {
     Some(toolbar)
 }
 
-/// The torrent list: a plain report list, the status dots being item images.
-///
-/// It is not a virtual list because wxdragon cannot supply the image of a virtual item. It has
-/// no border: it fills the window between the toolbar and the status bar like the content of
-/// the system's own windows (the default themed border is drawn as a bright grey frame by
-/// wxWidgets in dark mode, and doubles the status bar's top line in light mode).
+/// Not virtual: wxdragon cannot supply a virtual item's image. No border: wx draws it badly.
 fn build_list(frame: &Frame) -> ListCtrl {
     let s = tr();
     let list = ListCtrl::builder(frame)
@@ -492,10 +449,7 @@ fn build_list(frame: &Frame) -> ListCtrl {
     list
 }
 
-/// The status bar: speed · uploaded this session · emulated client · torrent count.
-///
-/// It has wxWidgets' default style, `wxSTB_DEFAULT_STYLE` (size grip, ellipsized fields with
-/// their full text as tooltip), which wxdragon's own `STB_DEFAULT_STYLE` (0) does not hold.
+/// wxdragon's own `STB_DEFAULT_STYLE` is 0, not wxWidgets' default.
 fn build_status_bar(frame: &Frame) -> StatusBar {
     let status = frame.create_status_bar(4, ffi::WXD_STB_DEFAULT_STYLE, -1, "status");
     status.set_status_widths(&[

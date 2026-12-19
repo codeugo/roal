@@ -1,6 +1,4 @@
-//! The Settings dialog: native controls in three labelled groups (Seeding, Network,
-//! Application), laid out by sizers so that the longer translations never clip, with the platform's
-//! OK / Cancel order.
+//! The Settings dialog, laid out by sizers so that longer translations never clip.
 
 use std::rc::Rc;
 
@@ -11,17 +9,13 @@ use crate::i18n::{Lang, tr};
 use crate::settings::Theme;
 use crate::settings_form::{self, Form};
 
-/// Gap between controls (device-independent pixels).
+// Device-independent pixels.
 const GAP: i32 = 6;
-/// Dialog margin.
 const MARGIN: i32 = 12;
-/// Minimum width of the proxy field.
 const PROXY_WIDTH: i32 = 280;
 
-/// Vertically centred in its row.
 const CENTRED: SizerFlag = SizerFlag::AlignCenterVertical;
 
-/// The controls of the Seeding group.
 struct Seeding {
     min_rate: SpinCtrl,
     max_rate: SpinCtrl,
@@ -33,7 +27,6 @@ struct Seeding {
     keep_zero_leechers: CheckBox,
 }
 
-/// The controls of the Application group.
 struct Application {
     language: Choice,
     languages: Vec<Option<Lang>>,
@@ -43,7 +36,6 @@ struct Application {
     seed_on_launch: CheckBox,
 }
 
-/// Every control of the dialog.
 struct Controls {
     seeding: Seeding,
     proxy: TextCtrl,
@@ -51,7 +43,6 @@ struct Controls {
 }
 
 impl Controls {
-    /// The values currently shown.
     fn form(&self) -> Form {
         let seeding = &self.seeding;
         let client = seeding
@@ -91,9 +82,7 @@ impl Controls {
     }
 }
 
-/// Shows the dialog for `form`. On OK, `apply` receives the edited form; returning an error
-/// `(title, message)` shows it and keeps the dialog open. Returns whether the settings were
-/// applied.
+/// An error `(title, message)` from `apply` is shown and keeps the dialog open.
 pub(crate) fn show(
     parent: &Frame,
     form: &Form,
@@ -120,7 +109,6 @@ pub(crate) fn show(
         return false;
     };
 
-    // Buttons, in the platform order.
     let buttons = StdDialogButtonSizerBuilder::new().build();
     let ok = Button::builder(&dialog)
         .with_id(ID_OK)
@@ -165,7 +153,6 @@ pub(crate) fn show(
     applied
 }
 
-/// Rates, seeds, client, ratio target, zero-leecher torrents.
 fn seeding_group(
     dialog: Dialog,
     form: &Form,
@@ -252,7 +239,6 @@ fn seeding_group(
     ))
 }
 
-/// The proxy URL, with a hint below.
 fn network_group(dialog: Dialog, form: &Form, gap: i32) -> Option<(StaticBoxSizer, TextCtrl)> {
     let s = tr();
     let group =
@@ -273,8 +259,6 @@ fn network_group(dialog: Dialog, form: &Form, gap: i32) -> Option<(StaticBoxSize
     Some((group, proxy))
 }
 
-/// The UI language and the theme, with a hint below (they apply at the next start), and the
-/// desktop options.
 fn application_group(
     dialog: Dialog,
     form: &Form,
@@ -340,21 +324,18 @@ fn application_group(
     Some((group, application))
 }
 
-/// A label for a form row.
 fn label(parent: StaticBox, text: &str) -> StaticText {
     StaticText::builder(&parent).with_label(text).build()
 }
 
-/// A hint in grey under the control of the row above.
 fn hint_row(parent: StaticBox, grid: &FlexGridSizer, text: &str) {
-    // An empty first cell (a zero-sized spacer is not added at all).
+    // An empty first cell; a zero-sized spacer is not added at all.
     grid.add_spacer(1);
     let hint = label(parent, text);
     hint.set_foreground_color(SystemSettings::get_colour(SystemColour::GrayText));
     grid.add(&hint, 0, CENTRED, 0);
 }
 
-/// A rate row: label, spin control and unit.
 fn rate_row(parent: StaticBox, grid: &FlexGridSizer, text: &str, value: i32, gap: i32) -> SpinCtrl {
     grid.add(&label(parent, text), 0, CENTRED, 0);
     let row = BoxSizer::builder(Orientation::Horizontal).build();

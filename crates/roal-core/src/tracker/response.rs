@@ -1,14 +1,8 @@
-//! Bencoded HTTP announce responses.
-
 use super::{AnnounceResponse, TrackerError};
 use crate::bencode::{self, Value};
 use crate::text::clean_remote_bytes;
 
-/// Parses an HTTP tracker response body.
-///
-/// `failure reason` becomes [`TrackerError::Failure`]. `interval` is required unless
-/// `require_interval` is false (answers to `stopped` often omit it). `complete`/`incomplete`
-/// default to 0 like JOAL; peers are ignored (ROAL never connects to peers).
+/// Answers to `stopped` often omit `interval`, hence `require_interval`.
 pub(crate) fn parse(body: &[u8], require_interval: bool) -> Result<AnnounceResponse, TrackerError> {
     let (value, _) = bencode::decode_prefix(body)
         .map_err(|e| TrackerError::InvalidResponse(format!("invalid bencode: {e}")))?;
@@ -106,7 +100,6 @@ mod tests {
 
     #[test]
     fn tracker_text_is_cleaned_and_bounded() {
-        // Regression: tracker text reached terminals and logs raw (escape sequences included).
         let mut body = b"d14:failure reason".to_vec();
         let reason = format!("x\x1b]0;owned\x07\r\n\u{202e}{}", "é".repeat(400));
         body.extend(format!("{}:{reason}e", reason.len()).as_bytes());

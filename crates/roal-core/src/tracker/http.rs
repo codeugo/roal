@@ -1,10 +1,4 @@
-//! A minimal HTTP/1.1 client with byte-exact requests.
-//!
-//! General-purpose clients (hyper, reqwest) normalize header names and inject headers of their
-//! own; real BitTorrent clients do not. Here the request head is written verbatim: request line,
-//! `Host`, then exactly the profile's headers in declared order and case. Responses are parsed
-//! with `httparse`; framing (`Content-Length`, chunked, close-delimited) and content decoding
-//! (gzip, deflate) are handled here with strict size limits. One request per connection.
+//! HTTP/1.1 with byte-exact request heads: hyper and reqwest would normalize and add headers.
 
 use std::io::Read as _;
 use std::time::Duration;
@@ -16,23 +10,19 @@ use super::TrackerError;
 use super::connect::{BoxIo, Connector};
 use crate::url::TrackerUrl;
 
-/// Largest response head accepted.
 const MAX_HEAD: usize = 32 * 1024;
-/// Largest response body accepted (before and after decoding).
+/// Before and after decoding.
 const MAX_BODY: usize = 4 * 1024 * 1024;
-/// Redirects followed before giving up.
 const MAX_REDIRECTS: usize = 5;
-/// Longest chunk-size / trailer line accepted.
+/// Chunk-size and trailer lines.
 const MAX_LINE: usize = 4096;
 
-/// A decoded HTTP response.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HttpResponse {
     pub(crate) status: u16,
     pub(crate) body: Vec<u8>,
 }
 
-/// Writes a request head: request line, `Host`, the given headers verbatim, blank line.
 fn write_request_head(
     out: &mut Vec<u8>,
     target: &str,
@@ -59,7 +49,6 @@ fn write_request_head(
     out.extend_from_slice(b"\r\n");
 }
 
-/// Sends a `GET` and returns the (decoded) response, following redirects.
 pub(crate) async fn get(
     connector: &Connector,
     url: &TrackerUrl,
@@ -139,7 +128,6 @@ struct Head {
 async fn read_response(reader: &mut BufReader<BoxIo>) -> Result<Exchange, TrackerError> {
     let head = loop {
         let head = read_head(reader).await?;
-        // Skip interim responses (100 Continue and friends).
         if !(100..200).contains(&head.status) {
             break head;
         }
@@ -169,7 +157,6 @@ async fn read_response(reader: &mut BufReader<BoxIo>) -> Result<Exchange, Tracke
     }))
 }
 
-/// Reads a response head line by line, until `httparse` finds it complete.
 async fn read_head(reader: &mut BufReader<BoxIo>) -> Result<Head, TrackerError> {
     let mut raw = Vec::new();
     loop {
@@ -204,7 +191,6 @@ async fn read_head(reader: &mut BufReader<BoxIo>) -> Result<Head, TrackerError> 
     }
 }
 
-/// Reads a body of `length` bytes.
 async fn read_body(reader: &mut BufReader<BoxIo>, length: usize) -> Result<Vec<u8>, TrackerError> {
     let mut body = Vec::new();
     (&mut *reader)
@@ -219,7 +205,6 @@ async fn read_body(reader: &mut BufReader<BoxIo>, length: usize) -> Result<Vec<u
     Ok(body)
 }
 
-/// Reads a body delimited by the end of the stream.
 async fn read_body_to_end(reader: &mut BufReader<BoxIo>) -> Result<Vec<u8>, TrackerError> {
     let mut body = Vec::new();
     (&mut *reader)
@@ -232,7 +217,7 @@ async fn read_body_to_end(reader: &mut BufReader<BoxIo>) -> Result<Vec<u8>, Trac
     Ok(body)
 }
 
-/// Reads a line of a chunked body, without its line ending; `None` if the stream ends first.
+/// Without its line ending; `None` if the stream ends first.
 async fn read_line(reader: &mut BufReader<BoxIo>) -> Result<Option<Vec<u8>>, TrackerError> {
     let mut line = Vec::new();
     (&mut *reader)
@@ -269,7 +254,7 @@ async fn read_chunked(reader: &mut BufReader<BoxIo>) -> Result<Vec<u8>, TrackerE
             .trim();
         let size = usize::from_str_radix(size_text, 16).map_err(|_| invalid())?;
         if size == 0 {
-            // Trailer section, terminated by an empty line (tolerate EOF instead).
+            // Trailers end with an empty line; EOF is tolerated.
             while let Some(line) = read_line(reader).await? {
                 if line.is_empty() {
                     break;
@@ -329,8 +314,7 @@ impl Head {
     }
 }
 
-/// Undoes `Content-Encoding` (applied in order, so decoded in reverse), with size limits.
-/// A gzip body sent without the header is also recognized by its magic number.
+/// Also inflates a gzip body sent without the header, recognized by its magic number.
 fn decode_body(mut body: Vec<u8>, encodings: &[String]) -> Result<Vec<u8>, TrackerError> {
     for encoding in encodings.iter().rev() {
         body = match encoding.as_str() {
@@ -378,7 +362,6 @@ mod tests {
         )
     }
 
-    /// Serves one connection: captures the request head, replies with `response`.
     async fn serve_once(response: Vec<u8>) -> (TrackerUrl, tokio::task::JoinHandle<Vec<u8>>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();

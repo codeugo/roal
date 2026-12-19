@@ -1,8 +1,6 @@
-// Windows resources of roal-desktop.exe. build.rs fills in the @…@ placeholders, writes the
-// result to OUT_DIR and compiles it with embed-resource.
+// build.rs fills in the @…@ placeholders.
 #pragma code_page(65001)
 
-// The executable's icon (Explorer, taskbar, shortcuts): the first icon group of the file.
 appicon ICON "@ICON@"
 
 // RT_MANIFEST (24), CREATEPROCESS_MANIFEST_RESOURCE_ID (1).

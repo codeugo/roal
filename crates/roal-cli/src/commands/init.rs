@@ -1,5 +1,3 @@
-//! `roal init`.
-
 use anyhow::Context as _;
 
 use crate::context::Ctx;

@@ -1,7 +1,4 @@
-//! The public JSON model shared by every front-end (HTTP API, WebSocket, CLI, desktop app).
-//!
-//! All types serialize to camelCase JSON. Timestamps are RFC 3339 UTC strings, sizes and counters
-//! are bytes, speeds are bytes per second, info hashes are 40 lowercase hex characters.
+//! The camelCase JSON model shared by every front-end.
 
 use serde::{Deserialize, Serialize};
 
@@ -26,8 +23,7 @@ pub struct Snapshot {
     pub available_clients: Vec<String>,
     /// Current global upload budget (0 when not seeding).
     pub global_speed: BytesPerSecond,
-    /// Bytes uploaded during the current seeding session, over all torrents (including torrents
-    /// that were removed during the session). Monotonic within a session.
+    /// Bytes uploaded this session, removed torrents included.
     pub total_uploaded: u64,
     /// Every torrent in `<data-dir>/torrents`, active or not, sorted by name.
     pub torrents: Vec<Torrent>,
@@ -55,25 +51,24 @@ pub struct Torrent {
     pub size: u64,
     /// Currently held by the session (announcing).
     pub active: bool,
-    /// Paused by the user: never seeded until resumed (absent from older servers: `false`).
+    /// Paused by the user (absent from older servers).
     #[serde(default)]
     pub paused: bool,
     /// Current upload speed (0 when inactive).
     pub speed: BytesPerSecond,
-    /// Bytes uploaded in the current (or last) tracker session of this torrent. Announces report
-    /// it in whole 16 KiB blocks (rounded down), like real clients.
+    /// Bytes uploaded in this torrent's current or last tracker session.
     pub uploaded: u64,
-    /// Seeders (excluding us) from the last successful announce; `null` before the first one.
+    /// Seeders, excluding us, from the last successful announce.
     pub seeders: Option<u32>,
-    /// Leechers from the last successful announce; `null` before the first one.
+    /// Leechers from the last successful announce.
     pub leechers: Option<u32>,
-    /// Host of the tracker in use (or of the first tracker), `null` if none is usable.
+    /// Host of the tracker in use.
     pub tracker: Option<String>,
     /// Last announce interval given by the tracker, in seconds.
     pub interval: Option<u32>,
     /// Outcome of the last announce of the current seeding session.
     pub last_announce: Option<LastAnnounce>,
-    /// When the next announce is scheduled (`null` when inactive or while announcing).
+    /// When the next announce is scheduled.
     pub next_announce_at: Option<Timestamp>,
     /// Failed announces in a row.
     pub consecutive_failures: u32,
@@ -103,7 +98,7 @@ pub enum AnnounceEvent {
     None,
     /// Last announce of a tracker session.
     Stopped,
-    /// Download finished (never sent by ROAL, which always seeds).
+    /// Download finished; never sent by ROAL.
     Completed,
 }
 
@@ -118,7 +113,6 @@ impl AnnounceEvent {
         }
     }
 
-    /// The BEP 15 event code.
     pub(crate) const fn udp_code(self) -> u32 {
         match self {
             Self::None => 0,
@@ -129,8 +123,7 @@ impl AnnounceEvent {
     }
 }
 
-/// One announce of a torrent's announce log (`GET /torrents/{infoHash}/announces`): the engine
-/// keeps the last [`ANNOUNCE_LOG_LEN`] of each torrent in memory.
+/// One entry of a torrent's in-memory announce log.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnnounceRecord {
@@ -138,8 +131,7 @@ pub struct AnnounceRecord {
     pub at: Timestamp,
     /// The event that was sent.
     pub event: AnnounceEvent,
-    /// The tracker as `scheme://host[:port]`, never its path or query (private trackers put
-    /// passkeys there).
+    /// `scheme://host[:port]` only: the path may hold a passkey.
     pub tracker: String,
     /// The `uploaded` value that was reported (whole 16 KiB blocks).
     pub uploaded: u64,
@@ -160,14 +152,14 @@ pub enum AnnounceOutcome {
     Success {
         /// Seconds until the next regular announce.
         interval: u32,
-        /// Seeders counted by the tracker (ROAL included once registered).
+        /// Seeders counted by the tracker.
         seeders: u32,
         /// Leechers counted by the tracker.
         leechers: u32,
     },
     /// The announce failed.
     Failure {
-        /// Why, as shown in the torrent list and the logs.
+        /// Why.
         error: String,
     },
 }
@@ -176,16 +168,15 @@ pub enum AnnounceOutcome {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RemovalReason {
-    /// Removed by the user (its file is deleted).
+    /// Removed by the user.
     Deleted,
-    /// `uploadRatioTarget` was reached (moved to `archived/`).
+    /// `uploadRatioTarget` was reached.
     RatioReached,
-    /// The swarm had no leecher or no other seeder and `keepTorrentWithZeroLeechers` is false
-    /// (moved to `archived/`).
+    /// The swarm had no leecher or no other seeder.
     NoLeechers,
-    /// Too many announces failed in a row (moved to `archived/`).
+    /// Too many announces failed in a row.
     TooManyFailures,
-    /// The file disappeared from the torrents directory (or became unreadable).
+    /// The file disappeared or became unreadable.
     FileRemoved,
 }
 
@@ -209,11 +200,11 @@ pub struct TorrentStats {
     pub info_hash: InfoHash,
     /// Current speed.
     pub speed: BytesPerSecond,
-    /// See [`Torrent::uploaded`].
+    /// Uploaded bytes.
     pub uploaded: u64,
 }
 
-/// Engine events, broadcast to subscribers. Internally tagged with `"type"`.
+/// Engine events, broadcast to subscribers.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -226,13 +217,13 @@ pub enum Event {
         /// The emulated client.
         client: ClientInfo,
     },
-    /// The seeding session stopped (after the `stopped` announces were sent or timed out).
+    /// The seeding session stopped.
     SeedingStopped,
     /// The configuration changed.
     ConfigChanged {
         /// The new configuration.
         config: Config,
-        /// See [`Snapshot::restart_required`].
+        /// A restart is needed to apply it.
         restart_required: bool,
     },
     /// The list of available client profiles changed.
@@ -263,7 +254,7 @@ pub enum Event {
     Stats {
         /// Current global budget.
         global_speed: BytesPerSecond,
-        /// See [`Snapshot::total_uploaded`].
+        /// Bytes uploaded this session.
         total_uploaded: u64,
         /// Active torrents.
         torrents: Vec<TorrentStats>,
@@ -278,7 +269,7 @@ pub enum Event {
 }
 
 impl Torrent {
-    /// An inactive torrent built from parsed metainfo (for offline listings).
+    /// An inactive torrent built from parsed metainfo.
     pub fn from_metainfo(meta: &crate::metainfo::Metainfo) -> Self {
         Self {
             info_hash: meta.info_hash(),

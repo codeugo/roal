@@ -1,7 +1,3 @@
-<!--
-  The announce log of one torrent: its last announces, newest first, reloaded whenever the
-  torrent reports a new announce while the dialog is open.
--->
 <script lang="ts">
   import { app } from '../state/app.svelte';
   import { announceRow } from '../state/announces';
@@ -9,7 +5,7 @@
   import { i18n, t } from '../i18n/index.svelte';
 
   interface Props {
-    /** The torrent whose log is shown; the dialog is open while this is set. */
+    /** The dialog is open while this is set. */
     target: { infoHash: string; name: string } | null;
     onClose: () => void;
   }
@@ -20,7 +16,7 @@
   let records = $state.raw<AnnounceRecord[] | null>(null);
   let error = $state<string | null>(null);
 
-  // A new object on every `torrentUpdated` of this torrent (not on stats): a new announce.
+  // Changes on each new announce (not on stats): the log is reloaded then.
   const lastAnnounce = $derived.by(() => {
     const infoHash = target?.infoHash;
     return app.ui.torrents.find((tr) => tr.infoHash === infoHash)?.lastAnnounce;

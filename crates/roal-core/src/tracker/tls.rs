@@ -1,6 +1,3 @@
-//! TLS client configuration (rustls with the `ring` provider and the bundled Mozilla roots),
-//! for the trackers and for the CLI's connections to a ROAL instance.
-
 use std::sync::Arc;
 
 use tokio_rustls::TlsConnector;
@@ -12,8 +9,6 @@ use super::TrackerError;
 use super::connect::BoxIo;
 use crate::url::Host;
 
-/// Builds the TLS client configuration. `extra_roots` are trusted in addition to the bundled
-/// Mozilla root store (tests use it for self-signed mock trackers).
 pub(crate) fn connector(
     extra_roots: &[CertificateDer<'static>],
 ) -> Result<TlsConnector, TrackerError> {
@@ -25,9 +20,7 @@ pub(crate) fn connector(
             .add(cert.clone())
             .map_err(|e| TrackerError::Tls(e.to_string()))?;
     }
-    // rustls 0.23.48 deprecates the ring provider because it lacks post-quantum key exchange.
-    // ring is kept on purpose: it builds everywhere without cmake/NASM (musl, cross, Windows) and
-    // tracker announces are short-lived, low-value traffic. Revisit when switching to aws-lc-rs.
+    // ring is deprecated (no post-quantum key exchange) but builds everywhere without cmake/NASM.
     #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();
     let config = ClientConfig::builder_with_provider(Arc::new(provider))
@@ -38,16 +31,15 @@ pub(crate) fn connector(
     Ok(TlsConnector::from(Arc::new(config)))
 }
 
-/// The TLS connector of ROAL's HTTPS clients: [`connector`] with the bundled roots only.
+/// TLS connector with the bundled Mozilla roots.
 ///
 /// # Panics
 ///
-/// Never: the `ring` provider supports the safe default protocol versions.
+/// Never.
 pub fn tls_connector() -> TlsConnector {
     connector(&[]).expect("the ring provider supports the safe default protocol versions")
 }
 
-/// Performs a TLS handshake over `io` for `host`.
 pub(crate) async fn handshake(
     connector: &TlsConnector,
     host: &Host,

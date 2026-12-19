@@ -1,14 +1,8 @@
-//! Minimal, non-normalising URL handling for tracker announce URLs and proxy URLs.
-//!
-//! General-purpose URL libraries normalise paths and re-encode queries; trackers (private ones in
-//! particular, with passkeys in the path or query) expect their announce URL back byte for byte.
-//! This parser only splits a URL into scheme / host / port / request target, validates the host,
-//! and percent-encodes the few bytes that can never appear on an HTTP request line.
+//! Non-normalising URL parsing: trackers expect their announce URL back byte for byte.
 
 use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-/// Supported tracker URL schemes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Scheme {
     Http,
@@ -17,7 +11,6 @@ pub(crate) enum Scheme {
 }
 
 impl Scheme {
-    /// The port of a URL that names none; UDP trackers have no default, a port is mandatory.
     pub(crate) const fn default_port(self) -> Option<u16> {
         match self {
             Self::Http => Some(80),
@@ -35,7 +28,6 @@ impl Scheme {
     }
 }
 
-/// A validated host: DNS name (lowercased) or IP literal.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Host {
     Domain(String),
@@ -72,7 +64,7 @@ impl Host {
         Ok(Self::Domain(trimmed.to_ascii_lowercase()))
     }
 
-    /// The host as needed for DNS resolution / socket APIs (IPv6 without brackets).
+    /// IPv6 without brackets.
     pub(crate) fn to_connect_string(&self) -> String {
         match self {
             Self::Domain(d) => d.clone(),
@@ -92,7 +84,6 @@ impl fmt::Display for Host {
     }
 }
 
-/// Why a URL was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum UrlError {
     #[error("missing `scheme://`")]
@@ -109,16 +100,15 @@ pub(crate) enum UrlError {
     UnexpectedPath,
 }
 
-/// A parsed tracker announce URL (`http`, `https` or `udp`). Its `Display` and `Debug` output is
-/// redacted (no query, secret-looking path segments masked).
+/// `Display` and `Debug` are redacted: passkeys must not reach logs.
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(crate) struct TrackerUrl {
     scheme: Scheme,
     host: Host,
-    /// The host as spelled in the URL (case kept), for the `Host` header.
+    /// Spelling kept, for the `Host` header.
     host_text: String,
     port: u16,
-    /// Path and query exactly as given (minus the fragment), always starting with `/`.
+    /// Path and query exactly as given, minus the fragment.
     target: String,
 }
 
@@ -168,7 +158,6 @@ impl TrackerUrl {
         self.port
     }
 
-    /// Path and query (`/announce?passkey=...`), always starting with `/`.
     pub(crate) fn target(&self) -> &str {
         &self.target
     }
@@ -177,9 +166,7 @@ impl TrackerUrl {
         matches!(self.scheme, Scheme::Http | Scheme::Https)
     }
 
-    /// The request target with `query` appended: `?query`, or `&query` whenever the announce URL
-    /// already has a query, even an empty one or one ending with `&` (`/a?` gives `/a?&query`),
-    /// like JOAL, libtorrent and Transmission.
+    /// `&` whenever the URL has a `?`, even `/a?`, like JOAL, libtorrent and Transmission.
     pub(crate) fn target_with_query(&self, query: &str) -> String {
         let mut target = String::with_capacity(self.target.len() + query.len() + 1);
         target.push_str(&self.target);
@@ -190,7 +177,6 @@ impl TrackerUrl {
         target
     }
 
-    /// This URL with another request target (used for announce URLs with a query appended).
     pub(crate) fn with_target(&self, target: String) -> Self {
         Self {
             scheme: self.scheme,
@@ -201,8 +187,7 @@ impl TrackerUrl {
         }
     }
 
-    /// `host` or `host:port` when the port is not the scheme default, with the host spelled as in
-    /// the announce URL: what real clients (JOAL, libtorrent, curl) send in the `Host` header.
+    /// Host as spelled, port only if not the default, as real clients send it.
     pub(crate) fn host_header(&self) -> String {
         if Some(self.port) == self.scheme.default_port() {
             self.host_text.clone()
@@ -211,14 +196,12 @@ impl TrackerUrl {
         }
     }
 
-    /// `scheme://host`, with `:port` when the port is not the scheme default: the part of the URL
-    /// that never carries a secret (private trackers put passkeys in the path or the query).
+    /// The part of the URL that never carries a passkey.
     pub(crate) fn origin(&self) -> String {
         format!("{}://{}", self.scheme.as_str(), self.host_header())
     }
 
-    /// Resolves a `Location` header value against this URL (absolute, scheme-relative,
-    /// absolute-path and relative-path references).
+    /// Resolves a `Location` header value against this URL.
     pub(crate) fn join(&self, location: &str) -> Result<Self, UrlError> {
         let location = location.trim();
         if has_scheme(location) {
@@ -240,8 +223,7 @@ impl TrackerUrl {
     }
 }
 
-/// Whether a URI reference starts with a scheme (`scheme:`, RFC 3986 §3.1), i.e. is absolute. A
-/// `://` further on (in a query, say) does not make a reference absolute.
+/// RFC 3986 §3.1: a `://` further on, in a query say, does not make a reference absolute.
 fn has_scheme(reference: &str) -> bool {
     let Some((scheme, _)) = reference.split_once(':') else {
         return false;
@@ -252,33 +234,25 @@ fn has_scheme(reference: &str) -> bool {
 }
 
 impl TrackerUrl {
-    /// Whether following a redirect from `self` to `next` would send the request (and the
-    /// passkey it may carry) in clear after it was protected by TLS.
     pub(crate) fn is_downgrade_to(&self, next: &Self) -> bool {
         self.scheme == Scheme::Https && next.scheme != Scheme::Https
     }
 }
 
 impl TrackerUrl {
-    /// The complete URL, passkeys included: only for building requests and for tests. Everything
-    /// that can leave the process (logs, events, errors) uses `Display`, which is redacted.
     #[cfg(test)]
     pub(crate) fn expose(&self) -> String {
         format!("{}{}", self.origin(), self.target)
     }
 }
 
-/// Redacted: scheme, host and port, then the path without its query and with every segment that
-/// could be a secret replaced by `…` (`http://t.example:6969/…/announce`). Private trackers put
-/// passkeys in the path or the query, and logs, events and error messages leave the process.
+/// No query, and path segments that could be a passkey masked as `…`.
 impl fmt::Display for TrackerUrl {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.origin())?;
         let path = self.target.split('?').next().unwrap_or_default();
         let mut masked = false;
         for segment in path.split('/').skip(1) {
-            // Plain words (`announce`, `announce.php`, `tracker`) are kept; anything with digits,
-            // escapes or of some length could be a key.
             let plain = segment.len() <= 15
                 && segment
                     .bytes()
@@ -301,7 +275,6 @@ impl fmt::Debug for TrackerUrl {
     }
 }
 
-/// The host, its spelling in `authority`, and the port if any.
 fn split_host_port(authority: &str) -> Result<(Host, &str, Option<u16>), UrlError> {
     let (host_text, port_text) = if authority.starts_with('[') {
         let end = authority.find(']').ok_or(UrlError::InvalidHost)?;
@@ -335,8 +308,7 @@ fn split_host_port(authority: &str) -> Result<(Host, &str, Option<u16>), UrlErro
     Ok((host, host_text, port))
 }
 
-/// Copies `tail` into `out`, percent-encoding bytes that cannot appear in a request target
-/// (controls, space, DEL, non-ASCII). Everything else is kept verbatim.
+/// Percent-encodes only bytes that cannot appear on a request line; the rest is kept verbatim.
 fn sanitize_target(tail: &str, out: &mut String) {
     for &b in tail.as_bytes() {
         if b <= 0x20 || b >= 0x7f {
@@ -349,18 +321,15 @@ fn sanitize_target(tail: &str, out: &mut String) {
     }
 }
 
-/// Kind of outbound proxy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ProxyKind {
-    /// Plain HTTP proxy (absolute-form requests for `http://`, `CONNECT` for `https://`).
     Http,
     /// HTTP proxy reached over TLS.
     Https,
-    /// SOCKS5 proxy (host names are resolved by the proxy).
+    /// Host names are resolved by the proxy.
     Socks5,
 }
 
-/// A parsed proxy URL from `config.proxy`.
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ProxyUrl {
     pub(crate) kind: ProxyKind,
@@ -384,8 +353,6 @@ impl fmt::Debug for ProxyUrl {
 }
 
 impl ProxyUrl {
-    /// Parses `http://`, `https://`, `socks5://` (or `socks5h://`) URLs with optional
-    /// percent-encoded `user:pass@`. Default ports: 80, 443 and 1080.
     pub(crate) fn parse(text: &str) -> Result<Self, UrlError> {
         let text = text.trim();
         let (scheme, rest) = text.split_once("://").ok_or(UrlError::MissingScheme)?;
@@ -430,7 +397,6 @@ fn percent_decode(text: &str) -> String {
                 bytes.get(i + 2).and_then(|c| char::from(*c).to_digit(16)),
             )
         {
-            // Two hex digits always fit in a byte.
             out.push(u8::try_from(hi * 16 + lo).unwrap_or_default());
             i += 3;
         } else {
@@ -454,7 +420,6 @@ mod tests {
         assert_eq!(url.host(), &Host::Domain("tracker.example.org".into()));
         assert_eq!(url.port(), 443);
         assert_eq!(url.target(), "/an%6Eounce.php?passkey=AbC&x=1");
-        // Resolution uses the normalised name; the `Host` header keeps the spelling.
         assert_eq!(url.host().to_connect_string(), "tracker.example.org");
         assert_eq!(url.host_header(), "Tracker.Example.org");
         assert_eq!(
@@ -481,7 +446,6 @@ mod tests {
         assert_eq!(url.expose(), "udp://[2001:db8::1]:1337/announce");
     }
 
-    /// Regression: logs, events and errors showed announce URLs in full, passkeys included.
     #[test]
     fn display_is_redacted() {
         let shown = |text: &str| TrackerUrl::parse(text).unwrap().to_string();
@@ -523,7 +487,6 @@ mod tests {
         let target = |url: &str| TrackerUrl::parse(url).unwrap().target_with_query("X=1");
         assert_eq!(target("http://t/announce"), "/announce?X=1");
         assert_eq!(target("http://t/announce?pk=1"), "/announce?pk=1&X=1");
-        // Like JOAL / libtorrent / Transmission: `&` whenever the URL has a `?`.
         assert_eq!(target("http://t/announce?"), "/announce?&X=1");
         assert_eq!(target("http://t/a?pk=1&"), "/a?pk=1&&X=1");
         assert_eq!(
@@ -609,7 +572,6 @@ mod tests {
             base.join("?y=2").unwrap().expose(),
             "http://t.example:8080/dir/announce?y=2"
         );
-        // Regression: a relative reference with `://` in its query was taken for an absolute URL.
         assert_eq!(
             base.join("next?from=http://t.example/").unwrap().expose(),
             "http://t.example:8080/dir/next?from=http://t.example/"

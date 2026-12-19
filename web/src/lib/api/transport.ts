@@ -10,21 +10,13 @@ import type {
 
 export type TransportKind = 'http' | 'mock';
 
-/**
- * - `connecting`: first connection attempt in progress.
- * - `open`: live; a snapshot has been received and events are flowing.
- * - `reconnecting`: the stream dropped, a retry is scheduled (see `retryAt`).
- * - `unauthorized`: the token was rejected (HTTP 401 / WebSocket close 4401). No retry. (Close
- *   code 4429, wrong tokens throttled, is a `reconnecting` with a longer delay, never this.)
- * - `closed`: unsubscribed.
- */
+/** `unauthorized` (401 / close 4401) is final; a throttled close 4429 is a `reconnecting`. */
 export type ConnectionState = 'connecting' | 'open' | 'reconnecting' | 'unauthorized' | 'closed';
 
 export interface ConnectionStatus {
   state: ConnectionState;
-  /** Epoch ms of the next reconnection attempt, when `state === 'reconnecting'`. */
+  /** Epoch ms. */
   retryAt?: number;
-  /** Consecutive failed attempts. */
   attempt?: number;
 }
 
@@ -51,10 +43,7 @@ export class ApiError extends Error {
     return this.code === 'unauthorized' || this.status === 401;
   }
 
-  /**
-   * Too many wrong tokens came from this address (HTTP 429): the server answers "later". Not a
-   * reason to sign out: the right token is always accepted.
-   */
+  /** Too many wrong tokens (429): not a reason to sign out, the right token is always accepted. */
   get throttled(): boolean {
     return this.code === 'too_many_requests' || this.status === 429;
   }
@@ -76,22 +65,14 @@ export interface Transport {
   startSeeding(): Promise<void>;
   stopSeeding(): Promise<void>;
   updateConfig(config: Config): Promise<Config>;
-  /**
-   * Uploads `.torrent` files. Each file is sent as its own request so that every file gets its
-   * own success / error outcome; results are in input order.
-   */
+  /** One request per file, so each file gets its own outcome; results in input order. */
   addTorrents(files: File[]): Promise<AddTorrentResult[]>;
   removeTorrent(infoHash: string): Promise<void>;
-  /** Pauses (`true`) or resumes (`false`) a torrent; idempotent. */
   setTorrentPaused(infoHash: string, paused: boolean): Promise<void>;
-  /** The torrent's last announces, newest first. */
+  /** Newest first. */
   announces(infoHash: string): Promise<AnnounceRecord[]>;
 
-  /**
-   * Opens the event stream. The first message delivered is always a `snapshot`; another one
-   * follows after every reconnection or when the server signals that events were dropped.
-   * Returns an unsubscribe function.
-   */
+  /** The first message is a `snapshot`; another follows every reconnection or dropped event. */
   subscribe(
     onMessage: (msg: StreamMessage) => void,
     onStatus: (status: ConnectionStatus) => void,
@@ -101,7 +82,6 @@ export interface Transport {
 export type AddTorrentResult =
   { name: string; ok: true; torrent: Torrent } | { name: string; ok: false; error: ApiError };
 
-/** Runs `addOne` sequentially for every file and collects per-file outcomes. */
 export async function addEach(
   files: File[],
   addOne: (file: File) => Promise<Torrent>,

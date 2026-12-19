@@ -1,8 +1,4 @@
 //! `roal`: the ROAL command-line interface.
-//!
-//! Runs the engine headless or with its web UI (`roal run`, `roal serve`), and manages a
-//! running instance or a data directory (`status`, `start`, `stop`, `torrents`, `config`,
-//! `clients`). See `roal --help`.
 
 #![forbid(unsafe_code)]
 

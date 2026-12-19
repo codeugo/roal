@@ -1,4 +1,4 @@
-//! Stock dialogs: message boxes, the `.torrent` file picker, the About box and notifications.
+//! Message boxes, the file picker, the About box and notifications.
 
 use std::path::PathBuf;
 
@@ -9,7 +9,6 @@ use crate::i18n::tr;
 use super::icons;
 use super::tray::Tray;
 
-/// An error message box.
 pub(crate) fn error(parent: &dyn WxWidget, title: &str, message: &str) {
     MessageDialog::builder(parent, message, title)
         .with_style(MessageDialogStyle::OK | MessageDialogStyle::IconError)
@@ -17,7 +16,6 @@ pub(crate) fn error(parent: &dyn WxWidget, title: &str, message: &str) {
         .show_modal();
 }
 
-/// A warning message box.
 pub(crate) fn warning(parent: &dyn WxWidget, title: &str, message: &str) {
     MessageDialog::builder(parent, message, title)
         .with_style(MessageDialogStyle::OK | MessageDialogStyle::IconWarning)
@@ -25,7 +23,6 @@ pub(crate) fn warning(parent: &dyn WxWidget, title: &str, message: &str) {
         .show_modal();
 }
 
-/// Asks to confirm the removal of the torrents named `names`.
 pub(crate) fn confirm_remove(parent: &dyn WxWidget, names: &[&str]) -> bool {
     let s = tr();
     let dialog = MessageDialog::builder(parent, &s.remove_question(names), s.remove_title)
@@ -37,7 +34,6 @@ pub(crate) fn confirm_remove(parent: &dyn WxWidget, names: &[&str]) -> bool {
     dialog.show_modal() == ID_OK
 }
 
-/// The standard open dialog, filtered on `*.torrent`, several files at once.
 pub(crate) fn pick_torrents(parent: &dyn WxWidget) -> Vec<PathBuf> {
     let s = tr();
     let dialog = FileDialog::builder(parent)
@@ -54,8 +50,7 @@ pub(crate) fn pick_torrents(parent: &dyn WxWidget) -> Vec<PathBuf> {
     }
 }
 
-/// The About box: the standard About panel on macOS; elsewhere a plain dialog with the same
-/// content (wxWidgets' generic About box would title itself "About ROAL" in English only).
+/// Outside macOS, wxWidgets' generic About box would be titled in English only.
 pub(crate) fn about(parent: &Frame, data_dir: &str) {
     let s = tr();
     let description = format!("{}\n\n{}", s.about_description, s.data_dir_line(data_dir));
@@ -120,11 +115,7 @@ pub(crate) fn about(parent: &Frame, data_dir: &str) {
     dialog.destroy();
 }
 
-/// Windows: makes [`notify`] send toasts, which Windows attributes to the application whose
-/// Start-menu shortcut carries our identifier. Only a shortcut created by an installer is used
-/// (per user for the setup program, per machine for the MSI), so that nothing is ever written
-/// outside the application's own folders; without one, and always for a portable copy,
-/// notifications stay balloons of the tray icon.
+/// Toasts need a Start-menu shortcut; only an installer's is used, else balloons remain.
 #[cfg(windows)]
 pub(crate) fn enable_toasts() {
     use std::path::PathBuf;
@@ -147,9 +138,7 @@ pub(crate) fn enable_toasts() {
     tracing::info!(enabled, "Windows toast notifications");
 }
 
-/// A notification of the system: a toast on Windows after [`enable_toasts`] and else a balloon
-/// of the tray icon, the notification centre on macOS, the desktop's notification service on
-/// Linux. The returned object must be kept alive while the notification shows.
+/// The returned object must be kept alive while the notification shows.
 pub(crate) fn notify(
     parent: &Frame,
     tray: Option<&Tray>,
@@ -157,10 +146,7 @@ pub(crate) fn notify(
     message: &str,
     style: NotificationStyle,
 ) -> Option<NotificationMessage> {
-    // Linux: wxWidgets ties the urgency to the style, and desktops such as GNOME file a
-    // low-urgency notification (an information) in their list without showing it. An
-    // information is therefore sent with the normal urgency of a warning, the application icon
-    // replacing the warning sign.
+    // GNOME files low-urgency (information) notifications without showing them: send a warning.
     let own_icon = (cfg!(target_os = "linux") && style == NotificationStyle::Information)
         .then(icons::app_icon)
         .flatten();
@@ -174,7 +160,7 @@ pub(crate) fn notify(
         .with_message(message)
         .with_parent(parent)
         .with_style(style)
-        // The system's notifications: on Windows wxdragon defaults to a window of its own.
+        // On Windows wxdragon defaults to a window of its own.
         .with_generic(false)
         .build()
         .inspect_err(|error| tracing::warn!(?error, "cannot create a notification"))
@@ -185,7 +171,7 @@ pub(crate) fn notify(
     if let Some(tray) = tray {
         notification.use_taskbar_icon(tray.icon());
     }
-    // -1: the platform's default duration.
+    // The platform's default duration.
     notification.show(-1);
     Some(notification)
 }

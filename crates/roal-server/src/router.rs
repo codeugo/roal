@@ -1,5 +1,3 @@
-//! The axum application: REST routes, the event stream route, the UI and the common layers.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -25,12 +23,10 @@ use crate::config::ServerConfig;
 use crate::error::ApiError;
 use crate::{ui, ws};
 
-/// Largest accepted body of a request other than `POST /torrents`, in bytes.
+/// Every body but `POST /torrents`.
 const MAX_BODY_BYTES: usize = 64 * 1024;
-/// Deadline for handling one API request.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// State shared by every handler (cheap to clone).
 #[derive(Clone)]
 pub(crate) struct AppState(Arc<Shared>);
 
@@ -38,7 +34,7 @@ struct Shared {
     engine: EngineHandle,
     auth: Arc<Authenticator>,
     shutdown: watch::Receiver<bool>,
-    /// Held by every WebSocket session: the server waits for all clones to be dropped.
+    /// Held by every WebSocket session: shutdown waits for all clones to drop.
     drain: mpsc::Sender<()>,
     event_streams: Arc<Semaphore>,
     upload_limit: usize,
@@ -66,7 +62,6 @@ impl AppState {
     }
 }
 
-/// Builds the application.
 pub(crate) fn build(
     config: &ServerConfig,
     engine: EngineHandle,
@@ -107,7 +102,7 @@ pub(crate) fn build(
         .route("/health", get(health))
         .fallback(api_not_found)
         .layer(middleware::from_fn(api_layer))
-        // The event stream is authenticated in-band and long-lived: no timeout layer.
+        // Long-lived and authenticated in-band: added after the timeout and auth layers.
         .route("/events", get(ws::events))
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
 
@@ -131,11 +126,6 @@ pub(crate) fn build(
         .with_state(state)
 }
 
-// ---------------------------------------------------------------------------------------------
-// Layers
-// ---------------------------------------------------------------------------------------------
-
-/// API responses: request deadline, never cached.
 async fn api_layer(request: Request, next: Next) -> Response {
     let mut response = match tokio::time::timeout(REQUEST_TIMEOUT, next.run(request)).await {
         Ok(response) => response,
@@ -152,18 +142,14 @@ async fn api_layer(request: Request, next: Next) -> Response {
     response
 }
 
-/// The content security policy. No inline scripts or styles anywhere: the UI's CSS is in files,
-/// and the few positions it sets from JavaScript go through the CSSOM (`element.style`), which
-/// CSP does not block.
+/// No inline styles: the UI sets positions through the CSSOM, which CSP does not block.
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
                    img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; \
                    form-action 'self'";
-/// [`CSP`] when the UI may not be embedded in frames.
 const CSP_NO_FRAMES: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
                              img-src 'self' data:; connect-src 'self'; object-src 'none'; \
                              base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
-/// Headers added to every response of the application.
 struct SecurityHeaders(Vec<(HeaderName, HeaderValue)>);
 
 impl SecurityHeaders {
@@ -205,10 +191,6 @@ impl SecurityHeaders {
         response
     }
 }
-
-// ---------------------------------------------------------------------------------------------
-// Handlers
-// ---------------------------------------------------------------------------------------------
 
 #[derive(Serialize)]
 struct Health {
@@ -272,13 +254,7 @@ async fn get_torrents(State(state): State<AppState>) -> Result<Json<Vec<Torrent>
     Ok(Json(state.engine().snapshot().await?.torrents))
 }
 
-/// `POST /torrents`: every `file` part is a `.torrent`. The whole batch is validated before any
-/// torrent is added: every part must parse, no two parts may be the same torrent, and none may be
-/// in the list already; otherwise nothing is added (400 or 409).
-///
-/// Remaining race: a torrent added by someone else (another request, a file dropped into the
-/// torrents directory) between this validation and the addition still makes the batch fail
-/// half-way with 409; the torrents added before it stay.
+/// All-or-nothing, except a concurrent addition after validation can still fail it half-way.
 async fn add_torrents(
     State(state): State<AppState>,
     multipart: Result<Multipart, MultipartRejection>,
@@ -327,7 +303,6 @@ async fn add_torrents(
         ));
     }
 
-    // Parsing is CPU-bound: once per file, all of them on one blocking thread.
     let parsed = tokio::task::spawn_blocking(move || parse_batch(files))
         .await
         .map_err(|error| {
@@ -356,8 +331,6 @@ async fn add_torrents(
     Ok((StatusCode::CREATED, Json(added)))
 }
 
-/// Parses every file of a batch; fails on the first invalid one, or on the second copy of a
-/// torrent (same info hash).
 fn parse_batch(files: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, ParsedTorrent)>, ApiError> {
     let mut seen = HashMap::with_capacity(files.len());
     let mut parsed = Vec::with_capacity(files.len());
@@ -386,7 +359,6 @@ fn parse_batch(files: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, ParsedTorre
     Ok(parsed)
 }
 
-/// The torrent named by a path segment (any case); a malformed info hash is an unknown torrent.
 fn torrent_hash(text: &str) -> Result<InfoHash, ApiError> {
     text.to_ascii_lowercase()
         .parse()

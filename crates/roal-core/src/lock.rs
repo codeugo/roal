@@ -1,9 +1,4 @@
-//! The single-engine-per-data-directory guarantee: an exclusive OS file lock on
-//! `<data-dir>/instance.lock`.
-//!
-//! The lock is advisory and released by the kernel when its holder exits, so a crash never leaves
-//! a data directory locked. It is per open file (not per process): two engines of the same
-//! process exclude each other as well.
+//! One engine per data directory: an OS file lock, per open file, released by the kernel on exit.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::time::{Duration, Instant};
@@ -12,21 +7,13 @@ use crate::data_dir::DataDir;
 use crate::error::{Error, Result};
 
 /// Exclusive ownership of a data directory, released when dropped.
-///
-/// [`EngineHandle::spawn`](crate::EngineHandle::spawn) takes it for the lifetime of the engine,
-/// so two engines (a `roal run` daemon and the desktop app, say) can never announce from the
-/// same data directory. Front-ends only need it to check for a running engine before touching files
-/// an engine owns (see [`DataDir::is_locked`]).
 #[derive(Debug)]
 pub struct InstanceLock {
     file: File,
 }
 
 impl InstanceLock {
-    /// Takes the lock of `data_dir` without waiting, creating the root directory and
-    /// `instance.lock` if needed.
-    ///
-    /// Fails with [`Error::Conflict`] when another engine (of this or another process) holds it.
+    /// Takes the lock without waiting; [`Error::Conflict`] if another engine holds it.
     pub fn try_acquire(data_dir: &DataDir) -> Result<Self> {
         let file = open(data_dir)?;
         match file.try_lock() {
@@ -36,13 +23,7 @@ impl InstanceLock {
         }
     }
 
-    /// Takes the lock like [`try_acquire`](Self::try_acquire), but keeps trying for a short
-    /// moment ([`ACQUIRE_PATIENCE`]) before reporting a conflict. Blocking: call it off the async
-    /// executor.
-    ///
-    /// This is what an engine uses to start: other processes hold the lock for an instant when
-    /// they probe it ([`DataDir::is_locked`]) or tidy a stale `instance.json`, and such a probe
-    /// must not make a starting engine believe that another engine owns the directory.
+    /// Blocking; retries briefly so a momentary probe is not taken for an engine.
     pub fn acquire(data_dir: &DataDir) -> Result<Self> {
         let deadline = Instant::now() + ACQUIRE_PATIENCE;
         loop {
@@ -56,12 +37,9 @@ impl InstanceLock {
     }
 }
 
-/// How long [`InstanceLock::acquire`] waits for a transient holder to let go.
 const ACQUIRE_PATIENCE: Duration = Duration::from_millis(400);
-/// Pause between two attempts of [`InstanceLock::acquire`].
 const ACQUIRE_RETRY_INTERVAL: Duration = Duration::from_millis(20);
 
-/// Opens (creating it, and the data directory, if needed) the lock file of `data_dir`.
 fn open(data_dir: &DataDir) -> Result<File> {
     crate::files::create_private_dir_all(data_dir.root())
         .map_err(|e| Error::io(format!("cannot create {}", data_dir.root().display()), e))?;
@@ -90,23 +68,19 @@ fn lock_error(data_dir: &DataDir, source: std::io::Error) -> Error {
 
 impl Drop for InstanceLock {
     fn drop(&mut self) {
-        // Closing the file releases the lock too; unlocking first makes the release immediate
-        // even if another handle to the file were still open.
+        // Immediate release even if another handle to the file is still open.
         let _ = self.file.unlock();
     }
 }
 
-/// See [`DataDir::is_locked`].
 pub(crate) fn is_locked(data_dir: &DataDir) -> Result<bool> {
     if !data_dir.lock_file().exists() {
         return Ok(false);
     }
-    // A shared probe: it conflicts with an engine's exclusive lock, but two concurrent probes do
-    // not mistake each other for a running engine.
+    // Shared, so two concurrent probes do not mistake each other for an engine.
     let file = open(data_dir)?;
     match file.try_lock_shared() {
         Ok(()) => {
-            // Free. Closing the file would release the probe too; unlocking makes it immediate.
             let _ = file.unlock();
             Ok(false)
         }
@@ -132,7 +106,6 @@ mod tests {
         assert!(data.is_locked().unwrap());
         drop(lock);
         assert!(!data.is_locked().unwrap());
-        // Checking does not take the lock for good.
         drop(InstanceLock::try_acquire(&data).unwrap());
     }
 

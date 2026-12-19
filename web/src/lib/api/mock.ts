@@ -1,5 +1,4 @@
-// Development-only simulated backend (`?mock` or VITE_MOCK=1). Never shipped in production
-// builds: `createTransport` only imports it behind a statically-dead branch.
+// Dev-only simulated backend (`?mock` or VITE_MOCK=1); never shipped in production builds.
 
 import { addEach, ApiError } from './transport';
 import type { AddTorrentResult, ConnectionStatus, Transport } from './transport';
@@ -15,9 +14,7 @@ import type {
 
 const GB = 1024 ** 3;
 const MB = 1024 ** 2;
-/** Announces report the upload in whole blocks, like the engine. */
 const BLOCK = 16 * 1024;
-/** Announces kept per torrent, like the engine. */
 const LOG_LEN = 50;
 
 const SEED: [string, number, string | null][] = [
@@ -111,17 +108,16 @@ export class MockTransport implements Transport {
     proxy: null,
   };
   #activeClient = this.#config.client;
-  /** Global upload budget (bytes/s), drawn in [minUploadRate, maxUploadRate] like the engine. */
+  /** Bytes/s. */
   #budget = 0;
   #ticksUntilRedraw = 0;
   #torrents: Torrent[] = [];
-  /** Announce log of each torrent, newest first. */
   #logs = new Map<string, AnnounceRecord[]>();
   #listeners = new Set<(msg: StreamMessage) => void>();
   #timers: ReturnType<typeof setInterval>[] = [];
   #seq: number;
 
-  /** `count` > 12 adds synthetic torrents (e.g. `?mock=600` to check large-list performance). */
+  /** `count` > 12 adds synthetic torrents (`?mock=600` for large-list performance). */
   constructor(count = SEED.length) {
     const now = Date.now();
     const seed: [string, number, string | null][] = [...SEED];
@@ -135,7 +131,6 @@ export class MockTransport implements Transport {
       name,
       size: Math.round(size),
       active: false,
-      // One paused torrent, to show the status.
       paused: i === 10,
       speed: 0,
       uploaded: i < 6 ? Math.round(size * rand(0.05, 1.4)) : 0,
@@ -169,20 +164,18 @@ export class MockTransport implements Transport {
     };
   }
 
-  /** Like the engine's snapshot: the current global budget, 0 when stopped. */
   #globalSpeed(): number {
     return this.#seeding ? this.#budget : 0;
   }
 
-  /** A new random budget, as the engine draws one at start, on rate changes and every 20 min. */
   #drawBudget(): void {
     const lo = this.#config.minUploadRate * 1000;
     const hi = this.#config.maxUploadRate * 1000;
     this.#budget = Math.floor(rand(lo, hi));
-    this.#ticksUntilRedraw = 150; // 5 minutes of 2 s ticks: faster than the engine, for demos
+    this.#ticksUntilRedraw = 150; // 5 min of 2 s ticks: faster than the engine, for demos
   }
 
-  /** JOAL's peers-aware weight (see `bandwidth.rs`): favours swarms with many leechers. */
+  /** JOAL's peers-aware weight, as in `bandwidth.rs`. */
   static #weight(t: Torrent): number {
     const seeders = t.seeders ?? 0;
     const leechers = t.leechers ?? 0;
@@ -191,7 +184,6 @@ export class MockTransport implements Transport {
     return ratio * 100 * ratio * leechers;
   }
 
-  /** Splits the budget across the active torrents by weight, like the engine. */
   #distribute(): void {
     const active = this.#torrents.filter((t) => t.active);
     const total = active.reduce((s, t) => s + MockTransport.#weight(t), 0);
@@ -230,16 +222,14 @@ export class MockTransport implements Transport {
       durationMs: ok ? randInt(40, 400) : 30_000,
       outcome,
     });
-    // Shortened intervals so the demo stays lively.
+    // Shortened intervals for a lively demo.
     t.nextAnnounceAt = t.active ? iso(now + (ok ? randInt(70, 420) : randInt(25, 60)) * 1000) : null;
   }
 
-  /** Adds a record to a torrent's log, dropping the oldest beyond the engine's limit. */
   #log(infoHash: string, record: AnnounceRecord): void {
     this.#logs.set(infoHash, [record, ...(this.#logs.get(infoHash) ?? [])].slice(0, LOG_LEN));
   }
 
-  /** Takes a torrent out of the list, with its log. */
   #forget(t: Torrent): void {
     this.#torrents = this.#torrents.filter((x) => x !== t);
     this.#logs.delete(t.infoHash);
@@ -259,7 +249,6 @@ export class MockTransport implements Transport {
     }
   }
 
-  /** Sends the one-shot `stopped` announce and frees the slot. */
   #deactivate(t: Torrent): void {
     this.#announce(t, 'stopped');
     t.active = false;
@@ -277,7 +266,6 @@ export class MockTransport implements Transport {
       free--;
       if (emit) this.#emit({ type: 'torrentUpdated', torrent: structuredClone(t) });
     }
-    // Shrink if the limit was lowered.
     if (free < 0) {
       for (const t of [...this.#torrents].reverse()) {
         if (free >= 0) break;
@@ -330,12 +318,10 @@ export class MockTransport implements Transport {
         this.#emit({ type: 'torrentUpdated', torrent: structuredClone(t) });
       }
     }
-    // Announces changed the swarms; the budget is redrawn now and then.
     this.#ticksUntilRedraw -= 1;
     if (this.#ticksUntilRedraw <= 0) this.#drawBudget();
     this.#distribute();
 
-    // Ratio target and zero-leecher rules.
     for (const t of [...this.#torrents]) {
       if (!t.active) continue;
       const target = this.#config.uploadRatioTarget;
@@ -412,7 +398,7 @@ export class MockTransport implements Transport {
     return addEach(files, async (file) => {
       await delay();
       const head = new Uint8Array(await file.slice(0, 1).arrayBuffer());
-      if (file.size < 32 || head[0] !== 0x64 /* 'd' */) {
+      if (file.size < 32 || head[0] !== 0x64) {
         throw new ApiError('invalid_torrent', 'not a valid bencoded .torrent file', 400);
       }
       const name = file.name.replace(/\.torrent$/i, '');

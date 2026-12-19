@@ -1,5 +1,3 @@
-// Text of the announce log's rows. Pure: the locale is a parameter, so it can be unit-tested.
-
 import type { AnnounceEvent, AnnounceRecord } from '../api/types';
 import { formatBytes, formatInterval, formatMilliseconds, formatTime, type Locale } from '../format';
 import { translate, type MessageKey } from '../i18n/dict';
@@ -15,7 +13,6 @@ export interface AnnounceRow {
   time: string;
   event: string;
   tracker: string;
-  /** The tracker's answer or the error, with the round trip. */
   result: string;
   failed: boolean;
   uploaded: string;

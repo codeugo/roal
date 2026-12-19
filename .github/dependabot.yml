@@ -1,5 +1,4 @@
-# Weekly dependency updates, grouped so that each ecosystem opens at most a couple of pull
-# requests per week (every pull request costs CI minutes).
+# Grouped so each ecosystem opens few pull requests (each one costs CI minutes).
 version: 2
 updates:
   - package-ecosystem: cargo

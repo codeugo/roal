@@ -1,7 +1,4 @@
-/*
-  ROAL looks like an ordinary system application: the OS font, the OS light / dark scheme, CSS
-  system colours and native controls. Only spacing, alignment and hairlines are added here.
-*/
+/* Native look: OS font, light / dark scheme and system colours; only spacing is added here. */
 
 :root {
   color-scheme: light dark;
@@ -11,9 +8,9 @@
   --hover: color-mix(in srgb, CanvasText 6%, transparent);
   --sel-bg: Highlight;
   --sel-fg: HighlightText;
-  /* Selection of a list that does not have the focus, like native list views. */
+  /* Unfocused list selection, like native list views. */
   --sel-inactive: color-mix(in srgb, CanvasText 13%, Canvas);
-  /* Windows 11 error text colours. */
+  /* Windows 11 error colours. */
   --error: light-dark(#c42b1c, #ff99a4);
   --pad: 0.5rem;
 }

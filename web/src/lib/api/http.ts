@@ -2,20 +2,18 @@ import { addEach, ApiError, isErrorBody } from './transport';
 import type { AddTorrentResult, ConnectionStatus, Transport } from './transport';
 import type { AnnounceRecord, Config, Snapshot, StreamMessage, Torrent } from './types';
 
-/** Exponential backoff with ±20 % jitter: 0.5 s, 1 s, 2 s, 4 s … capped at 15 s. */
+/** Exponential backoff with ±20 % jitter, capped at 15 s. */
 export function backoffDelay(attempt: number, random: number = Math.random()): number {
   const base = Math.min(15_000, 500 * 2 ** Math.max(0, attempt - 1));
   return Math.round(base * (0.8 + random * 0.4));
 }
 
-/** WebSocket close code: the token was rejected. */
 export const CLOSE_UNAUTHORIZED = 4401;
-/** WebSocket close code: too many wrong tokens from this address; retry later. */
 export const CLOSE_THROTTLED = 4429;
-/** Minimum delay before reconnecting after {@link CLOSE_THROTTLED} (the server's window is 60 s). */
+/** The server's throttling window is 60 s. */
 export const THROTTLED_RETRY_MS = 30_000;
 
-/** Resolves an API path relative to the page: ROAL may be mounted under a sub-path. */
+/** Relative to the page: ROAL may be mounted under a sub-path. */
 function apiUrl(path: string): URL {
   return new URL(`api/v1${path}`, document.baseURI);
 }
@@ -39,7 +37,6 @@ function statusToCode(status: number): string {
   }
 }
 
-/** HTTP + WebSocket transport, used by the browser UI served by `roal-server`. */
 export class HttpTransport implements Transport {
   readonly kind = 'http' as const;
   readonly #getToken: () => string | null;
@@ -169,7 +166,7 @@ export class HttpTransport implements Transport {
           onStatus({ state: 'unauthorized' });
           return;
         }
-        // Throttled: not a sign-out, but no point in retrying before the lockout ends.
+        // No point in retrying before the lockout ends.
         schedule(ev.code === CLOSE_THROTTLED ? THROTTLED_RETRY_MS : 0);
       };
     };
@@ -181,7 +178,7 @@ export class HttpTransport implements Transport {
       timer = setTimeout(connect, delay);
     };
 
-    // Retry right away when the network or the tab comes back instead of waiting the backoff out.
+    // Skip the backoff when the network or the tab comes back.
     const retryNow = () => {
       if (closed || ws || timer === undefined) return;
       clearTimeout(timer);

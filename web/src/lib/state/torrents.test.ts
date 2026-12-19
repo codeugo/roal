@@ -40,7 +40,6 @@ describe('torrentStatus', () => {
     expect(torrentStatus(list[0]!, true)).toBe('seeding');
     expect(torrentStatus(list[1]!, true)).toBe('queued');
     expect(torrentStatus(list[2]!, true)).toBe('failing');
-    // A stale failure does not matter once seeding is off.
     expect(torrentStatus(list[2]!, false)).toBe('stopped');
     expect(torrentStatus(list[0]!, false)).toBe('stopped');
   });
@@ -49,7 +48,6 @@ describe('torrentStatus', () => {
     const held = entry('e-paused', { paused: true });
     expect(torrentStatus(held, true)).toBe('paused');
     expect(torrentStatus(held, false)).toBe('paused');
-    // After the queued ones.
     expect(names(sortTorrents([held, ...list], { key: 'status', dir: 'asc' }, true)).at(-1)).toBe('e-paused');
   });
 });
@@ -91,7 +89,6 @@ describe('sortTorrents', () => {
     expect(asc.slice(-2).sort()).toEqual(['a-queued', 'c-failing']);
     expect(desc.slice(-2).sort()).toEqual(['a-queued', 'c-failing']);
     expect(desc[0]).toBe('d-active');
-    // Inactive torrents have no speed: last in both directions.
     expect(names(sortTorrents(list, { key: 'speed', dir: 'asc' }, true)).at(-1)).toBe('a-queued');
   });
 

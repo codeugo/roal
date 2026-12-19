@@ -1,27 +1,8 @@
-//! Launch arguments.
-//!
-//! The desktop app is started by the user, by the OS (file association, "Open with", launch at
-//! login) or by a second launch that forwards its arguments to the running instance (see
-//! [`crate::instance`]). All of them go through [`LaunchArgs::parse`]:
-//!
-//! ```text
-//! roal-desktop [--data-dir <dir>] [--quit] [--] [<file.torrent> | file:///…/x.torrent]...
-//! roal-desktop --help | --version
-//! ```
-//!
-//! - `--help` (`-h`) and `--version` (`-V`): print the usage or the version and exit, without
-//!   starting the app or reaching a running instance.
-//! - `--data-dir <dir>` (or `--data-dir=<dir>`): data directory, overrides `ROAL_DATA_DIR`
-//!   and the default location shared with the CLI (the `data` folder of a portable copy). Only
-//!   honoured by the first instance.
-//! - `--quit`: asks the running instance to quit gracefully (no-op when none is running).
-//! - Positional arguments ending in `.torrent` (case-insensitive) are added to the library.
-//!   Other unknown flags are ignored: launchers add their own (macOS `-psn_…`, for instance).
+//! Launch arguments, also those forwarded by a second launch.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-/// What `--help` prints.
 const USAGE: &str = "\
 Usage: roal-desktop [--data-dir <dir>] [--quit] [--] [<file.torrent>]...
 
@@ -35,14 +16,11 @@ Usage: roal-desktop [--data-dir <dir>] [--quit] [--] [<file.torrent>]...
 /// A text printed instead of starting the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Answer {
-    /// `--help`.
     Help,
-    /// `--version`.
     Version,
 }
 
 impl Answer {
-    /// The text to print.
     pub(crate) fn text(self) -> String {
         match self {
             Self::Help => USAGE.to_owned(),
@@ -51,27 +29,22 @@ impl Answer {
     }
 }
 
-/// Parsed launch arguments (program name excluded).
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct LaunchArgs {
-    /// `--help` or `--version` (the first one given).
+    /// The first of `--help` and `--version` given.
     pub(crate) answer: Option<Answer>,
-    /// `--data-dir`, made absolute against the launch directory.
     pub(crate) data_dir: Option<PathBuf>,
-    /// `--quit`.
     pub(crate) quit: bool,
-    /// `.torrent` files to add, absolute.
     pub(crate) torrents: Vec<PathBuf>,
 }
 
 impl LaunchArgs {
-    /// Parses the arguments of this process.
     pub(crate) fn from_env() -> Self {
         let cwd = std::env::current_dir().unwrap_or_default();
         Self::parse(std::env::args_os().skip(1), &cwd)
     }
 
-    /// Parses `args` (without the program name); relative paths are resolved against `cwd`.
+    /// Unknown flags are ignored: launchers add their own (macOS `-psn_…`).
     pub(crate) fn parse<I, S>(args: I, cwd: &Path) -> Self
     where
         I: IntoIterator<Item = S>,
@@ -117,7 +90,7 @@ impl LaunchArgs {
     }
 }
 
-/// A `.torrent` path or `file://` URL as an absolute path; `None` for anything else.
+/// A `.torrent` path or `file://` URL as an absolute path.
 pub(crate) fn torrent_path(arg: &OsStr, cwd: &Path) -> Option<PathBuf> {
     let text = arg.to_string_lossy();
     let path = if text.starts_with("file://") {
@@ -128,7 +101,6 @@ pub(crate) fn torrent_path(arg: &OsStr, cwd: &Path) -> Option<PathBuf> {
     is_torrent_file_name(&path).then_some(path)
 }
 
-/// Whether the file name ends in `.torrent` (case-insensitive).
 pub(crate) fn is_torrent_file_name(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("torrent"))
@@ -142,9 +114,7 @@ fn absolute(path: &Path, cwd: &Path) -> PathBuf {
     }
 }
 
-/// Arguments of the launch-at-login entry: `--data-dir <dir>` when this instance does not use
-/// `builtin_default`, the data directory it picks by itself (because of `--data-dir` or
-/// `ROAL_DATA_DIR`), so that the app started at login seeds the same library.
+/// Launch-at-login arguments: a non-default data directory must be passed on explicitly.
 pub(crate) fn autostart_args(data_dir: &Path, builtin_default: Option<&Path>) -> Vec<String> {
     if Some(data_dir) == builtin_default {
         Vec::new()
@@ -249,8 +219,6 @@ mod tests {
         assert_eq!(args.torrents, vec![cwd().join("--quit.torrent")]);
     }
 
-    /// Regression: the launch-at-login entry dropped `--data-dir`, so the app started at login
-    /// seeded another (the default) library.
     #[test]
     fn autostart_keeps_a_custom_data_dir() {
         let default = Path::new("/home/me/.config/roal");

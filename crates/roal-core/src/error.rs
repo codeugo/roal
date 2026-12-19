@@ -1,8 +1,3 @@
-//! The crate-wide error type.
-//!
-//! Every fallible public function of `roal-core` returns [`Result`]. Each [`Error`] maps to a
-//! stable machine-readable [`ErrorCode`] that front-ends (HTTP API, CLI) expose verbatim.
-
 use std::fmt;
 
 use crate::metainfo::MetainfoError;
@@ -22,7 +17,7 @@ pub enum Error {
     #[error("invalid torrent: {0}")]
     InvalidTorrent(#[from] MetainfoError),
 
-    /// The configured client profile exists neither in `<data-dir>/clients` nor in the bundle.
+    /// The configured client profile does not exist.
     #[error("client profile `{name}` not found")]
     ClientNotFound {
         /// File name of the requested profile.
@@ -39,11 +34,11 @@ pub enum Error {
         source: ProfileError,
     },
 
-    /// The requested entity does not exist (e.g. an unknown info hash).
+    /// The requested entity does not exist.
     #[error("{0} not found")]
     NotFound(String),
 
-    /// The operation conflicts with the current state (e.g. a torrent that is already present).
+    /// The operation conflicts with the current state.
     #[error("{0}")]
     Conflict(String),
 
@@ -66,7 +61,7 @@ pub enum Error {
         source: std::io::Error,
     },
 
-    /// The engine actor is no longer running (it was shut down or crashed).
+    /// The engine actor is no longer running.
     #[error("the engine is not running")]
     EngineStopped,
 }
@@ -94,25 +89,25 @@ impl Error {
     }
 }
 
-/// Machine-readable error categories, shared by every ROAL front-end.
+/// Stable machine-readable error categories.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ErrorCode {
-    /// `invalid_config`: validation failure of the configuration or of the selected client profile.
+    /// `invalid_config`.
     InvalidConfig,
-    /// `invalid_torrent`: the uploaded or dropped `.torrent` is not acceptable.
+    /// `invalid_torrent`.
     InvalidTorrent,
-    /// `not_found`: unknown entity.
+    /// `not_found`.
     NotFound,
-    /// `conflict`: the request conflicts with the current state.
+    /// `conflict`.
     Conflict,
-    /// `payload_too_large`: an input exceeded a size limit.
+    /// `payload_too_large`.
     PayloadTooLarge,
-    /// `internal`: anything else (I/O, engine not running, ...).
+    /// `internal`: I/O, engine not running, anything else.
     Internal,
 }
 
 impl ErrorCode {
-    /// The `snake_case` wire representation (`"invalid_config"`, `"not_found"`, ...).
+    /// The `snake_case` wire representation.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::InvalidConfig => "invalid_config",

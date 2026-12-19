@@ -1,6 +1,3 @@
-//! Tracker clients: HTTP(S) (byte-exact client emulation) and UDP (BEP 15), behind one
-//! [`Announcer`] abstraction so the engine can be tested against an in-memory fake.
-
 mod connect;
 mod http;
 mod response;
@@ -22,7 +19,6 @@ use crate::profile::{ClientProfile, Key, QueryValues};
 use crate::types::{InfoHash, PeerId};
 use crate::url::{ProxyUrl, Scheme, TrackerUrl};
 
-/// Everything needed to send one announce.
 #[derive(Debug, Clone)]
 pub(crate) struct AnnounceRequest {
     pub(crate) url: TrackerUrl,
@@ -40,7 +36,6 @@ pub(crate) struct AnnounceRequest {
 }
 
 impl AnnounceRequest {
-    /// The announce query string, rendered from the profile template.
     pub(crate) fn query(&self) -> String {
         let profile = &self.profile;
         let values = QueryValues {
@@ -61,22 +56,18 @@ impl AnnounceRequest {
     }
 }
 
-/// A successful announce.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AnnounceResponse {
-    /// Seconds until the next regular announce.
+    /// Seconds.
     pub(crate) interval: u32,
-    /// Lower bound for announces, if the tracker gave one.
     pub(crate) min_interval: Option<u32>,
-    /// Seeders, as reported (including us when we are registered).
+    /// Seeders, including us when registered.
     pub(crate) complete: u32,
-    /// Leechers.
     pub(crate) incomplete: u32,
-    /// Tracker warning message.
     pub(crate) warning: Option<String>,
 }
 
-/// Why an announce failed. Messages are shown to users.
+/// Messages are shown to users.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum TrackerError {
     #[error("connection failed: {0}")]
@@ -104,7 +95,6 @@ pub(crate) enum TrackerError {
 }
 
 impl TrackerError {
-    /// Whether the announce may have reached the tracker (and registered us) despite the error:
     /// `false` only when the request was certainly never delivered, or was refused.
     pub(crate) fn may_have_reached(&self) -> bool {
         !matches!(
@@ -118,27 +108,23 @@ impl TrackerError {
     }
 }
 
-/// A local I/O failure. Errors that tell where the exchange failed (connecting, the proxy) are
-/// mapped to their own variant explicitly: [`TrackerError::may_have_reached`] depends on it.
+/// Connect and proxy failures must map to their own variant: `may_have_reached` depends on it.
 impl From<std::io::Error> for TrackerError {
     fn from(error: std::io::Error) -> Self {
         Self::Io(error.to_string())
     }
 }
 
-/// A boxed future borrowing for `'a`: callers await it in place, it is never spawned.
 pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Sends announces and plain HTTP requests. Implemented by [`TrackerClient`] and by test fakes.
+/// Faked in tests.
 pub(crate) trait Announcer: Send + Sync + 'static {
-    /// Sends one announce.
     fn announce(
         &self,
         request: AnnounceRequest,
     ) -> BoxFuture<'_, Result<AnnounceResponse, TrackerError>>;
 
-    /// `GET`s a URL through the same transport (proxy included) and returns the body of a 2xx
-    /// response. Used for external IP discovery.
+    /// `GET` through the same transport, proxy included; the body of a 2xx response.
     fn fetch<'a>(
         &'a self,
         url: &'a str,
@@ -146,19 +132,17 @@ pub(crate) trait Announcer: Send + Sync + 'static {
     ) -> BoxFuture<'a, Result<Vec<u8>, TrackerError>>;
 }
 
-/// Network settings of a [`TrackerClient`].
 #[derive(Debug, Clone)]
 pub(crate) struct TransportSettings {
     pub(crate) proxy: Option<ProxyUrl>,
     pub(crate) connect_timeout: Duration,
     pub(crate) request_timeout: Duration,
     pub(crate) udp: udp::UdpSettings,
-    /// The engine's UDP sockets on the peer port (`None`: one ephemeral socket per announce).
+    /// `None`: one ephemeral socket per announce.
     pub(crate) udp_endpoint: Option<Arc<udp::Endpoint>>,
     pub(crate) extra_roots: Vec<CertificateDer<'static>>,
 }
 
-/// The real tracker client.
 #[derive(Debug)]
 pub(crate) struct TrackerClient {
     connector: connect::Connector,

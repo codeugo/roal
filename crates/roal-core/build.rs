@@ -1,7 +1,4 @@
-//! Embeds the bundled `.client` emulation profiles (`resources/clients/*.client`) into the crate.
-//!
-//! A generated table of `(file name, include_str!(...))` is written to `OUT_DIR`; this keeps the
-//! profiles in the binary without a proc-macro dependency and with exact rebuild tracking.
+//! Embeds the bundled `.client` profiles (`resources/clients/*.client`) into the crate.
 
 use std::fmt::Write as _;
 use std::path::PathBuf;

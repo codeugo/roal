@@ -1,43 +1,32 @@
 #!/bin/bash
 
-# qBittorrent Client Analyzer - Fixed Version
-# Extracts version, user-agent, and peer-id information from qBittorrent source code
-# Supports both GitHub API responses and direct tarball URLs
-# Compatible with qBittorrent v4.x and v5.x+ (handles session.cpp -> sessionimpl.cpp change)
-
 set -euo pipefail
 
-# Configuration
 readonly SCRIPT_NAME="qbt_analyzer"
 readonly TEMP_DIR="${TMPDIR:-/tmp}/${SCRIPT_NAME}_$$"
 readonly CACHE_DIR="${HOME}/.cache/${SCRIPT_NAME}"
 readonly LOG_LEVEL="${LOG_LEVEL:-INFO}"
 
-# Colors for output
 readonly RED='\033[0;31m'
 readonly GREEN='\033[0;32m'
 readonly YELLOW='\033[1;33m'
 readonly BLUE='\033[0;34m'
-readonly NC='\033[0m' # No Color
+readonly NC='\033[0m'
 
-# Global variables
 VERBOSE=false
 FORCE_DOWNLOAD=false
 OUTPUT_FORMAT="text"
 MAJOR_VERSION=""
 USE_CACHE=true
 
-# Cleanup function
 cleanup() {
     if [[ -d "$TEMP_DIR" ]]; then
         rm -rf "$TEMP_DIR"
     fi
 }
 
-# Set up cleanup trap
 trap cleanup EXIT
 
-# Logging functions
 log() {
     local level="$1"
     shift
@@ -54,7 +43,6 @@ error_exit() {
     exit 1
 }
 
-# Dependency checking
 check_dependencies() {
     local deps=("curl" "jq" "tar" "grep" "cut" "head" "tr")
     local missing=()
@@ -70,14 +58,12 @@ check_dependencies() {
     fi
 }
 
-# Create cache directory
 setup_cache() {
     if [[ ! -d "$CACHE_DIR" ]]; then
         mkdir -p "$CACHE_DIR"
     fi
 }
 
-# Clear cache function
 clear_cache() {
     if [[ -d "$CACHE_DIR" ]]; then
         local cache_size
@@ -101,52 +87,41 @@ clear_cache() {
     fi
 }
 
-# GitHub API functions
 get_github_api_url() {
-    # Only the first page (30 most recent tags) on purpose: --batch-update must not try to
-    # generate profiles for old releases, whose sources this generator cannot analyse.
+    # First page only (30 newest tags): older sources cannot be analysed here.
     echo "https://api.github.com/repos/qbittorrent/qBittorrent/tags"
 }
 
-# Check if input looks like a version number (e.g., "5.0.4", "release-5.0.4", "v5.0.4", or partial like "5.0")
 is_version_number() {
     local input="$1"
-    # Match patterns like: 5.0.4, v5.0.4, release-5.0.4, 5.0, etc.
     [[ "$input" =~ ^(v|release-)?[0-9]+(\.[0-9]+)?(\.[0-9]+)?([a-z]+[0-9]*)?$ ]]
 }
 
-# Normalize version number (remove prefixes)
 normalize_version() {
     local input="$1"
-    # Remove common prefixes and return clean version
     echo "$input" | sed -E 's/^(v|release-)//'
 }
 
-# Check if a user's input suggests they want pre-releases
 user_wants_prereleases() {
     local input="$1"
     [[ "$input" =~ (rc|beta|alpha) ]]
 }
 
-# Get URL for a specific version with smart suggestions
 get_url_for_version() {
     local target_version="$1"
     local releases
     releases=$(get_releases)
     
-    # Normalize the target version
     target_version=$(normalize_version "$target_version")
     
     info "Looking for version: $target_version"
     
-    # Look for exact match first
     local found_url=""
     while IFS= read -r line; do
         local tag_name url version
         tag_name=$(echo "$line" | jq -r '.name')
         url=$(echo "$line" | jq -r '.tarball_url')
         
-        # Extract version from tag name (remove release- prefix)
         version=$(echo "$tag_name" | sed 's/^release-//')
         
         if [[ "$version" == "$target_version" ]]; then
@@ -161,28 +136,23 @@ get_url_for_version() {
         return 0
     fi
     
-    # Smart suggestion strategy based on user intent
     local suggestions=()
     local wants_prereleases
-    wants_prereleases=$(user_wants_prereleases "$1")  # Use original input
+    wants_prereleases=$(user_wants_prereleases "$1")
     
     while IFS= read -r line; do
         local tag_name
         tag_name=$(echo "$line" | jq -r '.name')
         version=$(echo "$tag_name" | sed 's/^release-//')
         
-        # Check if version starts with target (e.g., 5.0 matches 5.0.4, 5.0.5)
         if [[ "$version" =~ ^${target_version} ]]; then
-            # Apply smart filtering based on user intent
             if [[ "$wants_prereleases" == true ]]; then
-                # User wants pre-releases - show them first, then stable
                 if [[ "$tag_name" =~ (rc|beta|alpha) ]]; then
-                    suggestions=("$version" "${suggestions[@]}")  # Prepend pre-releases
+                    suggestions=("$version" "${suggestions[@]}")
                 else
-                    suggestions+=("$version")  # Append stable releases
+                    suggestions+=("$version")
                 fi
             else
-                # User wants stable releases only (unless very few matches)
                 if [[ ! "$tag_name" =~ (rc|beta|alpha) ]]; then
                     suggestions+=("$version")
                 fi
@@ -190,7 +160,6 @@ get_url_for_version() {
         fi
     done < <(echo "$releases" | jq -c '.[]')
     
-    # If no stable releases found and user didn't ask for pre-releases, include pre-releases as fallback
     if [[ ${#suggestions[@]} -eq 0 ]] && [[ "$wants_prereleases" == false ]]; then
         while IFS= read -r line; do
             local tag_name
@@ -203,10 +172,9 @@ get_url_for_version() {
         done < <(echo "$releases" | jq -c '.[]')
     fi
     
-    # Show suggestions if any found
     if [[ ${#suggestions[@]} -gt 0 ]]; then
         error "Version $target_version not found. Did you mean one of these?"
-        for suggestion in "${suggestions[@]:0:5}"; do  # Show max 5 suggestions
+        for suggestion in "${suggestions[@]:0:5}"; do
             error "  - $suggestion"
         done
     else
@@ -216,24 +184,18 @@ get_url_for_version() {
     return 1
 }
 
-# Find release URL by version number
 find_release_by_version() {
     local target_version="$1"
     get_url_for_version "$target_version"
 }
 
-# Check if input looks like a direct tarball URL
 is_tarball_url() {
     local url="$1"
     [[ "$url" =~ ^https://.*/(tarball|archive)/ ]]
 }
 
-# Extract version from tarball URL
 extract_version_from_url() {
     local url="$1"
-    # Extract version from URLs like:
-    # https://api.github.com/repos/qbittorrent/qBittorrent/tarball/refs/tags/release-5.0.5
-    # https://github.com/qbittorrent/qBittorrent/archive/refs/tags/release-5.0.5.tar.gz
     
     local version=""
     if [[ "$url" =~ /tarball/refs/tags/release-([0-9]+\.[0-9]+\.[0-9]+) ]]; then
@@ -247,13 +209,11 @@ extract_version_from_url() {
     echo "$version"
 }
 
-# Get releases from GitHub API
 get_releases() {
     local api_url
     api_url=$(get_github_api_url)
     
     info "Fetching releases from GitHub API..."
-    # Authenticated when GITHUB_TOKEN is set (e.g. in GitHub Actions): higher rate limit.
     local auth=()
     if [[ -n "${GITHUB_TOKEN:-}" ]]; then
         auth=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
@@ -261,16 +221,13 @@ get_releases() {
     curl -fsS ${auth[@]+"${auth[@]}"} "$api_url" || error_exit "Failed to fetch releases from GitHub API"
 }
 
-# Check if a release tag is a stable release (not pre-release)
 is_stable_release() {
     local tag_name="$1"
     
-    # Check for pre-release keywords
     if [[ "$tag_name" =~ (alpha|beta|rc|dev|pre|test) ]]; then
         return 1
     fi
     
-    # Check if it follows the release-X.Y.Z pattern
     if [[ ! "$tag_name" =~ ^release-[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
         return 1
     fi
@@ -278,16 +235,14 @@ is_stable_release() {
     return 0
 }
 
-# Compare version strings (e.g., "4.6.2" vs "4.5.1")
+# Succeeds when ver1 > ver2.
 version_compare() {
     local ver1="$1"
     local ver2="$2"
     
-    # Split versions into arrays
     IFS='.' read -ra v1_parts <<< "$ver1"
     IFS='.' read -ra v2_parts <<< "$ver2"
     
-    # Compare each part
     local max_parts=${#v1_parts[@]}
     if [[ ${#v2_parts[@]} -gt $max_parts ]]; then
         max_parts=${#v2_parts[@]}
@@ -298,16 +253,15 @@ version_compare() {
         local part2="${v2_parts[i]:-0}"
         
         if [[ $part1 -gt $part2 ]]; then
-            return 0  # ver1 > ver2
+            return 0
         elif [[ $part1 -lt $part2 ]]; then
-            return 1  # ver1 < ver2
+            return 1
         fi
     done
     
-    return 1  # ver1 == ver2 (return false for "greater than")
+    return 1
 }
 
-# Get the latest stable release URL
 get_latest_stable_release_url() {
     local releases
     releases=$(get_releases)
@@ -317,7 +271,6 @@ get_latest_stable_release_url() {
     
     info "Looking for latest stable release..."
     
-    # Parse releases and find the latest stable one
     while IFS= read -r line; do
         local tag_name url version
         tag_name=$(echo "$line" | jq -r '.name')
@@ -341,7 +294,6 @@ get_latest_stable_release_url() {
     echo "$latest_url"
 }
 
-# Get the latest release URL (including pre-releases)
 get_latest_release_url() {
     local releases
     releases=$(get_releases)
@@ -349,7 +301,6 @@ get_latest_release_url() {
     echo "$releases" | jq -r '.[0].tarball_url'
 }
 
-# List available releases
 list_releases() {
     local releases
     releases=$(get_releases)
@@ -360,7 +311,6 @@ list_releases() {
     echo "$releases" | jq -r '.[] | "\(.name) - \(.tarball_url)"' | head -20
 }
 
-# Find release by major version
 find_release_by_major_version() {
     local major_version="$1"
     local releases
@@ -396,7 +346,6 @@ find_release_by_major_version() {
     echo "$found_url"
 }
 
-# Download and extract source
 download_and_extract() {
     local url="$1"
     local version="${2:-}"
@@ -404,10 +353,8 @@ download_and_extract() {
     cache_key=$(echo "$url" | sha256sum | cut -d' ' -f1)
     local cache_file="$CACHE_DIR/$cache_key.tar.gz"
     
-    # Create temp directory
     mkdir -p "$TEMP_DIR"
     
-    # Check cache first
     if [[ "$USE_CACHE" == true ]] && [[ -f "$cache_file" ]] && [[ "$FORCE_DOWNLOAD" == false ]]; then
         info "Using cached download..."
         cp "$cache_file" "$TEMP_DIR/source.tar.gz"
@@ -415,7 +362,6 @@ download_and_extract() {
         info "Downloading source code from: $url"
         curl -L -o "$TEMP_DIR/source.tar.gz" "$url" || error_exit "Failed to download source"
         
-        # Cache the download
         if [[ "$USE_CACHE" == true ]]; then
             cp "$TEMP_DIR/source.tar.gz" "$cache_file"
         fi
@@ -425,7 +371,6 @@ download_and_extract() {
     cd "$TEMP_DIR"
     tar -xzf source.tar.gz || error_exit "Failed to extract source"
     
-    # Find the extracted directory
     local source_dir
     source_dir=$(find . -maxdepth 1 -type d -name "qbittorrent-*" | head -1)
     
@@ -436,7 +381,6 @@ download_and_extract() {
     echo "$TEMP_DIR/$source_dir"
 }
 
-# Helper functions from libtorrent_funcs.sh (integrated)
 version_to_char() {
     local version="$1"
     printf "\\$(printf '%03o' "$version")"
@@ -447,8 +391,7 @@ libtorrent__compute_peer_id_prefix() {
     local minor="$2"
     local patch="$3"
     
-    # qBittorrent uses decimal format: -qB + major + minor + patch + 0-
-    # e.g., version 5.0.4 becomes -qB5040-
+    # Decimal digits: 5.0.4 -> -qB5040-.
     echo "-qB${major}${minor}${patch}0-"
 }
 
@@ -463,7 +406,6 @@ libtorrent_get_key_format() {
     fi
 }
 
-# Extract version information from source
 extract_version_info() {
     local source_dir="$1"
     local version_file="$source_dir/src/base/version.h.in"
@@ -486,12 +428,10 @@ extract_version_info() {
     echo "$major.$minor.$patch"
 }
 
-# Extract protocol information (user-agent and peer-id)
 extract_protocol_info() {
     local source_dir="$1"
     local version="$2"
     
-    # Try to find the session file - check for both possible locations
     local session_file=""
     if [[ -f "$source_dir/src/base/bittorrent/sessionimpl.cpp" ]]; then
         session_file="$source_dir/src/base/bittorrent/sessionimpl.cpp"
@@ -507,7 +447,6 @@ extract_protocol_info() {
     
     info "Extracting protocol information from session file..."
     
-    # Extract user-agent pattern
     local user_agent_line
     user_agent_line=$(grep -E "(QBT_USER_AGENT|USER_AGENT)" "$session_file" | head -1 | tr -d ' ')
     
@@ -515,7 +454,6 @@ extract_protocol_info() {
         error_exit "Could not find user-agent definition in $session_file"
     fi
     
-    # Extract peer-id pattern
     local peer_id_line
     peer_id_line=$(grep -E "PEER_ID" "$session_file" | head -1 | tr -d ' ')
     
@@ -523,22 +461,18 @@ extract_protocol_info() {
         error_exit "Could not find peer-id definition in $session_file"
     fi
     
-    # Parse version components
     local major minor patch
     IFS='.' read -ra version_parts <<< "$version"
     major="${version_parts[0]}"
     minor="${version_parts[1]}"
     patch="${version_parts[2]}"
     
-    # Generate peer-id prefix
     local peer_id_prefix
     peer_id_prefix=$(libtorrent__compute_peer_id_prefix "$major" "$minor" "$patch")
     
-    # Generate key format
     local key_format
     key_format=$(libtorrent_get_key_format "$major" "$minor")
     
-    # Create result object using jq to properly escape JSON
     jq -n \
         --arg version "$version" \
         --arg user_agent_pattern "$user_agent_line" \
@@ -556,15 +490,13 @@ extract_protocol_info() {
         }'
 }
 
-# Generate complete client configuration file
 generate_client_config() {
     local version="$1"
     local peer_id_prefix="$2"
     
-    # Create the peer ID regex pattern (single escaping for final JSON)
+    # Single escaping: jq escapes it again for JSON.
     local peer_id_regex="${peer_id_prefix}[A-Za-z0-9_~\\(\\)\\!\\.\\*-]{12}"
     
-    # Generate the complete client configuration
     jq -n \
         --arg version "$version" \
         --arg peer_id_regex "$peer_id_regex" \
@@ -600,7 +532,6 @@ generate_client_config() {
         }'
 }
 
-# Batch update function for automation
 run_batch_update() {
     local clients_dir="$1"
     
@@ -610,7 +541,6 @@ run_batch_update() {
     
     info "Starting batch update for directory: $clients_dir"
     
-    # Get list of existing client files and extract versions
     local existing_versions=()
     if ls "$clients_dir"/qbittorrent-*.client >/dev/null 2>&1; then
         while IFS= read -r file; do
@@ -624,7 +554,6 @@ run_batch_update() {
         info "No existing client files found"
     fi
     
-    # Get all stable releases from GitHub API
     local releases
     releases=$(get_releases)
     
@@ -642,7 +571,6 @@ run_batch_update() {
     
     info "Found ${#all_stable_versions[@]} stable releases on GitHub"
     
-    # Find missing versions
     local missing_versions=()
     for version in "${all_stable_versions[@]}"; do
         local found=false
@@ -665,12 +593,10 @@ run_batch_update() {
     
     info "Found ${#missing_versions[@]} missing versions: ${missing_versions[*]}"
     
-    # Process each missing version
     local processed=0
     for version in "${missing_versions[@]}"; do
         info "Processing version: ${version}..."
         
-        # Get the tarball URL for this version
         # Tested in the `if`: under `set -e`, a bare failing `url=$(...)` would abort the run.
         local url
         if ! url=$(find_release_by_version "$version"); then
@@ -678,33 +604,27 @@ run_batch_update() {
             continue
         fi
         
-        # Download and extract the source
         local source_dir
         source_dir=$(download_and_extract "$url" "$version")
         
-        # Extract protocol information (this returns JSON to stdout)
         local protocol_info_json
         protocol_info_json=$(extract_protocol_info "$source_dir" "$version")
         
-        # Parse the peer_id_prefix from the JSON
         local peer_id_prefix
         peer_id_prefix=$(echo "$protocol_info_json" | jq -r '.peer_id_prefix')
         
-        # Generate client configuration file
         local output_file="${clients_dir}/qbittorrent-${version}.client"
         generate_client_config "$version" "$peer_id_prefix" > "$output_file"
         
         info "Generated: $(basename "$output_file")"
         processed=$((processed + 1))
         
-        # Clean up temp directory for next iteration
         cleanup
     done
     
     info "Batch update complete! Processed $processed new client files."
 }
 
-# Format output
 format_output() {
     local format="$1"
     local data="$2"
@@ -732,7 +652,6 @@ Session File Used: " + .session_file_used + "
     esac
 }
 
-# Show usage information
 usage() {
     cat << EOF
 Usage: $0 [OPTIONS] [URL]
@@ -772,7 +691,6 @@ Examples:
 EOF
 }
 
-# Main function
 main() {
     local url=""
     local list_releases_flag=false
@@ -780,7 +698,6 @@ main() {
     local clear_cache_flag=false
     local batch_update_dir=""
     
-    # Parse command line arguments
     while [[ $# -gt 0 ]]; do
         case $1 in
             -h|--help)
@@ -833,52 +750,42 @@ main() {
         esac
     done
     
-    # Validate output format
     case "$OUTPUT_FORMAT" in
         text|json|csv) ;;
         *) error_exit "Invalid output format: $OUTPUT_FORMAT" ;;
     esac
     
-    # Check dependencies
     check_dependencies
     
-    # Setup cache
     if [[ "$USE_CACHE" == true ]]; then
         setup_cache
     fi
     
     info "Starting qBittorrent analysis..."
     
-    # Handle list releases
     if [[ "$list_releases_flag" == true ]]; then
         list_releases
         exit 0
     fi
     
-    # Handle clear cache
     if [[ "$clear_cache_flag" == true ]]; then
         clear_cache
         exit 0
     fi
     
-    # Handle batch update
     if [[ -n "$batch_update_dir" ]]; then
         run_batch_update "$batch_update_dir"
         exit 0
     fi
     
-    # Determine URL to analyze
     if [[ -n "$url" ]]; then
-        # Check what type of input the user provided
         if is_tarball_url "$url"; then
-            # User provided a direct tarball URL
             info "Using provided tarball URL"
         elif is_version_number "$url"; then
-            # User provided a version number (e.g., "5.0.4")
             info "Looking up version: $url"
             url=$(find_release_by_version "$url")
             if [[ $? -ne 0 ]]; then
-                exit 1  # Error already shown by find_release_by_version
+                exit 1
             fi
         else
             error_exit "Invalid input format. Expected:
@@ -888,17 +795,13 @@ main() {
 Use --list-releases to see available versions."
         fi
     elif [[ -n "$MAJOR_VERSION" ]]; then
-        # Find latest release for specific major version
         url=$(find_release_by_major_version "$MAJOR_VERSION")
     elif [[ "$force_latest" == true ]]; then
-        # Get absolute latest (including pre-releases)
         url=$(get_latest_release_url)
     else
-        # Get latest stable release (default)
         url=$(get_latest_stable_release_url)
     fi
     
-    # Extract version from URL if it's a direct tarball URL
     local extracted_version=""
     if is_tarball_url "$url"; then
         extracted_version=$(extract_version_from_url "$url")
@@ -907,39 +810,31 @@ Use --list-releases to see available versions."
         fi
     fi
     
-    # Download and extract source
     local source_dir
     source_dir=$(download_and_extract "$url")
     
-    # Extract version information
     local version
     version=$(extract_version_info "$source_dir")
     
-    # Validate extracted version against URL version if available
     if [[ -n "$extracted_version" ]] && [[ "$version" != "$extracted_version" ]]; then
         warn "Version mismatch: URL suggests $extracted_version, source contains $version"
     fi
     
-    # Extract protocol information
     local result
     result=$(extract_protocol_info "$source_dir" "$version")
     
-    # Extract peer_id_prefix from the result for client config generation
     local peer_id_prefix
     peer_id_prefix=$(echo "$result" | jq -r '.peer_id_prefix')
     
-    # Generate client configuration file
     local client_filename="qbittorrent-${version}.client"
     info "Generating client configuration file: $client_filename"
     
     generate_client_config "$version" "$peer_id_prefix" > "$client_filename"
     
-    # Format and display output
     format_output "$OUTPUT_FORMAT" "$result"
     
     info "Client configuration saved to: $client_filename"
     info "Analysis complete!"
 }
 
-# Run main function with all arguments
 main "$@"

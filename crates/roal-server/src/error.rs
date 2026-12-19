@@ -1,5 +1,3 @@
-//! Errors: the server's own [`ServerError`] and the JSON error envelope of the API.
-
 use std::borrow::Cow;
 use std::net::SocketAddr;
 
@@ -22,7 +20,6 @@ pub enum ServerError {
     },
 }
 
-/// An API error, rendered as `{"error":{"code":"...","message":"..."}}`.
 #[derive(Debug)]
 pub(crate) struct ApiError {
     status: StatusCode,
@@ -95,8 +92,7 @@ impl From<roal_core::Error> for ApiError {
             tracing::error!(error = %error, "request failed");
         }
         let message = match error {
-            // Names files of the data directory (and so the user's account): the details are in
-            // the server log.
+            // The context names paths (and so the user account): log it, do not send it.
             roal_core::Error::Io { source, .. } => {
                 format!("internal I/O error ({}); see the server log", source.kind())
             }

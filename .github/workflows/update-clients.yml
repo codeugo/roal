@@ -1,17 +1,8 @@
 name: Update client profiles
 
-# Adds `.client` profiles for qBittorrent releases that have none yet (ported from JOAL's
-# workflow): runs scripts/client-update-detector/qbittorrent_analyzer.sh --batch-update on
-# resources/clients, checks that every bundled profile still loads, and opens (or updates) a pull
-# request. Profiles are embedded in the binaries at build time, so they ship with the next release.
-#
-# Note: events created with the default GITHUB_TOKEN do not trigger other workflows, so CI does
-# not start on that pull request by itself. Run CI on the branch from the Actions tab
-# (CI > Run workflow > branch `automation/update-clients`), or close and reopen the pull request.
-
+# CI does not start on the pull request by itself (GITHUB_TOKEN events): run it by hand.
 on:
   schedule:
-    # 1st and 15th of every month, 06:00 UTC.
     - cron: "0 6 1,15 * *"
   workflow_dispatch:
 
@@ -31,15 +22,15 @@ jobs:
     name: qBittorrent profiles
     runs-on: ubuntu-24.04
     permissions:
-      contents: write # push the branch
-      pull-requests: write # open the pull request
+      contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v7
 
-      # No caches here: GitHub evicts a cache unused for 7 days, and this runs every 14.
+      # No caches: GitHub evicts a cache unused for 7 days, and this runs every 14.
       - name: Generate missing profiles
         env:
-          # Authenticated GitHub API calls (higher rate limit).
+          # Higher GitHub API rate limit.
           GITHUB_TOKEN: ${{ github.token }}
         run: bash scripts/client-update-detector/qbittorrent_analyzer.sh --batch-update resources/clients
 
@@ -60,7 +51,6 @@ jobs:
           } >> "$GITHUB_OUTPUT"
           { echo "New profiles:"; awk '{ print "- " $0 }' <<< "$added"; } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # The profile tests parse every bundled profile and check JOAL's invariants.
       - if: steps.diff.outputs.changed == 'true'
         uses: dtolnay/rust-toolchain@stable
       - if: steps.diff.outputs.changed == 'true'

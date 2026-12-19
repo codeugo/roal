@@ -1,16 +1,4 @@
-//! The engine side of the app: the worker threads of a tokio runtime run the `roal-core`
-//! engine; the UI thread talks to it with [`Command`]s and hears back through [`Message`]s
-//! delivered by a [`Sink`] (which marshals them onto the UI thread, see `ui::post`).
-//!
-//! ```text
-//!  UI thread ── Command ──► command loop ──► EngineHandle
-//!      ▲                                          │ subscribe()
-//!      └──────────── Message ◄── event forwarder ◄┘
-//! ```
-//!
-//! The forwarder subscribes before taking the first snapshot, so no event is lost between the
-//! two; when it falls behind and the broadcast channel drops events, it sends a fresh snapshot.
-//! Nothing here touches wxWidgets.
+//! The engine side: a tokio runtime fed [`Command`]s by the UI, answering with [`Message`]s.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -25,64 +13,44 @@ use crate::i18n::tr;
 use crate::lifecycle::{Lifecycle, SESSION_END_TIMEOUT, SHUTDOWN_TIMEOUT};
 use crate::torrents;
 
-/// What the UI asks the engine to do.
 #[derive(Debug)]
 pub(crate) enum Command {
-    /// Start seeding.
     Start,
-    /// Stop seeding (sends the `stopped` announces).
     Stop,
-    /// Add `.torrent` files.
     Add(Vec<PathBuf>),
-    /// Remove torrents (their files are deleted).
+    /// Their files are deleted.
     Remove(Vec<InfoHash>),
-    /// Pause torrents (an active one sends its `stopped` announce).
     Pause(Vec<InfoHash>),
-    /// Resume paused torrents.
     Resume(Vec<InfoHash>),
-    /// Graceful shutdown, then [`Message::ShutdownComplete`].
+    /// Then [`Message::ShutdownComplete`].
     Shutdown,
 }
 
-/// What the engine side tells the UI.
 #[derive(Debug)]
 pub(crate) enum Message {
-    /// The full state (first, and after the forwarder lagged).
+    /// First, and again after the forwarder lagged.
     Snapshot(Box<Snapshot>),
-    /// An engine event.
     Event(Box<Event>),
-    /// A start or stop is in flight (`true`) or finished (`false`).
+    /// A start or stop is in flight.
     Busy(bool),
-    /// A command failed.
     Failed {
-        /// Short, translated summary.
         title: &'static str,
-        /// Details.
         message: String,
     },
-    /// Files that could not be added: `(file name, reason)`.
+    /// `(file name, reason)`.
     AddFailed(Vec<(String, String)>),
-    /// The engine is down; the app can exit.
     ShutdownComplete,
-    /// A second launch handed over its arguments.
     SecondLaunch(crate::instance::Request),
 }
 
-/// Delivers [`Message`]s to the UI thread. Called from runtime threads.
+/// Called from runtime threads; marshals onto the UI thread.
 pub(crate) type Sink = Arc<dyn Fn(Message) + Send + Sync>;
 
-/// The tokio runtime, used from the UI thread; its worker threads run the engine.
-///
-/// [`Runtime::stop`] ends it; it must run while the process is alive and well: when Windows
-/// ends the session, wxWidgets lets the C runtime exit the process right after the
-/// `WM_ENDSESSION` handler, which kills the other threads before the main thread's
-/// thread-locals are destroyed, and waiting for a killed thread then aborts. So the session-end
-/// path stops the runtime explicitly once the engine is down.
+/// Stopped explicitly at Windows session end: the CRT kills its threads and joining them aborts.
 #[derive(Debug)]
 pub(crate) struct Runtime(RefCell<Option<tokio::runtime::Runtime>>);
 
 impl Runtime {
-    /// Starts the runtime.
     pub(crate) fn start() -> std::io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
@@ -92,8 +60,7 @@ impl Runtime {
         Ok(Self(RefCell::new(Some(runtime))))
     }
 
-    /// Runs `future` to completion from a non-runtime thread (the UI thread), giving up after
-    /// `timeout`. `None` as well once the runtime is stopped.
+    /// `None` on timeout or once the runtime is stopped.
     pub(crate) fn block_on<F: Future>(&self, timeout: Duration, future: F) -> Option<F::Output> {
         self.0
             .borrow()
@@ -101,7 +68,6 @@ impl Runtime {
             .block_on(async { tokio::time::timeout(timeout, future).await.ok() })
     }
 
-    /// Stops the runtime, waiting a second at most for its tasks (idempotent).
     pub(crate) fn stop(&self) {
         if let Some(runtime) = self.0.borrow_mut().take() {
             runtime.shutdown_timeout(Duration::from_secs(1));
@@ -119,7 +85,6 @@ impl Drop for Runtime {
     }
 }
 
-/// The running engine, from the UI thread's point of view.
 #[derive(Debug)]
 pub(crate) struct Bridge {
     engine: EngineHandle,
@@ -128,8 +93,7 @@ pub(crate) struct Bridge {
 }
 
 impl Bridge {
-    /// Spawns the engine on `data_dir` (blocking: it loads the configuration and the torrents),
-    /// then the event forwarder and the command loop.
+    /// Blocks while the engine loads its configuration and torrents.
     pub(crate) fn start(
         runtime: &Runtime,
         data_dir: DataDir,
@@ -155,26 +119,22 @@ impl Bridge {
         })
     }
 
-    /// Queues a command.
     pub(crate) fn send(&self, command: Command) {
         if self.commands.send(command).is_err() {
             tracing::warn!("the engine command loop is gone");
         }
     }
 
-    /// The engine, for the few synchronous calls of the UI thread (settings).
     pub(crate) fn engine(&self) -> &EngineHandle {
         &self.engine
     }
 
-    /// The shutdown phase.
     #[cfg(test)]
     fn phase(&self) -> crate::lifecycle::Phase {
         self.lifecycle.phase()
     }
 
-    /// Shuts the engine down from the UI thread, bounded by [`SESSION_END_TIMEOUT`]: the OS is
-    /// ending the session. Waits for a shutdown already in progress instead of starting one.
+    /// Waits for a shutdown already in progress instead of starting one.
     pub(crate) fn shutdown_for_session_end(&self, runtime: &Runtime) {
         if runtime.is_stopped() {
             return;
@@ -195,13 +155,12 @@ impl Bridge {
         if runtime.block_on(SESSION_END_TIMEOUT, wait).is_none() {
             tracing::warn!(timeout = ?SESSION_END_TIMEOUT, "engine shutdown cut short by the session end");
         }
-        // The process may be torn down right after: end the runtime while its threads can be
-        // waited for (see `Runtime`).
+        // End the runtime while its threads can still be joined.
         runtime.stop();
     }
 }
 
-/// Pumps engine events to the UI until the engine goes away.
+/// Subscribed before the first snapshot, so that no event is lost in between.
 async fn forward_events(
     engine: EngineHandle,
     mut events: tokio::sync::broadcast::Receiver<Event>,
@@ -228,7 +187,6 @@ async fn send_snapshot(engine: &EngineHandle, sink: &Sink) {
     }
 }
 
-/// Executes the UI's commands, one at a time.
 async fn run_commands(
     engine: EngineHandle,
     mut commands: mpsc::UnboundedReceiver<Command>,
@@ -292,7 +250,6 @@ async fn run_commands(
     }
 }
 
-/// Pauses or resumes torrents, reporting each failure.
 async fn set_paused(engine: &EngineHandle, hashes: Vec<InfoHash>, paused: bool, sink: &Sink) {
     for info_hash in hashes {
         let outcome = if paused {
@@ -314,7 +271,6 @@ async fn set_paused(engine: &EngineHandle, hashes: Vec<InfoHash>, paused: bool, 
     }
 }
 
-/// Reads and adds `.torrent` files, reporting the failures together.
 async fn add(engine: &EngineHandle, paths: Vec<PathBuf>, sink: &Sink) {
     let mut failures = Vec::new();
     for path in paths {
@@ -348,7 +304,6 @@ mod tests {
     use crate::lifecycle::Phase;
     use std::sync::Mutex;
 
-    /// Collects the messages; `wait` polls for one matching a predicate.
     #[derive(Default)]
     struct Collector(Mutex<Vec<Message>>);
 
@@ -393,7 +348,6 @@ mod tests {
         bridge.send(Command::Shutdown);
         collector.wait("shutdown", |m| matches!(m, Message::ShutdownComplete));
         assert_eq!(bridge.phase(), Phase::Done);
-        // A session end after a quit returns at once.
         bridge.shutdown_for_session_end(&runtime);
     }
 
@@ -415,11 +369,9 @@ mod tests {
         let bridge = Bridge::start(&runtime, DataDir::new(dir.path()), collector.sink()).unwrap();
         bridge.shutdown_for_session_end(&runtime);
         assert_eq!(bridge.phase(), Phase::Done);
-        // The runtime is stopped too; later calls are harmless.
         assert!(runtime.is_stopped());
         assert_eq!(runtime.block_on(Duration::from_secs(1), async { 1 }), None);
         bridge.shutdown_for_session_end(&runtime);
-        // The lock is released: another engine can take the directory.
         let other = Runtime::start().unwrap();
         assert!(Bridge::start(&other, DataDir::new(dir.path()), collector.sink()).is_ok());
     }

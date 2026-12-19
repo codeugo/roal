@@ -1,6 +1,4 @@
-//! The values of the settings dialog and their conversion from and to the engine
-//! [`Config`], with the validation messages in the UI language. Kept apart from the widgets so
-//! that it is unit-tested.
+//! The settings dialog's values and their conversion to and from the engine [`Config`].
 
 use roal_core::Config;
 
@@ -8,54 +6,41 @@ use crate::clients;
 use crate::i18n::{Lang, Strings};
 use crate::settings::Theme;
 
-/// Largest rate offered, in kB/s (1 GB/s).
+/// kB/s.
 pub(crate) const MAX_RATE: i32 = 1_000_000;
-/// Most simultaneous seeds offered.
 pub(crate) const MAX_SEEDS: i32 = 10_000;
-/// Smallest ratio target offered.
 pub(crate) const MIN_RATIO: f64 = 0.1;
-/// Largest ratio target offered.
 pub(crate) const MAX_RATIO: f64 = 1000.0;
-/// Ratio shown when the configuration has none (unlimited).
+/// Shown when the configuration has no ratio target.
 const DEFAULT_RATIO: f64 = 2.0;
 
-/// What the settings dialog edits.
 #[derive(Debug, Clone, PartialEq)]
 #[allow(
     clippy::struct_excessive_bools,
     reason = "one flag per check box of the dialog"
 )]
 pub(crate) struct Form {
-    /// Minimum upload rate, kB/s.
+    /// kB/s.
     pub(crate) min_rate: i32,
-    /// Maximum upload rate, kB/s.
+    /// kB/s.
     pub(crate) max_rate: i32,
-    /// Simultaneous seeds.
     pub(crate) seeds: i32,
-    /// Client profile file name.
     pub(crate) client: String,
-    /// Ratio target (ignored when `unlimited`).
+    /// Ignored when `unlimited`.
     pub(crate) ratio: f64,
-    /// No ratio target.
     pub(crate) unlimited: bool,
-    /// Keep torrents without leechers.
     pub(crate) keep_zero_leechers: bool,
-    /// Proxy URL, empty for none.
+    /// Empty for none.
     pub(crate) proxy: String,
-    /// Launch at login (OS registration).
     pub(crate) launch_at_login: bool,
-    /// Start hidden in the tray.
     pub(crate) start_minimized: bool,
-    /// Start seeding at launch.
     pub(crate) seed_on_launch: bool,
-    /// UI language, `None` for the system language.
+    /// `None` for the system language.
     pub(crate) language: Option<Lang>,
-    /// Light or dark windows, or as the system.
     pub(crate) theme: Theme,
 }
 
 impl Form {
-    /// The form for `config` and the desktop options.
     pub(crate) fn new(
         config: &Config,
         launch_at_login: bool,
@@ -88,7 +73,7 @@ impl Form {
         }
     }
 
-    /// The configuration this form describes, validated. Errors are user-facing.
+    /// Errors are user-facing.
     pub(crate) fn to_config(&self, s: &Strings) -> Result<Config, String> {
         if self.min_rate > self.max_rate {
             return Err(s.err_min_above_max.to_owned());
@@ -117,8 +102,7 @@ impl Form {
     }
 }
 
-/// The client profiles to offer, in display order, with `current` included even when its file
-/// is gone (so that opening and confirming the dialog never changes the client by itself).
+/// `current` is offered even when its file is gone, so that confirming never changes it.
 pub(crate) fn client_choices(available: &[String], current: &str) -> Vec<String> {
     let mut choices = clients::display_order(available);
     if !current.is_empty() && !choices.iter().any(|c| c == current) {
@@ -127,19 +111,15 @@ pub(crate) fn client_choices(available: &[String], current: &str) -> Vec<String>
     choices
 }
 
-/// The UI languages to offer, in display order: the system language (`None`), then every
-/// language.
+/// The system language (`None`) first.
 pub(crate) fn language_choices() -> Vec<Option<Lang>> {
     std::iter::once(None).chain(Lang::ALL.map(Some)).collect()
 }
 
-/// How a UI language choice is listed: "System language" in the UI language, a language by its
-/// own name.
 pub(crate) fn language_label(choice: Option<Lang>, s: &Strings) -> &'static str {
     choice.map_or(s.system_language, Lang::native_name)
 }
 
-/// How a theme is listed.
 pub(crate) const fn theme_label(theme: Theme, s: &Strings) -> &'static str {
     match theme {
         Theme::System => s.theme_system,
