@@ -901,6 +901,7 @@ impl Actor {
     }
 
     /// Makes `config` (already checked) the current configuration and applies it to the session.
+    #[allow(clippy::float_cmp)] // whether the ratio target setting changed: exact on purpose
     fn apply_config(&mut self, config: Config) {
         let old = std::mem::replace(&mut self.config, config);
         if self.session.is_some() {
@@ -927,7 +928,7 @@ impl Actor {
                 }
             }
             if let Some(target) = self.config.ratio_target()
-                && old.upload_ratio_target.to_bits() != self.config.upload_ratio_target.to_bits()
+                && old.upload_ratio_target != self.config.upload_ratio_target
             {
                 let done: Vec<InfoHash> = self
                     .torrents
@@ -1724,11 +1725,9 @@ fn announce_interval(seconds: u32, min: Duration) -> Duration {
     Duration::from_secs(u64::from(seconds)).clamp(min, MAX_ANNOUNCE_INTERVAL.max(min))
 }
 
+#[allow(clippy::cast_precision_loss)] // byte counts far below 2^53 in practice; approximate is fine
 fn ratio_reached(uploaded: u64, size: u64, target: f64) -> bool {
-    #[allow(clippy::cast_precision_loss)]
-    // byte counts far below 2^53 in practice; approximate is fine
-    let reached = uploaded as f64 >= target * size as f64;
-    reached
+    uploaded as f64 >= target * size as f64
 }
 
 /// The `stopped` announce(s) of an active torrent leaving the swarm, queued behind `previous`
