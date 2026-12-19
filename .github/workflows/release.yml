@@ -142,9 +142,8 @@ jobs:
     needs: [prepare, web]
     runs-on: ${{ matrix.os }}
     strategy:
-      # No partial release is ever published: stop spending minutes as soon as a leg fails.
-      # Let every leg finish: a release needs all three anyway, and one run then shows every
-      # failure instead of the first.
+      # Let every leg finish: nothing is published unless all three succeed anyway, and one run
+      # then shows every failure instead of the first.
       fail-fast: false
       matrix:
         include:
@@ -280,9 +279,8 @@ jobs:
       # ------------------------------------------------------------ Desktop
       # cargo-binstall fetches a prebuilt binary when one exists and compiles otherwise (the
       # result lands in ~/.cargo/bin, which rust-cache keeps).
-      - uses: cargo-bins/cargo-binstall@main
+      - uses: cargo-bins/cargo-binstall@v1.30.0
       - name: Install the packaging tools
-        shell: bash
         run: |
           cargo binstall --no-confirm --locked "cargo-packager@${CARGO_PACKAGER_VERSION}"
           if [ "$RUNNER_OS" = Linux ]; then
@@ -295,7 +293,6 @@ jobs:
       # puts its coreutils `link.exe` first: drop that one (the runner is ephemeral).
       - if: runner.os == 'Windows'
         name: Unshadow the MSVC linker
-        shell: bash
         run: rm -f /usr/bin/link.exe
 
       - id: wx-key
