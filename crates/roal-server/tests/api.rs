@@ -2,7 +2,7 @@
 //! No tracker is ever contacted: seeding stays stopped, or the data directory has no torrent.
 
 // Test code: a panic is the failure report.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
+#![allow(clippy::unwrap_used, clippy::too_many_lines)]
 
 use std::net::SocketAddr;
 use std::time::Duration;

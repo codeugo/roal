@@ -2,7 +2,7 @@
 //! contacted: the live instance runs without torrents, or paused.
 
 // Test code: a panic is the failure report.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::too_many_lines)]
+#![allow(clippy::unwrap_used, clippy::too_many_lines)]
 
 use std::path::Path;
 use std::process::{Child, Stdio};
