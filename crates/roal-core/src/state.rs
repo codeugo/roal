@@ -18,16 +18,14 @@ use crate::config::write_atomically;
 use crate::error::{Error, Result};
 use crate::types::InfoHash;
 
-/// Current format version.
+/// Format version written into the file (its `version` key). Nothing reads it yet: it tells a
+/// later version which format a file it finds has.
 const VERSION: u32 = 1;
 
 /// Contents of `state.json`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct State {
-    /// Format version of the file.
-    #[serde(default = "current_version")]
-    pub(crate) version: u32,
     /// The peer port chosen on the first start, reused by later starts (real clients keep one
     /// listening port).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -36,24 +34,9 @@ pub(crate) struct State {
     /// the list are kept: an entry goes when its torrent leaves the list.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub(crate) paused: BTreeSet<InfoHash>,
-    /// Keys written by other versions, kept as they are.
+    /// Keys written by other versions, kept as they are (`version` included, replaced on save).
     #[serde(flatten)]
     extra: serde_json::Map<String, serde_json::Value>,
-}
-
-const fn current_version() -> u32 {
-    VERSION
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            version: VERSION,
-            peer_port: None,
-            paused: BTreeSet::new(),
-            extra: serde_json::Map::new(),
-        }
-    }
 }
 
 impl State {
@@ -78,10 +61,8 @@ impl State {
 
     /// Atomically writes `path` with the current format version.
     pub(crate) fn save(&self, path: &Path) -> Result<()> {
-        let state = Self {
-            version: VERSION,
-            ..self.clone()
-        };
+        let mut state = self.clone();
+        state.extra.insert("version".to_owned(), VERSION.into());
         let mut json = serde_json::to_string_pretty(&state)
             .map_err(|e| Error::io("cannot serialize the engine state", e.into()))?;
         json.push('\n');
@@ -107,11 +88,11 @@ mod tests {
         let json: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(json, serde_json::json!({"version": 1, "peerPort": 51234}));
-        assert_eq!(State::load(&path), state);
+        assert_eq!(State::load(&path).peer_port, state.peer_port);
 
         std::fs::write(&path, r#"{"version":7,"peerPort":50000,"future":{"x":1}}"#).unwrap();
         let mut state = State::load(&path);
-        assert_eq!((state.version, state.peer_port), (7, Some(50000)));
+        assert_eq!(state.peer_port, Some(50000));
         state.peer_port = Some(50001);
         state.save(&path).unwrap();
         let json: serde_json::Value =
