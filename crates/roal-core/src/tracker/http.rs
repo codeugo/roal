@@ -10,7 +10,7 @@ use std::io::Read as _;
 use std::time::Duration;
 
 use flate2::read::{DeflateDecoder, MultiGzDecoder, ZlibDecoder};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 use super::TrackerError;
 use super::connect::{BoxIo, Connector};
@@ -33,11 +33,11 @@ pub(crate) struct HttpResponse {
 }
 
 /// Writes a request head: request line, `Host`, the given headers verbatim, blank line.
-pub(crate) fn write_request_head<'a>(
+pub(crate) fn write_request_head(
     out: &mut Vec<u8>,
     target: &str,
     host: &str,
-    headers: impl IntoIterator<Item = (&'a str, &'a str)>,
+    headers: &[(&str, &str)],
     proxy_authorization: Option<&str>,
 ) {
     out.extend_from_slice(b"GET ");
@@ -60,10 +60,10 @@ pub(crate) fn write_request_head<'a>(
 }
 
 /// Sends a `GET` and returns the (decoded) response, following redirects.
-pub(crate) async fn get<'a>(
+pub(crate) async fn get(
     connector: &Connector,
     url: &TrackerUrl,
-    headers: &'a [(&'a str, &'a str)],
+    headers: &[(&str, &str)],
     timeout: Duration,
 ) -> Result<HttpResponse, TrackerError> {
     let mut url = url.clone();
@@ -120,12 +120,12 @@ async fn get_once(
         &mut head,
         target,
         &host,
-        headers.iter().copied(),
+        headers,
         connection.proxy_authorization.as_deref(),
     );
     connection.io.write_all(&head).await?;
     connection.io.flush().await?;
-    read_response(&mut connection.io).await
+    read_response(&mut BufReader::new(connection.io)).await
 }
 
 struct Head {
@@ -136,22 +136,15 @@ struct Head {
     location: Option<String>,
 }
 
-async fn read_response(io: &mut BoxIo) -> Result<Exchange, TrackerError> {
-    let mut reader = Reader {
-        io,
-        buf: Vec::with_capacity(8192),
-        pos: 0,
-        eof: false,
-    };
+async fn read_response(reader: &mut BufReader<BoxIo>) -> Result<Exchange, TrackerError> {
     let head = loop {
-        let head = reader.read_head().await?;
+        let head = read_head(reader).await?;
         // Skip interim responses (100 Continue and friends).
         if !(100..200).contains(&head.status) {
             break head;
         }
     };
-    if (300..400).contains(&head.status)
-        && matches!(head.status, 301 | 302 | 303 | 307 | 308)
+    if matches!(head.status, 301 | 302 | 303 | 307 | 308)
         && let Some(location) = head.location
     {
         return Ok(Exchange::Redirect(location));
@@ -159,15 +152,15 @@ async fn read_response(io: &mut BoxIo) -> Result<Exchange, TrackerError> {
     let raw = if matches!(head.status, 204 | 304) {
         Vec::new()
     } else if head.chunked {
-        reader.read_chunked().await?
+        read_chunked(reader).await?
     } else if let Some(length) = head.content_length {
         let length = usize::try_from(length)
             .ok()
             .filter(|&l| l <= MAX_BODY)
             .ok_or(TrackerError::TooLarge)?;
-        reader.read_exact_body(length).await?
+        read_body(reader, length).await?
     } else {
-        reader.read_to_end().await?
+        read_body_to_end(reader).await?
     };
     let body = decode_body(raw, &head.content_encoding)?;
     Ok(Exchange::Done(HttpResponse {
@@ -176,144 +169,120 @@ async fn read_response(io: &mut BoxIo) -> Result<Exchange, TrackerError> {
     }))
 }
 
-struct Reader<'a> {
-    io: &'a mut BoxIo,
-    buf: Vec<u8>,
-    pos: usize,
-    eof: bool,
+/// Reads a response head line by line, until `httparse` finds it complete.
+async fn read_head(reader: &mut BufReader<BoxIo>) -> Result<Head, TrackerError> {
+    let mut raw = Vec::new();
+    loop {
+        // One byte past the limit tells a head too large from one that fits exactly.
+        let limit = (MAX_HEAD + 1 - raw.len()) as u64;
+        if (&mut *reader)
+            .take(limit)
+            .read_until(b'\n', &mut raw)
+            .await?
+            == 0
+        {
+            return Err(TrackerError::InvalidResponse(
+                "connection closed before the response was complete".into(),
+            ));
+        }
+        let mut headers = [httparse::EMPTY_HEADER; 100];
+        let mut response = httparse::Response::new(&mut headers);
+        match response.parse(&raw) {
+            Ok(httparse::Status::Complete(_)) => return Head::from_parsed(&response),
+            Ok(httparse::Status::Partial) if raw.len() > MAX_HEAD => {
+                return Err(TrackerError::InvalidResponse(
+                    "response head too large".into(),
+                ));
+            }
+            Ok(httparse::Status::Partial) => {}
+            Err(e) => {
+                return Err(TrackerError::InvalidResponse(format!(
+                    "malformed HTTP response: {e}"
+                )));
+            }
+        }
+    }
 }
 
-impl Reader<'_> {
-    fn available(&self) -> &[u8] {
-        &self.buf[self.pos..]
+/// Reads a body of `length` bytes.
+async fn read_body(reader: &mut BufReader<BoxIo>, length: usize) -> Result<Vec<u8>, TrackerError> {
+    let mut body = Vec::new();
+    (&mut *reader)
+        .take(length as u64)
+        .read_to_end(&mut body)
+        .await?;
+    if body.len() < length {
+        return Err(TrackerError::InvalidResponse(
+            "connection closed before the body was complete".into(),
+        ));
     }
+    Ok(body)
+}
 
-    /// Reads more bytes; returns `false` at end of stream.
-    async fn fill(&mut self) -> Result<bool, TrackerError> {
-        if self.eof {
-            return Ok(false);
-        }
-        if self.pos > 0 && self.pos == self.buf.len() {
-            self.buf.clear();
-            self.pos = 0;
-        }
-        let mut chunk = [0_u8; 8192];
-        let n = self.io.read(&mut chunk).await?;
-        if n == 0 {
-            self.eof = true;
-            return Ok(false);
-        }
-        self.buf.extend_from_slice(&chunk[..n]);
-        Ok(true)
+/// Reads a body delimited by the end of the stream.
+async fn read_body_to_end(reader: &mut BufReader<BoxIo>) -> Result<Vec<u8>, TrackerError> {
+    let mut body = Vec::new();
+    (&mut *reader)
+        .take(MAX_BODY as u64 + 1)
+        .read_to_end(&mut body)
+        .await?;
+    if body.len() > MAX_BODY {
+        return Err(TrackerError::TooLarge);
     }
+    Ok(body)
+}
 
-    async fn read_head(&mut self) -> Result<Head, TrackerError> {
-        loop {
-            let mut headers = [httparse::EMPTY_HEADER; 100];
-            let mut response = httparse::Response::new(&mut headers);
-            match response.parse(self.available()) {
-                Ok(httparse::Status::Complete(len)) => {
-                    let head = Head::from_parsed(&response)?;
-                    self.pos += len;
-                    return Ok(head);
-                }
-                Ok(httparse::Status::Partial) => {
-                    if self.available().len() > MAX_HEAD {
-                        return Err(TrackerError::InvalidResponse(
-                            "response head too large".into(),
-                        ));
-                    }
-                }
-                Err(e) => {
-                    return Err(TrackerError::InvalidResponse(format!(
-                        "malformed HTTP response: {e}"
-                    )));
-                }
-            }
-            if !self.fill().await? {
-                return Err(TrackerError::InvalidResponse(
-                    "connection closed before the response was complete".into(),
-                ));
-            }
+/// Reads a line of a chunked body, without its line ending; `None` if the stream ends first.
+async fn read_line(reader: &mut BufReader<BoxIo>) -> Result<Option<Vec<u8>>, TrackerError> {
+    let mut line = Vec::new();
+    (&mut *reader)
+        .take(MAX_LINE as u64 + 1)
+        .read_until(b'\n', &mut line)
+        .await?;
+    if line.last() != Some(&b'\n') {
+        if line.len() > MAX_LINE {
+            return Err(TrackerError::InvalidResponse(
+                "chunked encoding line too long".into(),
+            ));
         }
+        return Ok(None);
     }
-
-    async fn read_exact_body(&mut self, length: usize) -> Result<Vec<u8>, TrackerError> {
-        while self.available().len() < length {
-            if !self.fill().await? {
-                return Err(TrackerError::InvalidResponse(
-                    "connection closed before the body was complete".into(),
-                ));
-            }
-        }
-        let body = self.available()[..length].to_vec();
-        self.pos += length;
-        Ok(body)
+    line.pop();
+    if line.last() == Some(&b'\r') {
+        line.pop();
     }
+    Ok(Some(line))
+}
 
-    async fn read_to_end(&mut self) -> Result<Vec<u8>, TrackerError> {
-        while self.fill().await? {
-            if self.available().len() > MAX_BODY {
-                return Err(TrackerError::TooLarge);
-            }
-        }
-        let body = self.available().to_vec();
-        self.pos = self.buf.len();
-        Ok(body)
-    }
-
-    async fn read_line(&mut self) -> Result<Vec<u8>, TrackerError> {
-        loop {
-            if let Some(end) = self.available().iter().position(|&b| b == b'\n') {
-                let mut line = self.available()[..end].to_vec();
-                if line.last() == Some(&b'\r') {
-                    line.pop();
-                }
-                self.pos += end + 1;
-                return Ok(line);
-            }
-            if self.available().len() > MAX_LINE {
-                return Err(TrackerError::InvalidResponse(
-                    "chunked encoding line too long".into(),
-                ));
-            }
-            if !self.fill().await? {
-                return Err(TrackerError::InvalidResponse(
-                    "connection closed inside a chunked body".into(),
-                ));
-            }
-        }
-    }
-
-    async fn read_chunked(&mut self) -> Result<Vec<u8>, TrackerError> {
-        let invalid = || TrackerError::InvalidResponse("invalid chunked encoding".into());
-        let mut body = Vec::new();
-        loop {
-            let line = self.read_line().await?;
-            let size_text = line.split(|&b| b == b';').next().unwrap_or_default();
-            let size_text = std::str::from_utf8(size_text)
-                .map_err(|_| invalid())?
-                .trim();
-            let size = usize::from_str_radix(size_text, 16).map_err(|_| invalid())?;
-            if size == 0 {
-                // Trailer section, terminated by an empty line (tolerate EOF instead).
-                loop {
-                    match self.read_line().await {
-                        Ok(line) if line.is_empty() => return Ok(body),
-                        Ok(_) => {}
-                        Err(_) if self.eof => return Ok(body),
-                        Err(e) => return Err(e),
-                    }
+async fn read_chunked(reader: &mut BufReader<BoxIo>) -> Result<Vec<u8>, TrackerError> {
+    let invalid = || TrackerError::InvalidResponse("invalid chunked encoding".into());
+    let closed = || TrackerError::InvalidResponse("connection closed inside a chunked body".into());
+    let mut body = Vec::new();
+    loop {
+        let line = read_line(reader).await?.ok_or_else(closed)?;
+        let size_text = line
+            .split(|&b| b == b';')
+            .next()
+            .expect("split yields at least one piece");
+        let size_text = std::str::from_utf8(size_text)
+            .map_err(|_| invalid())?
+            .trim();
+        let size = usize::from_str_radix(size_text, 16).map_err(|_| invalid())?;
+        if size == 0 {
+            // Trailer section, terminated by an empty line (tolerate EOF instead).
+            while let Some(line) = read_line(reader).await? {
+                if line.is_empty() {
+                    break;
                 }
             }
-            if body.len().saturating_add(size) > MAX_BODY {
-                return Err(TrackerError::TooLarge);
-            }
-            let chunk = self.read_exact_body(size).await?;
-            body.extend_from_slice(&chunk);
-            if !self.read_line().await?.is_empty() {
-                return Err(invalid());
-            }
+            return Ok(body);
+        }
+        if body.len().saturating_add(size) > MAX_BODY {
+            return Err(TrackerError::TooLarge);
+        }
+        body.extend(read_body(reader, size).await?);
+        if !read_line(reader).await?.ok_or_else(closed)?.is_empty() {
+            return Err(invalid());
         }
     }
 }
