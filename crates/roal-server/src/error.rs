@@ -4,7 +4,7 @@ use std::borrow::Cow;
 use std::net::SocketAddr;
 
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::{IntoResponse, Response};
+use axum::response::{IntoResponse, Json, Response};
 use roal_core::ErrorCode;
 use serde::Serialize;
 
@@ -120,22 +120,13 @@ struct Body<'a> {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        let body = serde_json::to_vec(&Envelope {
+        let envelope = Envelope {
             error: Body {
                 code: self.code,
                 message: &self.message,
             },
-        })
-        .unwrap_or_default();
-        let mut response = (
-            self.status,
-            [(
-                header::CONTENT_TYPE,
-                HeaderValue::from_static("application/json"),
-            )],
-            body,
-        )
-            .into_response();
+        };
+        let mut response = (self.status, Json(envelope)).into_response();
         if let Some(seconds) = self.retry_after {
             response
                 .headers_mut()
