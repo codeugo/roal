@@ -24,8 +24,6 @@ const ACTION_ANNOUNCE: u32 = 1;
 const ACTION_ERROR: u32 = 3;
 /// A connection id may be reused for one minute (BEP 15).
 const CONNECTION_ID_LIFETIME: Duration = Duration::from_secs(60);
-/// Size of the fixed part of an announce request.
-pub(crate) const ANNOUNCE_LEN: usize = 98;
 /// Receive buffer size: any UDP datagram fits. With a smaller buffer, Windows fails the receive
 /// (`WSAEMSGSIZE`) instead of truncating, and an IPv6 tracker returning 200 peers sends 3620 bytes.
 pub(crate) const MAX_DATAGRAM: usize = 65_536;
@@ -238,18 +236,11 @@ enum Link<'a> {
         addr: SocketAddr,
     },
     /// Through a socket of its own (ephemeral port), connected to the tracker.
-    Own {
-        socket: UdpSocket,
-        buf: &'a mut Vec<u8>,
-    },
+    Own { socket: UdpSocket },
 }
 
 impl<'a> Link<'a> {
-    async fn open(
-        endpoint: Option<&'a Endpoint>,
-        addr: SocketAddr,
-        buf: &'a mut Vec<u8>,
-    ) -> Result<Self, TrackerError> {
+    async fn open(endpoint: Option<&'a Endpoint>, addr: SocketAddr) -> Result<Self, TrackerError> {
         if let Some(endpoint) = endpoint
             && endpoint.socket(addr).is_some()
         {
@@ -265,30 +256,25 @@ impl<'a> Link<'a> {
             .connect(addr)
             .await
             .map_err(|e| TrackerError::Connect(e.to_string()))?;
-        // Allocated once per announce, on the first address that needs it.
-        if buf.len() < MAX_DATAGRAM {
-            buf.resize(MAX_DATAGRAM, 0);
-        }
-        Ok(Self::Own { socket, buf })
+        Ok(Self::Own { socket })
     }
 
     /// Sends the packet `encode` writes for a fresh transaction id, and waits up to `timeout` for
     /// the reply carrying that id (`None` on timeout).
     async fn exchange(
-        &mut self,
-        packet: &mut Vec<u8>,
+        &self,
         timeout: Duration,
         encode: impl FnOnce(&mut Vec<u8>, u32),
     ) -> Result<Option<Vec<u8>>, TrackerError> {
-        packet.clear();
+        let mut packet = Vec::new();
         match self {
             Self::Shared { endpoint, addr } => {
                 let mut registration = endpoint.register(*addr);
-                encode(packet, registration.transaction_id);
+                encode(&mut packet, registration.transaction_id);
                 let closed = || TrackerError::Io("the UDP endpoint is closed".into());
                 // Not kept while waiting, so that closing the endpoint releases the port.
                 let socket = endpoint.socket(*addr).ok_or_else(closed)?;
-                socket.send_to(packet, *addr).await?;
+                socket.send_to(&packet, *addr).await?;
                 drop(socket);
                 match tokio::time::timeout(timeout, &mut registration.reply).await {
                     Err(_) => Ok(None),
@@ -296,13 +282,11 @@ impl<'a> Link<'a> {
                     Ok(Err(_)) => Err(closed()),
                 }
             }
-            Self::Own { socket, buf } => {
+            Self::Own { socket } => {
                 let transaction_id = rand::rng().random::<u32>();
-                encode(packet, transaction_id);
-                socket.send(packet).await?;
-                Ok(receive(socket, buf, transaction_id, timeout)
-                    .await?
-                    .map(<[u8]>::to_vec))
+                encode(&mut packet, transaction_id);
+                socket.send(&packet).await?;
+                receive(socket, transaction_id, timeout).await
             }
         }
     }
@@ -340,8 +324,7 @@ pub(crate) fn encode_announce(
     if target != b"/" {
         for chunk in target.chunks(255) {
             out.push(2);
-            // chunks(255) guarantees the length fits in a u8.
-            out.push(u8::try_from(chunk.len()).unwrap_or(u8::MAX));
+            out.push(u8::try_from(chunk.len()).expect("chunks(255) are at most 255 bytes long"));
             out.extend_from_slice(chunk);
         }
     }
@@ -365,12 +348,6 @@ pub(crate) async fn announce(
             addrs.push(addr);
         }
     }
-    if addrs.is_empty() {
-        return Err(TrackerError::Connect(format!(
-            "{}: no address",
-            request.url.host()
-        )));
-    }
     announce_to_any(request, settings, cache, endpoint, &addrs).await
 }
 
@@ -383,10 +360,9 @@ async fn announce_to_any(
     endpoint: Option<&Endpoint>,
     addrs: &[SocketAddr],
 ) -> Result<AnnounceResponse, TrackerError> {
-    let mut buf = Vec::new();
     let mut last = TrackerError::Connect(format!("{}: no address", request.url.host()));
     for &addr in addrs {
-        match announce_to(request, settings, cache, endpoint, addr, &mut buf).await {
+        match announce_to(request, settings, cache, endpoint, addr).await {
             result @ (Ok(_) | Err(TrackerError::Failure(_) | TrackerError::InvalidResponse(_))) => {
                 return result;
             }
@@ -405,16 +381,14 @@ async fn announce_to(
     cache: &ConnectionCache,
     endpoint: Option<&Endpoint>,
     addr: SocketAddr,
-    buf: &mut Vec<u8>,
 ) -> Result<AnnounceResponse, TrackerError> {
-    let mut link = Link::open(endpoint, addr, buf).await?;
-    let mut packet = Vec::with_capacity(ANNOUNCE_LEN + 64);
+    let link = Link::open(endpoint, addr).await?;
     for attempt in 0..settings.max_attempts.max(1) {
         let timeout = settings.base_timeout.saturating_mul(1 << attempt.min(8));
         let connection_id = if let Some(id) = cache.get(addr, Instant::now()) {
             id
         } else {
-            let Some(reply) = link.exchange(&mut packet, timeout, encode_connect).await? else {
+            let Some(reply) = link.exchange(timeout, encode_connect).await? else {
                 continue;
             };
             let id = parse_connect(&reply)?;
@@ -422,7 +396,7 @@ async fn announce_to(
             id
         };
         let reply = link
-            .exchange(&mut packet, timeout, |out, transaction_id| {
+            .exchange(timeout, |out, transaction_id| {
                 encode_announce(out, connection_id, transaction_id, request);
             })
             .await?;
@@ -441,15 +415,15 @@ async fn announce_to(
 
 /// Waits on a connected socket for a datagram with `transaction_id`, ignoring stray ones. `None`
 /// on timeout.
-async fn receive<'b>(
+async fn receive(
     socket: &UdpSocket,
-    buf: &'b mut [u8],
     transaction_id: u32,
     timeout: Duration,
-) -> Result<Option<&'b [u8]>, TrackerError> {
+) -> Result<Option<Vec<u8>>, TrackerError> {
+    let mut buf = vec![0_u8; MAX_DATAGRAM];
     let deadline = Instant::now() + timeout;
     loop {
-        let received = tokio::time::timeout_at(deadline, socket.recv(buf)).await;
+        let received = tokio::time::timeout_at(deadline, socket.recv(&mut buf)).await;
         let len = match received {
             Err(_) => return Ok(None),
             Ok(Ok(len)) => len,
@@ -457,7 +431,8 @@ async fn receive<'b>(
             Ok(Err(e)) => return Err(TrackerError::Connect(e.to_string())),
         };
         if len >= 8 && buf[4..8] == transaction_id.to_be_bytes() {
-            return Ok(Some(&buf[..len]));
+            buf.truncate(len);
+            return Ok(Some(buf));
         }
     }
 }
