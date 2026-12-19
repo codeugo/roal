@@ -10,7 +10,6 @@ use std::sync::Arc;
 /// Build it with [`ServerConfig::new`] and adjust the public fields; the defaults are suitable
 /// for production.
 #[derive(Debug, Clone)]
-#[non_exhaustive]
 pub struct ServerConfig {
     /// Address to listen on. Port 0 picks a free port (see
     /// [`Server::local_addr`](crate::Server::local_addr)).
@@ -162,7 +161,6 @@ pub struct SecretToken(Arc<str>);
 
 /// Why a string is not an acceptable [`SecretToken`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
 pub enum InvalidToken {
     /// The token is empty.
     #[error("the token must not be empty")]

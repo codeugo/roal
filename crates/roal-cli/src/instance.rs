@@ -47,7 +47,7 @@ impl InstanceFile {
         let path = data_dir.instance_file();
         let mut json = serde_json::to_vec_pretty(&info)?;
         json.push(b'\n');
-        roal_core::files::write_private_atomically(&path, &json)
+        roal_core::write_private_atomically(&path, &json)
             .with_context(|| format!("cannot write {}", path.display()))?;
         Ok(Self { path, info })
     }

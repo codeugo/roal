@@ -8,33 +8,37 @@
 //! [`EngineHandle::subscribe`] and [`EngineHandle::snapshot`]. The JSON model shared with
 //! front-ends lives in [`model`].
 //! Offline helpers (configuration, torrent parsing, profiles) work without an engine.
+//!
+//! Everything the front-ends use is exported here, each item under one path; the modules stay
+//! private so that the compiler reports what is no longer used.
 
 #![forbid(unsafe_code)]
 
 mod bandwidth;
-pub mod bencode;
-pub mod config;
+mod bencode;
+mod config;
 mod data_dir;
 mod engine;
-pub mod error;
-pub mod files;
+mod error;
+mod files;
 mod library;
 mod lock;
-pub mod metainfo;
+mod metainfo;
 pub mod model;
-pub mod profile;
+mod profile;
 mod state;
-pub mod text;
+mod text;
 mod tracker;
 mod types;
 mod url;
 
 pub use config::Config;
-pub use data_dir::{DATA_DIR_ENV, DataDir, PORTABLE_MARKER};
+pub use data_dir::DataDir;
 pub use engine::{EngineHandle, EngineOptions};
 pub use error::{Error, ErrorCode, Result};
-pub use library::{LocalTorrent, list_torrents};
+pub use files::{create_private_dir_all, write_private_atomically};
 pub use lock::InstanceLock;
-pub use metainfo::{Metainfo, MetainfoError, ParsedTorrent};
-pub use profile::{ClientProfile, HeaderEnvironment, ProfileError};
-pub use types::{BytesPerSecond, InfoHash, ParseInfoHashError, PeerId, Timestamp};
+pub use metainfo::{MAX_TORRENT_FILE_SIZE, Metainfo, ParsedTorrent};
+pub use profile::{HeaderEnvironment, bundled_profiles, is_valid_client_name};
+pub use text::{Escaped, escape};
+pub use types::{BytesPerSecond, InfoHash, Timestamp};

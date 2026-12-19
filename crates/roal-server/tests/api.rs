@@ -52,10 +52,12 @@ impl Harness {
     async fn start(configure: impl FnOnce(&mut ServerConfig)) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let data = DataDir::new(dir.path());
-        let mut options = EngineOptions::default();
-        options.ip_discovery = false;
-        options.listen_port = Some(0);
-        options.stats_interval = Duration::from_millis(200);
+        let options = EngineOptions {
+            ip_discovery: false,
+            listen_port: Some(0),
+            stats_interval: Duration::from_millis(200),
+            ..EngineOptions::default()
+        };
         let engine = EngineHandle::spawn(data.clone(), options).await.unwrap();
         let mut config = ServerConfig::new(
             "127.0.0.1:0".parse().unwrap(),
@@ -748,9 +750,11 @@ async fn requests_for_other_hosts_are_refused() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn any_host_is_served_when_bound_elsewhere_without_a_list() {
     let dir = tempfile::tempdir().unwrap();
-    let mut options = EngineOptions::default();
-    options.ip_discovery = false;
-    options.listen_port = Some(0);
+    let options = EngineOptions {
+        ip_discovery: false,
+        listen_port: Some(0),
+        ..EngineOptions::default()
+    };
     let engine = EngineHandle::spawn(DataDir::new(dir.path()), options)
         .await
         .unwrap();

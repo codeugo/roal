@@ -1,8 +1,9 @@
 //! `roal config show|get|set|path`.
 
 use anyhow::Context as _;
-use roal_core::model::{Config, Snapshot};
-use roal_core::{HeaderEnvironment, profile};
+use roal_core::Config;
+use roal_core::model::Snapshot;
+use roal_core::{HeaderEnvironment, is_valid_client_name};
 use serde_json::Value;
 
 use crate::cli::ConfigCommand;
@@ -234,7 +235,7 @@ fn parse_value(key: &str, kind: Kind, raw: &str) -> anyhow::Result<Value> {
         ),
         Kind::Client => {
             let name = super::clients::file_name(raw);
-            if !profile::is_valid_client_name(&name) {
+            if !is_valid_client_name(&name) {
                 return Err(invalid("a profile name such as qbittorrent-5.0.0"));
             }
             Value::from(name)

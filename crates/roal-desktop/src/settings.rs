@@ -170,7 +170,7 @@ impl SettingsStore {
 fn write_atomically(path: &Path, settings: &StoredSettings) -> io::Result<()> {
     let mut json = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
     json.push(b'\n');
-    roal_core::files::write_private_atomically(path, &json)
+    roal_core::write_private_atomically(path, &json)
 }
 
 #[cfg(test)]

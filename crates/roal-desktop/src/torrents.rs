@@ -8,7 +8,7 @@
 use std::fmt;
 use std::path::Path;
 
-use roal_core::metainfo::MAX_TORRENT_FILE_SIZE;
+use roal_core::MAX_TORRENT_FILE_SIZE;
 
 use crate::cli::is_torrent_file_name;
 use crate::i18n::Strings;

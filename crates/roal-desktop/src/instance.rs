@@ -93,7 +93,7 @@ pub(crate) struct Server {
 /// Becomes the instance, or forwards `request` to the running one. When that one is quitting,
 /// waits for it to exit and becomes the instance.
 pub(crate) fn acquire(dir: &Path, request: &Request) -> io::Result<Acquired> {
-    roal_core::files::create_private_dir_all(dir)?;
+    roal_core::create_private_dir_all(dir)?;
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -143,7 +143,7 @@ fn serve_from(dir: &Path, lock: File) -> io::Result<Server> {
     };
     let endpoint_file = dir.join(ENDPOINT_FILE);
     let json = serde_json::to_vec(&endpoint).map_err(io::Error::other)?;
-    roal_core::files::write_private_atomically(&endpoint_file, &json)?;
+    roal_core::write_private_atomically(&endpoint_file, &json)?;
     Ok(Server {
         listener,
         token,

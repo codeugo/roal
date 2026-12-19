@@ -4,7 +4,7 @@ use std::fmt;
 use std::path::Path;
 
 use anyhow::Context as _;
-use roal_core::{HeaderEnvironment, profile};
+use roal_core::{HeaderEnvironment, bundled_profiles};
 use serde::Serialize;
 
 use crate::cli::ClientsCommand;
@@ -76,7 +76,7 @@ pub(crate) fn run(ctx: &Ctx, command: ClientsCommand) -> anyhow::Result<()> {
 }
 
 fn is_bundled(name: &str) -> bool {
-    profile::bundled_profiles().any(|(bundled, _)| bundled == name)
+    bundled_profiles().any(|(bundled, _)| bundled == name)
 }
 
 fn list(ctx: &Ctx, json: bool) -> anyhow::Result<()> {
@@ -196,13 +196,13 @@ fn show(ctx: &Ctx, name: &str, json: bool) -> anyhow::Result<()> {
 
 fn export(ctx: &Ctx, names: &[String], dir: &Path, force: bool) -> anyhow::Result<()> {
     let selected: Vec<(&str, &str)> = if names.is_empty() {
-        profile::bundled_profiles().collect()
+        bundled_profiles().collect()
     } else {
         names
             .iter()
             .map(|name| {
                 let wanted = file_name(name);
-                profile::bundled_profiles()
+                bundled_profiles()
                     .find(|(bundled, _)| *bundled == wanted)
                     .ok_or_else(|| {
                         anyhow::Error::new(

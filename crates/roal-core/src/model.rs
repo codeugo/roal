@@ -5,8 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::config::Config;
-pub use crate::types::{BytesPerSecond, InfoHash, Timestamp};
+use crate::config::Config;
+use crate::types::{BytesPerSecond, InfoHash, Timestamp};
 
 /// Full engine state, as returned by `GET /state`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

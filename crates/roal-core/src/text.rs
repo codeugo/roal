@@ -10,11 +10,11 @@ use std::borrow::Cow;
 use std::fmt;
 
 /// Longest remote message kept by [`clean_remote_text`], in bytes (plus an ellipsis).
-pub const MAX_REMOTE_TEXT_LEN: usize = 300;
+pub(crate) const MAX_REMOTE_TEXT_LEN: usize = 300;
 
 /// Whether `c` is a control character (C0, DEL, C1) or a Unicode bidirectional formatting or
 /// line/paragraph separator character.
-pub fn is_unsafe_char(c: char) -> bool {
+pub(crate) fn is_unsafe_char(c: char) -> bool {
     c.is_control()
         || matches!(
             c,
@@ -60,7 +60,7 @@ pub fn escape(text: &str) -> Cow<'_, str> {
 /// Text supplied by a remote party (a tracker's failure reason or warning, a proxy's refusal),
 /// made fit for display anywhere: unsafe characters become spaces, runs of whitespace one space,
 /// and the result is trimmed and cut to [`MAX_REMOTE_TEXT_LEN`] bytes (`…` added when cut).
-pub fn clean_remote_text(text: &str) -> String {
+pub(crate) fn clean_remote_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len().min(MAX_REMOTE_TEXT_LEN + 4));
     let mut pending_space = false;
     for c in text.chars() {
@@ -82,7 +82,7 @@ pub fn clean_remote_text(text: &str) -> String {
 }
 
 /// [`clean_remote_text`] for raw bytes (decoded as UTF-8, invalid sequences replaced).
-pub fn clean_remote_bytes(bytes: &[u8]) -> String {
+pub(crate) fn clean_remote_bytes(bytes: &[u8]) -> String {
     clean_remote_text(&String::from_utf8_lossy(bytes))
 }
 

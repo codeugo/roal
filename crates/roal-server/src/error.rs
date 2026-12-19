@@ -10,7 +10,6 @@ use serde::Serialize;
 
 /// Why a [`Server`](crate::Server) could not start.
 #[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
 pub enum ServerError {
     /// The listening socket could not be bound.
     #[error("cannot listen on {addr}: {source}")]
@@ -90,7 +89,7 @@ impl From<roal_core::Error> for ApiError {
             ErrorCode::NotFound => StatusCode::NOT_FOUND,
             ErrorCode::Conflict => StatusCode::CONFLICT,
             ErrorCode::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            _ => StatusCode::INTERNAL_SERVER_ERROR,
+            ErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
         };
         if status.is_server_error() {
             tracing::error!(error = %error, "request failed");

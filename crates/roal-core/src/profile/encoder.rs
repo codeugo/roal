@@ -7,7 +7,7 @@ use super::pattern::{self, PatternError};
 /// Case of the hexadecimal digits of percent escapes (and of generated keys).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
-pub enum Casing {
+pub(crate) enum Casing {
     /// `%AB`
     Upper,
     /// `%ab`

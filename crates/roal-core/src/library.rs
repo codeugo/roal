@@ -111,7 +111,7 @@ fn parse_file(path: &Path, stamp: FileStamp) -> std::io::Result<Result<Metainfo,
 }
 
 /// Lists the `.torrent` files of `dir` (not recursive), parsed, sorted by path.
-pub fn list_torrents(dir: &Path) -> Result<Vec<LocalTorrent>> {
+pub(crate) fn list_torrents(dir: &Path) -> Result<Vec<LocalTorrent>> {
     Ok(torrent_paths(dir)?
         .into_iter()
         .map(|(path, stamp)| {

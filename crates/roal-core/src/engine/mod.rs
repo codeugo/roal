@@ -28,7 +28,6 @@ use crate::url::ProxyUrl;
 /// Tunables of an engine ([`EngineHandle::spawn`]). `EngineOptions::default()` is what
 /// production uses; tests shorten the timings.
 #[derive(Debug, Clone)]
-#[non_exhaustive]
 pub struct EngineOptions {
     /// Values for `{java}`, `{os}`, `{locale}` header placeholders (`None`: detect).
     pub header_environment: Option<HeaderEnvironment>,

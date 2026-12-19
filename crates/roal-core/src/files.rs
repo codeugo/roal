@@ -25,7 +25,7 @@ pub fn create_private_dir_all(path: &Path) -> io::Result<()> {
 }
 
 /// Creates a new file (failing if `path` exists), writable, owner-only on Unix.
-pub fn create_private_file(path: &Path) -> io::Result<File> {
+pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -38,7 +38,7 @@ pub fn create_private_file(path: &Path) -> io::Result<File> {
 
 /// Writes `bytes` to a new hidden file of `dir` with a unique name ending in `suffix`, owner-only
 /// on Unix, and returns its path. The data is flushed to disk before returning.
-pub fn write_private_temp(dir: &Path, suffix: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+pub(crate) fn write_private_temp(dir: &Path, suffix: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     loop {
         let path = dir.join(format!(".{:016x}{suffix}", rand::random::<u64>()));
         let mut file = match create_private_file(&path) {

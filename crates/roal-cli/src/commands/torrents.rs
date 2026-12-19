@@ -5,9 +5,9 @@ use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
-use roal_core::metainfo::MAX_TORRENT_FILE_SIZE;
+use roal_core::MAX_TORRENT_FILE_SIZE;
+use roal_core::escape;
 use roal_core::model::{AnnounceEvent, AnnounceOutcome, AnnounceRecord, Torrent};
-use roal_core::text::escape;
 use roal_core::{DataDir, InfoHash, Metainfo, Timestamp};
 
 use crate::cli::TorrentsCommand;

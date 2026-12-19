@@ -15,11 +15,11 @@ use crate::types::InfoHash;
 
 /// Environment variable naming the data directory; it overrides the platform default (see
 /// [`DataDir::default_location`]). Front-ends let an explicit `--data-dir` override it in turn.
-pub const DATA_DIR_ENV: &str = "ROAL_DATA_DIR";
+pub(crate) const DATA_DIR_ENV: &str = "ROAL_DATA_DIR";
 
 /// Name of the file that makes a copy of ROAL portable when it sits next to the executable (see
 /// [`DataDir::portable_root`]). Only its presence matters, not its content.
-pub const PORTABLE_MARKER: &str = "portable.txt";
+pub(crate) const PORTABLE_MARKER: &str = "portable.txt";
 
 /// Name of the configuration file, at the root of the data directory.
 pub(crate) const CONFIG_FILE: &str = "config.json";

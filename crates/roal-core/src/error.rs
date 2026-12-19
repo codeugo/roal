@@ -13,7 +13,6 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// Everything that can go wrong in `roal-core`.
 #[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
 pub enum Error {
     /// The configuration is malformed or violates a validation rule.
     #[error("invalid configuration: {0}")]
@@ -97,7 +96,6 @@ impl Error {
 
 /// Machine-readable error categories, shared by every ROAL front-end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-#[non_exhaustive]
 pub enum ErrorCode {
     /// `invalid_config`: validation failure of the configuration or of the selected client profile.
     InvalidConfig,

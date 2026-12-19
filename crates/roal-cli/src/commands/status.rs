@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use futures_util::StreamExt as _;
 use roal_core::Timestamp;
+use roal_core::escape;
 use roal_core::model::{Event, Snapshot, Torrent};
-use roal_core::text::escape;
 use serde::Deserialize;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -350,7 +350,8 @@ pub(crate) fn torrent_table(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use roal_core::model::{ClientInfo, Config, TorrentStats};
+    use roal_core::Config;
+    use roal_core::model::{ClientInfo, TorrentStats};
     use roal_core::{BytesPerSecond, InfoHash};
 
     fn torrent(name: &str, byte: u8) -> Torrent {

@@ -17,8 +17,8 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
-pub use self::encoder::Casing;
-pub use self::pattern::PatternError;
+pub(crate) use self::encoder::Casing;
+pub(crate) use self::pattern::PatternError;
 
 pub(crate) use self::encoder::UrlEncoder;
 pub(crate) use self::generator::{
@@ -35,7 +35,6 @@ const MAX_PROFILE_FILE_SIZE: u64 = 1024 * 1024;
 
 /// Why a profile is invalid.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
 pub enum ProfileError {
     /// Malformed JSON or missing/mistyped fields.
     #[error("malformed profile: {0}")]
@@ -559,7 +558,7 @@ pub fn bundled_profiles() -> impl ExactSizeIterator<Item = (&'static str, &'stat
 ///
 /// Sorting groups profiles by client and orders versions numerically
 /// (`qbittorrent-4.10.0` after `qbittorrent-4.9.0`), like JOAL.
-pub fn available_clients(clients_dir: &Path) -> Vec<String> {
+pub(crate) fn available_clients(clients_dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = bundled_profiles()
         .map(|(name, _)| name.to_owned())
         .collect();
@@ -616,7 +615,7 @@ fn client_sort_key(name: &str) -> (String, Vec<u64>, String) {
 }
 
 /// Loads a profile: `<clients_dir>/<name>` if it exists, else the bundled profile of that name.
-pub fn load_profile(
+pub(crate) fn load_profile(
     clients_dir: &Path,
     name: &str,
     env: &HeaderEnvironment,

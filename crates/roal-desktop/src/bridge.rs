@@ -328,7 +328,7 @@ async fn add(engine: &EngineHandle, paths: Vec<PathBuf>, sink: &Sink) {
         };
         match outcome {
             Ok(torrent) => tracing::info!(
-                name = %roal_core::text::Escaped(&torrent.name),
+                name = %roal_core::Escaped(&torrent.name),
                 "torrent added"
             ),
             Err(reason) => {

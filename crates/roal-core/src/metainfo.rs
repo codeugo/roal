@@ -11,10 +11,10 @@ use crate::types::InfoHash;
 pub const MAX_TORRENT_FILE_SIZE: usize = 64 * 1024 * 1024;
 
 /// Tracker URLs kept per torrent (all tiers together); further ones are ignored.
-pub const MAX_TRACKERS: usize = 200;
+pub(crate) const MAX_TRACKERS: usize = 200;
 
 /// Longest tracker URL kept, in bytes; longer ones are ignored.
-pub const MAX_TRACKER_URL_LEN: usize = 2048;
+pub(crate) const MAX_TRACKER_URL_LEN: usize = 2048;
 
 /// The parts of a `.torrent` file ROAL cares about.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +27,6 @@ pub struct Metainfo {
 
 /// Why a `.torrent` file was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
 pub enum MetainfoError {
     /// The file is not valid bencode.
     #[error("not a valid bencoded file: {0}")]

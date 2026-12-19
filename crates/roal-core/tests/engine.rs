@@ -195,20 +195,22 @@ async fn full_engine_against_mock_trackers() {
     std::fs::write(data.torrents_dir().join("over-http.torrent"), &http_torrent).unwrap();
     std::fs::write(data.torrents_dir().join("over-udp.torrent"), &udp_torrent).unwrap();
 
-    let mut options = EngineOptions::default();
-    options.header_environment = Some(HeaderEnvironment {
-        java_version: "1.8.0_421".into(),
-        os_name: "Linux".into(),
-        locale: "en-US".into(),
-    });
-    options.ip_discovery = false;
-    // The default: a random port free for TCP and UDP, saved in state.json.
-    options.listen_port = None;
-    options.min_announce_interval = Duration::from_secs(1);
-    options.stats_interval = Duration::from_millis(200);
-    options.rescan_interval = Duration::from_secs(600);
-    options.udp_timeout = Duration::from_millis(500);
-    options.rng_seed = Some(1);
+    let options = EngineOptions {
+        header_environment: Some(HeaderEnvironment {
+            java_version: "1.8.0_421".into(),
+            os_name: "Linux".into(),
+            locale: "en-US".into(),
+        }),
+        ip_discovery: false,
+        // The default: a random port free for TCP and UDP, saved in state.json.
+        listen_port: None,
+        min_announce_interval: Duration::from_secs(1),
+        stats_interval: Duration::from_millis(200),
+        rescan_interval: Duration::from_secs(600),
+        udp_timeout: Duration::from_millis(500),
+        rng_seed: Some(1),
+        ..EngineOptions::default()
+    };
     let engine = EngineHandle::spawn(data.clone(), options).await.unwrap();
     let mut events = engine.subscribe();
 
@@ -388,9 +390,11 @@ async fn config_changed_on_disk_is_applied_live() {
     let dir = tempfile::tempdir().unwrap();
     let data = DataDir::new(dir.path());
     data.ensure().unwrap();
-    let mut options = EngineOptions::default();
-    options.ip_discovery = false;
-    options.listen_port = Some(0);
+    let options = EngineOptions {
+        ip_discovery: false,
+        listen_port: Some(0),
+        ..EngineOptions::default()
+    };
     let engine = EngineHandle::spawn(data.clone(), options).await.unwrap();
     let mut events = engine.subscribe();
     let initial = engine.snapshot().await.unwrap().config;

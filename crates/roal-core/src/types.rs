@@ -76,16 +76,16 @@ impl<'de> Deserialize<'de> for InfoHash {
 ///
 /// Peer ids are byte strings: profiles such as uTorrent's produce bytes in `0x01..=0xFF`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PeerId([u8; 20]);
+pub(crate) struct PeerId([u8; 20]);
 
 impl PeerId {
     /// Wraps raw peer id bytes.
-    pub const fn new(bytes: [u8; 20]) -> Self {
+    pub(crate) const fn new(bytes: [u8; 20]) -> Self {
         Self(bytes)
     }
 
     /// The 20 raw bytes, as sent on the wire (before URL encoding).
-    pub const fn as_bytes(&self) -> &[u8; 20] {
+    pub(crate) const fn as_bytes(&self) -> &[u8; 20] {
         &self.0
     }
 }

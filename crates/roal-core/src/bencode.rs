@@ -14,7 +14,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 /// Maximum nesting depth of lists/dictionaries accepted by the decoder.
-pub const MAX_DEPTH: usize = 64;
+pub(crate) const MAX_DEPTH: usize = 64;
 
 /// Maximum number of tokens (values, dictionary keys included) one decode may produce.
 ///
@@ -22,14 +22,14 @@ pub const MAX_DEPTH: usize = 64;
 /// input for a 24-byte [`Value`]), so their number is capped. Like libtorrent's default
 /// `max_decode_tokens`: 3 million, room for torrents of several hundred thousand files (about six
 /// tokens each), while a crafted input costs at most about 150 MB.
-pub const MAX_TOKENS: usize = 3_000_000;
+pub(crate) const MAX_TOKENS: usize = 3_000_000;
 
 /// A decoded bencode value borrowing from the input buffer.
 ///
 /// Lists are boxed slices and dictionaries boxes, so that a value is three words: decoded
 /// structures can hold millions of nodes, and every word per node counts.
 #[derive(Clone, PartialEq, Eq)]
-pub enum Value<'a> {
+pub(crate) enum Value<'a> {
     /// `i<digits>e`
     Integer(i64),
     /// `<len>:<bytes>`
@@ -42,12 +42,12 @@ pub enum Value<'a> {
 
 impl<'a> Value<'a> {
     /// A list value.
-    pub fn list(items: Vec<Value<'a>>) -> Self {
+    pub(crate) fn list(items: Vec<Value<'a>>) -> Self {
         Self::List(items.into_boxed_slice())
     }
 
     /// The integer, if this is an integer.
-    pub fn as_integer(&self) -> Option<i64> {
+    pub(crate) fn as_integer(&self) -> Option<i64> {
         match *self {
             Self::Integer(i) => Some(i),
             _ => None,
@@ -55,7 +55,7 @@ impl<'a> Value<'a> {
     }
 
     /// The byte string, if this is a byte string.
-    pub fn as_bytes(&self) -> Option<&'a [u8]> {
+    pub(crate) fn as_bytes(&self) -> Option<&'a [u8]> {
         match *self {
             Self::Bytes(b) => Some(b),
             _ => None,
@@ -63,12 +63,12 @@ impl<'a> Value<'a> {
     }
 
     /// The byte string as UTF-8 text, if this is a valid UTF-8 byte string.
-    pub fn as_str(&self) -> Option<&'a str> {
+    pub(crate) fn as_str(&self) -> Option<&'a str> {
         self.as_bytes().and_then(|b| std::str::from_utf8(b).ok())
     }
 
     /// The list items, if this is a list.
-    pub fn as_list(&self) -> Option<&[Value<'a>]> {
+    pub(crate) fn as_list(&self) -> Option<&[Value<'a>]> {
         match self {
             Self::List(items) => Some(&**items),
             _ => None,
@@ -76,7 +76,7 @@ impl<'a> Value<'a> {
     }
 
     /// The dictionary, if this is a dictionary.
-    pub fn as_dict(&self) -> Option<&Dict<'a>> {
+    pub(crate) fn as_dict(&self) -> Option<&Dict<'a>> {
         match self {
             Self::Dict(d) => Some(&**d),
             _ => None,
@@ -104,19 +104,19 @@ impl fmt::Debug for Value<'_> {
 
 /// A bencode dictionary: entries in input order plus the raw bytes it was decoded from.
 #[derive(Clone)]
-pub struct Dict<'a> {
+pub(crate) struct Dict<'a> {
     entries: Vec<(&'a [u8], Value<'a>)>,
     raw: &'a [u8],
 }
 
 impl<'a> Dict<'a> {
     /// Looks up a key.
-    pub fn get(&self, key: &[u8]) -> Option<&Value<'a>> {
+    pub(crate) fn get(&self, key: &[u8]) -> Option<&Value<'a>> {
         self.entries.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
     }
 
     /// The exact input bytes of this dictionary, `d` to `e` inclusive (empty if not decoded).
-    pub fn raw(&self) -> &'a [u8] {
+    pub(crate) fn raw(&self) -> &'a [u8] {
         self.raw
     }
 }
@@ -131,7 +131,6 @@ impl Eq for Dict<'_> {}
 
 /// Why some input is not valid bencode.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
-#[non_exhaustive]
 pub enum DecodeError {
     /// The input ended in the middle of a value.
     #[error("unexpected end of input at byte {0}")]
@@ -159,13 +158,16 @@ pub enum DecodeError {
     /// The same key appears twice in a dictionary.
     #[error("duplicate dictionary key at byte {0}")]
     DuplicateKey(usize),
-    /// Bytes remain after the top-level value (only for [`decode`]).
+    /// Bytes remain after the top-level value (only for [`decode`], which the tests use).
+    #[cfg(test)]
     #[error("trailing data after byte {0}")]
     TrailingData(usize),
 }
 
-/// Decodes exactly one value spanning the whole input.
-pub fn decode(input: &[u8]) -> Result<Value<'_>, DecodeError> {
+/// Decodes exactly one value spanning the whole input (the tests' strict form of
+/// [`decode_prefix`]).
+#[cfg(test)]
+pub(crate) fn decode(input: &[u8]) -> Result<Value<'_>, DecodeError> {
     let (value, consumed) = decode_prefix(input)?;
     if consumed != input.len() {
         return Err(DecodeError::TrailingData(consumed));
@@ -176,7 +178,7 @@ pub fn decode(input: &[u8]) -> Result<Value<'_>, DecodeError> {
 /// Decodes the value at the start of `input`, returning it with the number of bytes consumed.
 ///
 /// Trailing bytes are tolerated (some trackers append a newline to their responses).
-pub fn decode_prefix(input: &[u8]) -> Result<(Value<'_>, usize), DecodeError> {
+pub(crate) fn decode_prefix(input: &[u8]) -> Result<(Value<'_>, usize), DecodeError> {
     let mut decoder = Decoder {
         input,
         pos: 0,

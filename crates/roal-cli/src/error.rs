@@ -4,7 +4,7 @@ use std::fmt;
 
 use hyper::StatusCode;
 use roal_core::ErrorCode;
-use roal_core::text::Escaped;
+use roal_core::Escaped;
 
 use crate::client::ClientError;
 use crate::output::{self, Painter, style};
@@ -100,7 +100,7 @@ pub(crate) fn kind_of(error: &anyhow::Error) -> Kind {
                 | ErrorCode::NotFound
                 | ErrorCode::Conflict
                 | ErrorCode::PayloadTooLarge => Kind::Usage,
-                _ => Kind::Failure,
+                ErrorCode::Internal => Kind::Failure,
             };
         }
     }

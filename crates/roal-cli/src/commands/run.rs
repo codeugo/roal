@@ -11,7 +11,7 @@ use roal_core::{DataDir, EngineHandle, EngineOptions, Error, Timestamp};
 use roal_server::{SecretToken, Server, ServerConfig};
 use tokio::sync::broadcast::error::RecvError;
 
-use roal_core::text::Escaped;
+use roal_core::Escaped;
 
 use crate::cli::{DEFAULT_WEB_PORT, RunArgs, read_token_file, resolve_token};
 use crate::context::Ctx;
@@ -200,7 +200,7 @@ fn stored_token(data_dir: &DataDir) -> anyhow::Result<SecretToken> {
         return Ok(token);
     }
     let token = SecretToken::generate().context("cannot generate a token")?;
-    roal_core::files::write_private_atomically(&path, format!("{}\n", token.expose()).as_bytes())
+    roal_core::write_private_atomically(&path, format!("{}\n", token.expose()).as_bytes())
         .with_context(|| format!("cannot write {}", path.display()))?;
     Ok(token)
 }
