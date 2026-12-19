@@ -117,17 +117,6 @@ impl LaunchArgs {
     }
 }
 
-/// Picks the data directory: `--data-dir`, else `default` — in production
-/// [`roal_core::DataDir::default_location`] (`ROAL_DATA_DIR`, else the `data` folder of a
-/// portable copy, else the platform location; the `roal` CLI follows the same rule, so both
-/// front-ends share one library).
-pub(crate) fn resolve_data_dir(
-    from_args: Option<PathBuf>,
-    default: impl FnOnce() -> Option<PathBuf>,
-) -> Option<PathBuf> {
-    from_args.or_else(default)
-}
-
 /// A `.torrent` path or `file://` URL as an absolute path; `None` for anything else.
 pub(crate) fn torrent_path(arg: &OsStr, cwd: &Path) -> Option<PathBuf> {
     let text = arg.to_string_lossy();
@@ -258,20 +247,6 @@ mod tests {
         let args = parse(&["--", "--quit.torrent", "--quit"]);
         assert!(!args.quit);
         assert_eq!(args.torrents, vec![cwd().join("--quit.torrent")]);
-    }
-
-    #[test]
-    fn data_dir_precedence() {
-        let default = || Some(PathBuf::from("default"));
-        assert_eq!(
-            resolve_data_dir(Some(cwd().join("arg")), default),
-            Some(cwd().join("arg"))
-        );
-        assert_eq!(
-            resolve_data_dir(None, default),
-            Some(PathBuf::from("default"))
-        );
-        assert_eq!(resolve_data_dir(None, || None), None);
     }
 
     /// Regression: the launch-at-login entry dropped `--data-dir`, so the app started at login

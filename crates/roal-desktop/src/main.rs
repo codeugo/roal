@@ -49,8 +49,10 @@ fn main() -> ExitCode {
     logging::init(paths::log_dir().as_deref());
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "ROAL desktop");
 
+    // `--data-dir`, else the location the `roal` CLI picks too (`ROAL_DATA_DIR`, the `data`
+    // folder of a portable copy, the platform's), so that both front-ends share one library.
     // A missing or unreadable `desktop.json` reads as the defaults: the system language.
-    let root = cli::resolve_data_dir(args.data_dir.clone(), DataDir::default_location);
+    let root = args.data_dir.clone().or_else(DataDir::default_location);
     let data = root.map(|root| {
         let settings = settings::SettingsStore::load(&root);
         (DataDir::new(root), settings)
