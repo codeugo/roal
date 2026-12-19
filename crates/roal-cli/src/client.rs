@@ -13,6 +13,7 @@ use hyper::body::Bytes;
 use hyper::header::{self, HeaderValue};
 use hyper::{Method, Request, StatusCode, Uri};
 use hyper_util::rt::TokioIo;
+use roal_server::SecretToken;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -74,7 +75,7 @@ pub(crate) struct ApiClient {
     /// Path of the UI root, ending with `/`.
     base_path: String,
     tls: Option<TlsConnector>,
-    token: String,
+    token: SecretToken,
 }
 
 impl std::fmt::Debug for ApiClient {
@@ -87,7 +88,7 @@ impl std::fmt::Debug for ApiClient {
 
 impl ApiClient {
     /// A client for the instance whose UI root (or API root) is `url`.
-    pub(crate) fn new(url: &str, token: String) -> Result<Self, ClientError> {
+    pub(crate) fn new(url: &str, token: SecretToken) -> Result<Self, ClientError> {
         let invalid = |reason| ClientError::InvalidUrl {
             url: url.to_owned(),
             reason,
@@ -224,9 +225,9 @@ impl ApiClient {
                 concat!("roal-cli/", env!("CARGO_PKG_VERSION")),
             )
             .header(header::ACCEPT, "application/json");
-        if authenticated
-            && let Ok(mut value) = HeaderValue::try_from(format!("Bearer {}", self.token))
-        {
+        if authenticated {
+            let mut value = HeaderValue::try_from(format!("Bearer {}", self.token.expose()))
+                .expect("a SecretToken is printable ASCII");
             value.set_sensitive(true);
             request = request.header(header::AUTHORIZATION, value);
         }
@@ -362,7 +363,7 @@ impl ApiClient {
         let (mut socket, _) = tokio_tungstenite::client_async(url, io)
             .await
             .map_err(|e| ClientError::Protocol(e.to_string()))?;
-        let auth = serde_json::json!({ "type": "auth", "token": self.token }).to_string();
+        let auth = serde_json::json!({ "type": "auth", "token": self.token.expose() }).to_string();
         socket
             .send(Message::text(auth))
             .await
@@ -467,31 +468,31 @@ impl AsyncWrite for Stream {
 mod tests {
     use super::*;
 
+    fn token() -> SecretToken {
+        SecretToken::new("t").unwrap()
+    }
+
     #[test]
     fn parses_instance_urls() {
-        let c = ApiClient::new("http://127.0.0.1:8080/roal/", String::new()).unwrap();
+        let c = ApiClient::new("http://127.0.0.1:8080/roal/", token()).unwrap();
         assert_eq!((c.host.as_str(), c.port), ("127.0.0.1", 8080));
         assert_eq!(c.base_path, "/roal/");
-        let c = ApiClient::new("http://[::1]:9000/p/api/v1", String::new()).unwrap();
+        let c = ApiClient::new("http://[::1]:9000/p/api/v1", token()).unwrap();
         assert_eq!(
             (c.host.as_str(), c.port, c.authority.as_str()),
             ("::1", 9000, "[::1]:9000")
         );
         assert_eq!(c.base_path, "/p/");
-        let c = ApiClient::new("https://roal.example.org", String::new()).unwrap();
+        let c = ApiClient::new("https://roal.example.org", token()).unwrap();
         assert_eq!((c.port, c.base_path.as_str()), (443, "/"));
         assert!(c.tls.is_some());
-        assert!(ApiClient::new("ftp://x", String::new()).is_err());
-        assert!(ApiClient::new("not a url", String::new()).is_err());
+        assert!(ApiClient::new("ftp://x", token()).is_err());
+        assert!(ApiClient::new("not a url", token()).is_err());
     }
 
     #[test]
     fn flags_tokens_sent_in_clear() {
-        let clear = |url| {
-            ApiClient::new(url, String::new())
-                .unwrap()
-                .sends_token_in_clear()
-        };
+        let clear = |url| ApiClient::new(url, token()).unwrap().sends_token_in_clear();
         assert!(!clear("http://127.0.0.1:8080/"));
         assert!(!clear("http://[::1]:8080/"));
         assert!(!clear("http://LOCALHOST:8080/"));
@@ -522,8 +523,11 @@ mod tests {
                 .unwrap();
             String::from_utf8(request).unwrap()
         });
-        let client =
-            ApiClient::new(&format!("http://127.0.0.1:{port}/"), "s3cret".to_owned()).unwrap();
+        let client = ApiClient::new(
+            &format!("http://127.0.0.1:{port}/"),
+            SecretToken::new("s3cret").unwrap(),
+        )
+        .unwrap();
         client.health().await.unwrap();
         let request = server.await.unwrap();
         assert!(request.starts_with("GET /api/v1/health "), "{request}");

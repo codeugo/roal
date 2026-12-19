@@ -14,7 +14,7 @@ use tokio::sync::broadcast::error::RecvError;
 
 use roal_core::text::Escaped;
 
-use crate::cli::{DEFAULT_WEB_PORT, RunArgs, read_token_file};
+use crate::cli::{DEFAULT_WEB_PORT, RunArgs, read_token_file, resolve_token};
 use crate::context::Ctx;
 use crate::error::{Failure, Kind};
 use crate::instance::{self, InstanceFile, InstanceInfo};
@@ -29,17 +29,7 @@ const SUMMARY_INTERVAL: Duration = Duration::from_secs(15 * 60);
 pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
     let data = ctx.data_dir.clone();
     // Read before anything starts: a bad token file is a usage error.
-    let token =
-        match (&args.serve.token, &args.serve.token_file) {
-            (Some(token), _) => Some(token.clone()),
-            (None, Some(path)) => {
-                let text = read_token_file(path).map_err(|e| Failure::usage(format!("{e:#}")))?;
-                Some(SecretToken::new(&text).map_err(|e| {
-                    Failure::usage(format!("invalid token in {}: {e}", path.display()))
-                })?)
-            }
-            (None, None) => None,
-        };
+    let token = resolve_token(args.serve.token.as_ref(), args.serve.token_file.as_deref())?;
     let mut options = EngineOptions::default();
     if let Some(port) = args.serve.peer_port {
         options.listen_port = Some(port);

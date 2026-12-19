@@ -1,10 +1,12 @@
 //! Command-line definitions (clap derive).
 
 use std::net::{IpAddr, SocketAddr};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use roal_server::{AllowedHost, SecretToken};
+
+use crate::error::Failure;
 
 /// Default address of `roal serve` / `roal run --web`.
 pub(crate) const DEFAULT_WEB_PORT: u16 = 8080;
@@ -213,7 +215,7 @@ pub(crate) struct ConnectArgs {
 
     /// API token of the instance given by --url
     #[arg(long, env = "ROAL_TOKEN", hide_env_values = true, value_name = "TOKEN")]
-    pub(crate) token: Option<String>,
+    pub(crate) token: Option<SecretToken>,
 
     /// Read the token of the instance given by --url from this file; excludes --token and
     /// `ROAL_TOKEN`
@@ -229,8 +231,26 @@ pub(crate) struct ConnectArgs {
 /// Largest token file read (a token is at most a few hundred bytes).
 const MAX_TOKEN_FILE: u64 = 64 * 1024;
 
+/// The token given by `--token` (or `ROAL_TOKEN`), else the one read from `--token-file`, if
+/// any; an unreadable file or an invalid token in it is a usage error.
+pub(crate) fn resolve_token(
+    token: Option<&SecretToken>,
+    file: Option<&Path>,
+) -> Result<Option<SecretToken>, Failure> {
+    if let Some(token) = token {
+        return Ok(Some(token.clone()));
+    }
+    let Some(path) = file else {
+        return Ok(None);
+    };
+    let text = read_token_file(path).map_err(|error| Failure::usage(format!("{error:#}")))?;
+    SecretToken::new(&text)
+        .map(Some)
+        .map_err(|error| Failure::usage(format!("invalid token in {}: {error}", path.display())))
+}
+
 /// Reads a token file: its content without surrounding whitespace.
-pub(crate) fn read_token_file(path: &std::path::Path) -> anyhow::Result<String> {
+pub(crate) fn read_token_file(path: &Path) -> anyhow::Result<String> {
     use anyhow::Context as _;
     use std::io::Read as _;
 
@@ -467,5 +487,7 @@ mod tests {
         assert!(
             Cli::try_parse_from(["roal", "status", "--token", "x", "--token-file", "f"]).is_err()
         );
+        // A token that cannot travel in an HTTP header is refused up front.
+        assert!(Cli::try_parse_from(["roal", "status", "--token", "a\rb"]).is_err());
     }
 }

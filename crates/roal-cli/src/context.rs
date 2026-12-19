@@ -5,8 +5,9 @@ use std::path::PathBuf;
 
 use anyhow::Context as _;
 use roal_core::DataDir;
+use roal_server::SecretToken;
 
-use crate::cli::{ColorMode, ConnectArgs, read_token_file};
+use crate::cli::{ColorMode, ConnectArgs, resolve_token};
 use crate::client::ApiClient;
 use crate::error::Failure;
 use crate::instance;
@@ -49,17 +50,11 @@ impl Ctx {
         connect: &ConnectArgs,
     ) -> anyhow::Result<Option<ApiClient>> {
         if let Some(url) = &connect.url {
-            let token = match (&connect.token, &connect.token_file) {
-                (Some(token), _) => token.clone(),
-                (None, Some(path)) => {
-                    read_token_file(path).map_err(|error| Failure::usage(format!("{error:#}")))?
-                }
-                (None, None) => {
-                    return Err(Failure::usage("--url needs the instance's token")
+            let token = resolve_token(connect.token.as_ref(), connect.token_file.as_deref())?
+                .ok_or_else(|| {
+                    Failure::usage("--url needs the instance's token")
                         .hint("pass --token-file <PATH> or --token <TOKEN>, or set ROAL_TOKEN")
-                        .into());
-                }
-            };
+                })?;
             let client = ApiClient::new(url, token)?;
             if client.sends_token_in_clear() {
                 tracing::warn!(
@@ -91,8 +86,9 @@ impl Ctx {
         let Some(info) = instance::read(&self.data_dir) else {
             return Ok(None);
         };
-        let client = ApiClient::new(&info.url, info.token)
-            .with_context(|| format!("invalid {}", self.data_dir.instance_file().display()))?;
+        let invalid = || format!("invalid {}", self.data_dir.instance_file().display());
+        let token = SecretToken::new(&info.token).with_context(invalid)?;
+        let client = ApiClient::new(&info.url, token).with_context(invalid)?;
         match client.health().await {
             Ok(()) => Ok(Some(client)),
             Err(error) if error.is_unreachable() => Err(Failure::not_running(format!(
