@@ -533,8 +533,12 @@ impl Actor {
             let wake = self.next_wake();
             tokio::select! {
                 biased;
-                Some(message) = internal.recv() => self.on_internal(message),
+                Some(message) = internal.recv() => {
+                    self.accrue(Instant::now());
+                    self.on_internal(message);
+                }
                 command = commands.recv(), if commands_open => {
+                    self.accrue(Instant::now());
                     if let Some(command) = command {
                         self.on_command(command);
                     } else {
@@ -648,7 +652,6 @@ impl Actor {
 
     fn snapshot(&mut self) -> Snapshot {
         let now = Instant::now();
-        self.accrue(now);
         let wall = Timestamp::now();
         let mut torrents: Vec<Torrent> = self.torrents.values().map(|e| e.dto(now, wall)).collect();
         torrents.sort_by(|a, b| a.name.cmp(&b.name).then(a.info_hash.cmp(&b.info_hash)));
@@ -760,13 +763,12 @@ impl Actor {
             self.emit(Event::TorrentUpdated { torrent });
         }
         self.fill_slots(now);
-        self.recompute_speeds(now);
+        self.recompute_speeds();
         Ok(())
     }
 
     fn begin_stop(&mut self) {
         let now = Instant::now();
-        self.accrue(now);
         let Some(mut session) = self.session.take() else {
             return;
         };
@@ -984,7 +986,7 @@ impl Actor {
                     self.remove_logged(hash, RemovalReason::RatioReached, now);
                 }
             }
-            self.recompute_speeds(now);
+            self.recompute_speeds();
         }
         self.emit(Event::ConfigChanged {
             config: self.config.clone(),
@@ -1007,7 +1009,7 @@ impl Actor {
         let now = Instant::now();
         if self.session.is_some() {
             self.fill_slots(now);
-            self.recompute_speeds(now);
+            self.recompute_speeds();
         }
         self.torrents
             .get(&hash)
@@ -1035,7 +1037,6 @@ impl Actor {
     /// sends a one-shot `stopped`. The file of a torrent the user removed is deleted; the engine
     /// archives the ones it removes itself.
     fn remove(&mut self, hash: InfoHash, reason: RemovalReason, now: Instant) -> Result<()> {
-        self.accrue(now);
         let Some(entry) = self.torrents.remove(&hash) else {
             return Ok(());
         };
@@ -1079,7 +1080,7 @@ impl Actor {
         });
         if was_active && self.session.is_some() {
             self.fill_slots(now);
-            self.recompute_speeds(now);
+            self.recompute_speeds();
         }
         disposed
     }
@@ -1096,7 +1097,6 @@ impl Actor {
     /// Resuming makes it a candidate again: it takes a free slot at once, or waits for one.
     fn set_paused(&mut self, hash: InfoHash, paused: bool) -> Result<()> {
         let now = Instant::now();
-        self.accrue(now);
         let Some(entry) = self.torrents.get_mut(&hash) else {
             return Err(Error::NotFound(format!("torrent {hash}")));
         };
@@ -1115,7 +1115,7 @@ impl Actor {
         self.save_state();
         if self.session.is_some() {
             self.fill_slots(now);
-            self.recompute_speeds(now);
+            self.recompute_speeds();
         }
         Ok(())
     }
@@ -1186,7 +1186,6 @@ impl Actor {
         if active.len() <= limit {
             return;
         }
-        self.accrue(now);
         active.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
         let excess = active.len() - limit;
         for (_, _, hash) in active.into_iter().take(excess) {
@@ -1195,7 +1194,7 @@ impl Actor {
     }
 
     /// Takes an active torrent out of the session (its slot is free once this returns): it
-    /// sends its `stopped` and stays in the list, inactive. Accrue the upload first.
+    /// sends its `stopped` and stays in the list, inactive.
     fn deactivate(&mut self, hash: InfoHash, now: Instant) {
         let (Some(session), Some(entry)) = (self.session.as_mut(), self.torrents.get_mut(&hash))
         else {
@@ -1255,7 +1254,9 @@ impl Actor {
         );
     }
 
-    /// Adds the upload since the last accrual to every active torrent.
+    /// Adds the upload since the last accrual to every active torrent. The run loop calls it
+    /// before handling each message and the timers, so that whatever they change (speeds, the
+    /// active set, the session) applies from that moment on.
     fn accrue(&mut self, now: Instant) {
         let Some(session) = self.session.as_mut() else {
             return;
@@ -1279,17 +1280,13 @@ impl Actor {
         );
         if let Some(session) = self.session.as_mut() {
             session.next_speed_refresh = now + SPEED_REFRESH_INTERVAL;
-        }
-        self.accrue(now);
-        if let Some(session) = self.session.as_mut() {
             session.global_speed = speed;
         }
-        self.recompute_speeds(now);
+        self.recompute_speeds();
     }
 
     /// Splits the global speed between active torrents by swarm weight; emits `stats`.
-    fn recompute_speeds(&mut self, now: Instant) {
-        self.accrue(now);
+    fn recompute_speeds(&mut self) {
         let Some(session) = &self.session else {
             return;
         };
@@ -1506,7 +1503,7 @@ impl Actor {
                 }
                 let torrent = entry.dto(now, wall);
                 self.emit(Event::TorrentUpdated { torrent });
-                self.recompute_speeds(now);
+                self.recompute_speeds();
             }
             Err(error) => {
                 entry.s.failures += 1;
@@ -1566,6 +1563,7 @@ impl Actor {
         if self.finished {
             return;
         }
+        self.accrue(now);
         if let Some(session) = &self.session {
             let due: Vec<InfoHash> = self
                 .torrents
@@ -1576,17 +1574,13 @@ impl Actor {
             let stats_due = session.next_stats <= now;
             let speed_due = session.next_speed_refresh <= now;
             let ip_due = session.next_ip_refresh.is_some_and(|at| at <= now);
-            if !due.is_empty() {
-                self.accrue(now);
-                for hash in due {
-                    self.launch_announce(hash, now);
-                }
+            for hash in due {
+                self.launch_announce(hash, now);
             }
             if speed_due {
                 self.refresh_global_speed(now);
             }
             if stats_due {
-                self.accrue(now);
                 if let Some(session) = self.session.as_mut() {
                     session.next_stats = now + self.options.stats_interval;
                 }
@@ -1733,7 +1727,7 @@ impl Actor {
         }
         if added && self.session.is_some() {
             self.fill_slots(now);
-            self.recompute_speeds(now);
+            self.recompute_speeds();
         }
     }
 
