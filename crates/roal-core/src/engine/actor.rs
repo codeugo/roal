@@ -18,6 +18,7 @@ use crate::bandwidth::{self, Meter};
 use crate::config::Config;
 use crate::data_dir::DataDir;
 use crate::error::{Error, Result};
+use crate::instance::InstanceFile;
 use crate::library::{self, DirChange, ScanCache, ScanOutcome, Watcher};
 use crate::lock::InstanceLock;
 use crate::metainfo::Metainfo;
@@ -413,13 +414,8 @@ impl Actor {
             tokio::task::spawn_blocking(move || -> Result<_> {
                 // First, so that a second engine touches nothing.
                 let lock = InstanceLock::acquire(&dir)?;
-                // Whoever wrote an `instance.json` is gone (we hold the lock): a client must not
-                // send its token to whatever now listens on the port it names.
-                match std::fs::remove_file(dir.instance_file()) {
-                    Ok(()) => tracing::info!("removed a stale instance.json"),
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                    Err(error) => tracing::warn!(%error, "cannot remove a stale instance.json"),
-                }
+                // Whoever wrote an `instance.json` is gone: we hold the lock.
+                InstanceFile::remove_stale(&dir);
                 dir.ensure()?;
                 let config = dir.load_config()?;
                 let state = State::load(&dir.state_file());

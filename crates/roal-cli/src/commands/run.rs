@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use roal_core::model::Event;
-use roal_core::{DataDir, EngineHandle, EngineOptions, Error, Timestamp};
+use roal_core::{
+    DataDir, EngineHandle, EngineOptions, Error, InstanceFile, InstanceInfo, Timestamp,
+};
 use roal_server::{SecretToken, Server, ServerConfig};
 use tokio::sync::broadcast::error::RecvError;
 
@@ -16,7 +18,6 @@ use roal_core::Escaped;
 use crate::cli::{DEFAULT_WEB_PORT, RunArgs, read_token_file, resolve_token};
 use crate::context::Ctx;
 use crate::error::{Failure, Kind};
-use crate::instance::{self, InstanceFile, InstanceInfo};
 use crate::output::{self, style};
 use crate::signals;
 
@@ -41,7 +42,7 @@ pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
         Err(Error::Conflict(_)) => {
             // Without instance.json, the owner has no control endpoint: most likely the desktop
             // app (a `roal run` publishes the file right after taking the lock).
-            let detail = instance::read(&data).map_or_else(
+            let detail = InstanceInfo::read(&data).map_or_else(
                 || " (the desktop app, or `roal run --no-control`)".to_owned(),
                 |info| format!(" (pid {}, {})", info.pid, info.url),
             );

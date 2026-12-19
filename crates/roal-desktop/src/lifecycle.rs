@@ -9,7 +9,7 @@
 
 use std::time::Duration;
 
-use roal_core::DataDir;
+use roal_core::{DataDir, InstanceInfo};
 use tokio::sync::watch;
 
 use crate::i18n::Lang;
@@ -75,15 +75,7 @@ impl Lifecycle {
 /// directory. Names it (process id and URL) when its `instance.json` tells who it is; never shows
 /// the token that file also holds.
 pub(crate) fn already_running_message(data_dir: &DataDir, lang: Lang) -> String {
-    let owner = std::fs::read(data_dir.instance_file())
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-        .and_then(|info| {
-            let pid = info.get("pid")?.as_u64()?;
-            let url = info.get("url")?.as_str()?.to_owned();
-            let web_ui = info.get("webUi").and_then(serde_json::Value::as_bool) == Some(true);
-            Some((pid, url, web_ui))
-        });
+    let owner = InstanceInfo::read(data_dir).map(|info| (info.pid, info.url, info.web_ui));
     let dir = data_dir.root().display();
     match lang {
         Lang::En => {
@@ -242,7 +234,7 @@ mod tests {
 
         std::fs::write(
             data_dir.instance_file(),
-            r#"{"pid":4242,"url":"http://127.0.0.1:8080/","token":"secret","webUi":true}"#,
+            r#"{"pid":4242,"url":"http://127.0.0.1:8080/","token":"secret","startedAt":"2026-01-01T00:00:00Z","version":"0.5.4","webUi":true}"#,
         )
         .unwrap();
         for lang in Lang::ALL {
@@ -254,7 +246,7 @@ mod tests {
 
         std::fs::write(
             data_dir.instance_file(),
-            r#"{"pid":7,"url":"http://127.0.0.1:5000/","webUi":false}"#,
+            r#"{"pid":7,"url":"http://127.0.0.1:5000/","token":"t","startedAt":"2026-01-01T00:00:00Z","version":"0.5.4","webUi":false}"#,
         )
         .unwrap();
         assert!(

@@ -1,86 +1,12 @@
-//! The running instance of a data directory: the discovery file (`instance.json`) other commands
-//! use to reach its control endpoint.
+//! Whether an instance runs on a data directory, and the tidying of a stale `instance.json` (the
+//! file itself is [`roal_core::InstanceInfo`] / [`roal_core::InstanceFile`]).
 //!
 //! Whether an instance is running is decided by the engine's own lock on the data directory
 //! ([`roal_core::InstanceLock`], taken by `EngineHandle::spawn`): it is released by the kernel
 //! when the process dies, so a stale `instance.json` left by a crash is recognised as such
 //! (nobody holds the lock) and replaced or ignored.
 
-use std::io;
-use std::path::{Path, PathBuf};
-
-use anyhow::Context as _;
-use roal_core::{DataDir, InstanceLock, Timestamp};
-use serde::{Deserialize, Serialize};
-
-/// Contents of `<data-dir>/instance.json`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct InstanceInfo {
-    /// Process id of `roal run`.
-    pub(crate) pid: u32,
-    /// Base URL of the server (UI root, ends with `/`); the API is under `api/v1/`.
-    pub(crate) url: String,
-    /// API token.
-    pub(crate) token: String,
-    /// When the instance started.
-    pub(crate) started_at: Timestamp,
-    /// ROAL version of the instance.
-    pub(crate) version: String,
-    /// Whether the web UI is served at `url`.
-    pub(crate) web_ui: bool,
-}
-
-/// The `instance.json` of this process, removed when dropped.
-///
-/// Publish it only while this process's engine holds the data directory's lock.
-#[derive(Debug)]
-pub(crate) struct InstanceFile {
-    path: PathBuf,
-    info: InstanceInfo,
-}
-
-impl InstanceFile {
-    /// Writes `instance.json` atomically (owner-only permissions where supported), replacing a
-    /// stale one.
-    pub(crate) fn publish(data_dir: &DataDir, info: InstanceInfo) -> anyhow::Result<Self> {
-        let path = data_dir.instance_file();
-        let mut json = serde_json::to_vec_pretty(&info)?;
-        json.push(b'\n');
-        roal_core::write_private_atomically(&path, &json)
-            .with_context(|| format!("cannot write {}", path.display()))?;
-        Ok(Self { path, info })
-    }
-}
-
-impl Drop for InstanceFile {
-    fn drop(&mut self) {
-        // The engine may already have released the data directory, and a new instance may have
-        // published its own file since: only remove ours.
-        if read_file(&self.path).as_ref() != Some(&self.info) {
-            return;
-        }
-        if let Err(error) = std::fs::remove_file(&self.path) {
-            tracing::warn!(%error, "cannot remove {}", self.path.display());
-        }
-    }
-}
-
-/// Reads `instance.json`, if present and well-formed.
-pub(crate) fn read(data_dir: &DataDir) -> Option<InstanceInfo> {
-    read_file(&data_dir.instance_file())
-}
-
-fn read_file(path: &Path) -> Option<InstanceInfo> {
-    let bytes = std::fs::read(path).ok()?;
-    match serde_json::from_slice(&bytes) {
-        Ok(info) => Some(info),
-        Err(error) => {
-            tracing::warn!(%error, "ignoring malformed {}", path.display());
-            None
-        }
-    }
-}
+use roal_core::{DataDir, InstanceFile, InstanceLock};
 
 /// Whether an engine currently holds the lock of `data_dir`.
 pub(crate) fn is_running(data_dir: &DataDir) -> bool {
@@ -95,22 +21,14 @@ pub(crate) fn is_running(data_dir: &DataDir) -> bool {
 /// duration of the removal keeps an instance from starting meanwhile).
 pub(crate) fn remove_stale(data_dir: &DataDir) {
     if let Ok(_lock) = InstanceLock::try_acquire(data_dir) {
-        remove_stale_file(data_dir);
-    }
-}
-
-/// Removes `instance.json` unconditionally: for the holder of the lock, to whom any existing
-/// file is stale.
-pub(crate) fn remove_stale_file(data_dir: &DataDir) {
-    match std::fs::remove_file(data_dir.instance_file()) {
-        Ok(()) => tracing::info!("removed a stale instance.json (the instance is gone)"),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => tracing::warn!(%error, "cannot remove the stale instance.json"),
+        InstanceFile::remove_stale(data_dir);
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use roal_core::{InstanceInfo, Timestamp};
+
     use super::*;
 
     fn info() -> InstanceInfo {
@@ -132,39 +50,12 @@ mod tests {
         let lock = InstanceLock::try_acquire(&data).unwrap();
         assert!(is_running(&data));
         let file = InstanceFile::publish(&data, info()).unwrap();
-        assert_eq!(read(&data), Some(info()));
-        let json: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(data.instance_file()).unwrap()).unwrap();
-        assert_eq!(json["startedAt"], "1970-01-01T00:00:00Z");
-        assert_eq!(json["webUi"], false);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(data.instance_file())
-                .unwrap()
-                .permissions()
-                .mode();
-            assert_eq!(mode & 0o777, 0o600);
-        }
         // A running instance's file is never taken for a stale one.
         remove_stale(&data);
-        assert_eq!(read(&data), Some(info()));
+        assert_eq!(InstanceInfo::read(&data), Some(info()));
         drop(file);
-        assert_eq!(read(&data), None);
         drop(lock);
         assert!(!is_running(&data));
-    }
-
-    #[test]
-    fn only_our_own_file_is_removed() {
-        let dir = tempfile::tempdir().unwrap();
-        let data = DataDir::new(dir.path());
-        let ours = InstanceFile::publish(&data, info()).unwrap();
-        // Another instance took over the directory and published its own file.
-        let theirs = InstanceInfo { pid: 43, ..info() };
-        std::fs::write(data.instance_file(), serde_json::to_vec(&theirs).unwrap()).unwrap();
-        drop(ours);
-        assert_eq!(read(&data), Some(theirs));
     }
 
     #[test]

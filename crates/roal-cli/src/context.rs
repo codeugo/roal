@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use anyhow::Context as _;
-use roal_core::DataDir;
+use roal_core::{DataDir, InstanceInfo};
 use roal_server::SecretToken;
 
 use crate::cli::{ColorMode, ConnectArgs, resolve_token};
@@ -83,7 +83,7 @@ impl Ctx {
             }
         }
         // Locked without instance.json: an engine without control endpoint (the desktop app).
-        let Some(info) = instance::read(&self.data_dir) else {
+        let Some(info) = InstanceInfo::read(&self.data_dir) else {
             return Ok(None);
         };
         let invalid = || format!("invalid {}", self.data_dir.instance_file().display());
