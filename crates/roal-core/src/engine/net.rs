@@ -176,12 +176,12 @@ pub(crate) async fn discover_ipv4(
         &mut <rand::rngs::StdRng as rand::SeedableRng>::seed_from_u64(order_seed),
     );
     // A browser-like User-Agent: some services reject unknown clients.
-    let headers = vec![(
-        "User-Agent".to_owned(),
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".to_owned(),
+    let headers = [(
+        "User-Agent",
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
     )];
     for provider in providers {
-        match announcer.fetch(provider.to_owned(), headers.clone()).await {
+        match announcer.fetch(provider, &headers).await {
             Ok(body) => {
                 if let Some(ip) = std::str::from_utf8(&body)
                     .ok()

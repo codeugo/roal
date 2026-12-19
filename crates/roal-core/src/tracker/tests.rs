@@ -629,8 +629,8 @@ async fn fetch_returns_body_of_successful_responses() {
         http_tracker(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\n1.2.3.4".to_vec()).await;
     let body = client(None)
         .fetch(
-            format!("http://127.0.0.1:{port}/ip"),
-            vec![("User-Agent".into(), "x".into())],
+            &format!("http://127.0.0.1:{port}/ip"),
+            &[("User-Agent", "x")],
         )
         .await
         .unwrap();

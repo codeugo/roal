@@ -34,7 +34,7 @@ impl Announcer for Fake {
     fn announce(
         &self,
         request: AnnounceRequest,
-    ) -> BoxFuture<Result<AnnounceResponse, TrackerError>> {
+    ) -> BoxFuture<'_, Result<AnnounceResponse, TrackerError>> {
         let reply = (self.0.script)(&request);
         let delay = (self.0.delay)(&request);
         let landed = Arc::clone(&self.0.landed);
@@ -56,11 +56,11 @@ impl Announcer for Fake {
         })
     }
 
-    fn fetch(
-        &self,
-        _url: String,
-        _headers: Vec<(String, String)>,
-    ) -> BoxFuture<Result<Vec<u8>, TrackerError>> {
+    fn fetch<'a>(
+        &'a self,
+        _url: &'a str,
+        _headers: &'a [(&str, &str)],
+    ) -> BoxFuture<'a, Result<Vec<u8>, TrackerError>> {
         Box::pin(async { Err(TrackerError::Connect("no network in tests".into())) })
     }
 }

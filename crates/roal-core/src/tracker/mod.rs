@@ -131,8 +131,8 @@ impl From<std::io::Error> for TrackerError {
     }
 }
 
-/// A boxed, `'static` future.
-pub(crate) type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+/// A boxed future borrowing for `'a`: callers await it in place, it is never spawned.
+pub(crate) type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Sends announces and plain HTTP requests. Implemented by [`TrackerClient`] and by test fakes.
 pub(crate) trait Announcer: Send + Sync + 'static {
@@ -140,15 +140,15 @@ pub(crate) trait Announcer: Send + Sync + 'static {
     fn announce(
         &self,
         request: AnnounceRequest,
-    ) -> BoxFuture<Result<AnnounceResponse, TrackerError>>;
+    ) -> BoxFuture<'_, Result<AnnounceResponse, TrackerError>>;
 
     /// `GET`s a URL through the same transport (proxy included) and returns the body of a 2xx
     /// response. Used for external IP discovery.
-    fn fetch(
-        &self,
-        url: String,
-        headers: Vec<(String, String)>,
-    ) -> BoxFuture<Result<Vec<u8>, TrackerError>>;
+    fn fetch<'a>(
+        &'a self,
+        url: &'a str,
+        headers: &'a [(&str, &str)],
+    ) -> BoxFuture<'a, Result<Vec<u8>, TrackerError>>;
 }
 
 /// Network settings of a [`TrackerClient`].
@@ -164,13 +164,8 @@ pub(crate) struct TransportSettings {
 }
 
 /// The real tracker client.
-#[derive(Debug, Clone)]
-pub(crate) struct TrackerClient {
-    inner: Arc<Inner>,
-}
-
 #[derive(Debug)]
-struct Inner {
+pub(crate) struct TrackerClient {
     connector: connect::Connector,
     request_timeout: Duration,
     udp: udp::UdpSettings,
@@ -182,66 +177,12 @@ impl TrackerClient {
     pub(crate) fn new(settings: TransportSettings) -> Result<Self, TrackerError> {
         let tls = tls::connector(&settings.extra_roots)?;
         Ok(Self {
-            inner: Arc::new(Inner {
-                connector: connect::Connector::new(settings.proxy, tls, settings.connect_timeout),
-                request_timeout: settings.request_timeout,
-                udp: settings.udp,
-                udp_connections: udp::ConnectionCache::default(),
-                udp_endpoint: settings.udp_endpoint,
-            }),
+            connector: connect::Connector::new(settings.proxy, tls, settings.connect_timeout),
+            request_timeout: settings.request_timeout,
+            udp: settings.udp,
+            udp_connections: udp::ConnectionCache::default(),
+            udp_endpoint: settings.udp_endpoint,
         })
-    }
-}
-
-impl Inner {
-    async fn announce(&self, request: AnnounceRequest) -> Result<AnnounceResponse, TrackerError> {
-        if request.url.scheme() == Scheme::Udp {
-            if self.connector.proxy().is_some() {
-                return Err(TrackerError::UdpThroughProxy);
-            }
-            return udp::announce(
-                &request,
-                self.udp,
-                &self.udp_connections,
-                self.udp_endpoint.as_deref(),
-            )
-            .await;
-        }
-        let query = request.query();
-        let url = request
-            .url
-            .with_target(request.url.target_with_query(&query));
-        let headers: Vec<(&str, &str)> = request.profile.headers().collect();
-        tracing::debug!(tracker = %request.url, event = ?request.event, "announcing");
-        let response = http::get(&self.connector, &url, &headers, self.request_timeout).await?;
-        // Trackers sometimes send a bencoded failure with an error status: prefer the body.
-        match response::parse(&response.body, request.event != AnnounceEvent::Stopped) {
-            Err(TrackerError::InvalidResponse(_)) if !(200..300).contains(&response.status) => {
-                Err(TrackerError::Status(response.status))
-            }
-            other => other,
-        }
-    }
-
-    async fn fetch(
-        &self,
-        url: String,
-        headers: Vec<(String, String)>,
-    ) -> Result<Vec<u8>, TrackerError> {
-        let url = TrackerUrl::parse(&url).map_err(|e| TrackerError::Connect(e.to_string()))?;
-        if !url.is_http() {
-            return Err(TrackerError::Connect("not an HTTP URL".into()));
-        }
-        let headers: Vec<(&str, &str)> = headers
-            .iter()
-            .map(|(n, v)| (n.as_str(), v.as_str()))
-            .collect();
-        let response = http::get(&self.connector, &url, &headers, self.request_timeout).await?;
-        if (200..300).contains(&response.status) {
-            Ok(response.body)
-        } else {
-            Err(TrackerError::Status(response.status))
-        }
     }
 }
 
@@ -249,18 +190,54 @@ impl Announcer for TrackerClient {
     fn announce(
         &self,
         request: AnnounceRequest,
-    ) -> BoxFuture<Result<AnnounceResponse, TrackerError>> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move { inner.announce(request).await })
+    ) -> BoxFuture<'_, Result<AnnounceResponse, TrackerError>> {
+        Box::pin(async move {
+            if request.url.scheme() == Scheme::Udp {
+                if self.connector.proxy().is_some() {
+                    return Err(TrackerError::UdpThroughProxy);
+                }
+                return udp::announce(
+                    &request,
+                    self.udp,
+                    &self.udp_connections,
+                    self.udp_endpoint.as_deref(),
+                )
+                .await;
+            }
+            let query = request.query();
+            let url = request
+                .url
+                .with_target(request.url.target_with_query(&query));
+            let headers: Vec<(&str, &str)> = request.profile.headers().collect();
+            tracing::debug!(tracker = %request.url, event = ?request.event, "announcing");
+            let response = http::get(&self.connector, &url, &headers, self.request_timeout).await?;
+            // Trackers sometimes send a bencoded failure with an error status: prefer the body.
+            match response::parse(&response.body, request.event != AnnounceEvent::Stopped) {
+                Err(TrackerError::InvalidResponse(_)) if !(200..300).contains(&response.status) => {
+                    Err(TrackerError::Status(response.status))
+                }
+                other => other,
+            }
+        })
     }
 
-    fn fetch(
-        &self,
-        url: String,
-        headers: Vec<(String, String)>,
-    ) -> BoxFuture<Result<Vec<u8>, TrackerError>> {
-        let inner = Arc::clone(&self.inner);
-        Box::pin(async move { inner.fetch(url, headers).await })
+    fn fetch<'a>(
+        &'a self,
+        url: &'a str,
+        headers: &'a [(&str, &str)],
+    ) -> BoxFuture<'a, Result<Vec<u8>, TrackerError>> {
+        Box::pin(async move {
+            let url = TrackerUrl::parse(url).map_err(|e| TrackerError::Connect(e.to_string()))?;
+            if !url.is_http() {
+                return Err(TrackerError::Connect("not an HTTP URL".into()));
+            }
+            let response = http::get(&self.connector, &url, headers, self.request_timeout).await?;
+            if (200..300).contains(&response.status) {
+                Ok(response.body)
+            } else {
+                Err(TrackerError::Status(response.status))
+            }
+        })
     }
 }
 
