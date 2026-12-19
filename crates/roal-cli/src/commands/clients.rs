@@ -1,5 +1,6 @@
 //! `roal clients list|show|export`: emulation profiles, bundled and from `<data-dir>/clients`.
 
+use std::fmt;
 use std::path::Path;
 
 use anyhow::Context as _;
@@ -11,12 +12,40 @@ use crate::context::Ctx;
 use crate::error::Failure;
 use crate::output::{self, Align, Cell, Table, style};
 
+/// Where a profile comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Source {
+    /// Built into ROAL.
+    Bundled,
+    /// A file of `<data-dir>/clients`.
+    User,
+}
+
+impl Source {
+    fn of(ctx: &Ctx, name: &str) -> Self {
+        if ctx.data_dir.clients_dir().join(name).is_file() {
+            Self::User
+        } else {
+            Self::Bundled
+        }
+    }
+}
+
+impl fmt::Display for Source {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Bundled => "bundled",
+            Self::User => "user",
+        })
+    }
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ClientEntry {
     name: String,
-    /// `bundled` or `user`.
-    source: &'static str,
+    source: Source,
     /// A user profile that replaces the bundled profile of the same name.
     overrides_bundled: bool,
     /// The profile selected in the configuration.
@@ -27,7 +56,7 @@ struct ClientEntry {
 #[serde(rename_all = "camelCase")]
 struct ClientDetails {
     name: String,
-    source: &'static str,
+    source: Source,
     user_agent: String,
     headers: Vec<(String, String)>,
     query: String,
@@ -50,10 +79,6 @@ fn is_bundled(name: &str) -> bool {
     profile::bundled_profiles().any(|(bundled, _)| bundled == name)
 }
 
-fn is_user(ctx: &Ctx, name: &str) -> bool {
-    ctx.data_dir.clients_dir().join(name).is_file()
-}
-
 fn list(ctx: &Ctx, json: bool) -> anyhow::Result<()> {
     let current = ctx.data_dir.load_config().ok().map(|c| c.client);
     let entries: Vec<ClientEntry> = ctx
@@ -61,10 +86,10 @@ fn list(ctx: &Ctx, json: bool) -> anyhow::Result<()> {
         .available_clients()
         .into_iter()
         .map(|name| {
-            let user = is_user(ctx, &name);
+            let source = Source::of(ctx, &name);
             ClientEntry {
-                source: if user { "user" } else { "bundled" },
-                overrides_bundled: user && is_bundled(&name),
+                source,
+                overrides_bundled: source == Source::User && is_bundled(&name),
                 current: current.as_deref() == Some(name.as_str()),
                 name,
             }
@@ -80,8 +105,12 @@ fn list(ctx: &Ctx, json: bool) -> anyhow::Result<()> {
     ]);
     for entry in &entries {
         let source = match (entry.source, entry.overrides_bundled) {
-            ("user", true) => "user (overrides bundled)",
-            (source, _) => source,
+            (Source::User, true) => "user (overrides bundled)".to_owned(),
+            (source, _) => source.to_string(),
+        };
+        let color = match entry.source {
+            Source::User => style::ACCENT,
+            Source::Bundled => style::DIM,
         };
         table.push(vec![
             if entry.current {
@@ -94,14 +123,7 @@ fn list(ctx: &Ctx, json: bool) -> anyhow::Result<()> {
             } else {
                 Cell::new(entry.name.clone())
             },
-            Cell::styled(
-                source,
-                if entry.source == "user" {
-                    style::ACCENT
-                } else {
-                    style::DIM
-                },
-            ),
+            Cell::styled(source, color),
         ]);
     }
     output::print(&table.render(ctx.out, None))?;
@@ -109,7 +131,7 @@ fn list(ctx: &Ctx, json: bool) -> anyhow::Result<()> {
 }
 
 /// `qbittorrent-5.0.0` → `qbittorrent-5.0.0.client`.
-fn file_name(name: &str) -> String {
+pub(super) fn file_name(name: &str) -> String {
     if name.ends_with(".client") {
         name.to_owned()
     } else {
@@ -130,11 +152,7 @@ fn show(ctx: &Ctx, name: &str, json: bool) -> anyhow::Result<()> {
             other => other.into(),
         })?;
     let details = ClientDetails {
-        source: if is_user(ctx, &name) {
-            "user"
-        } else {
-            "bundled"
-        },
+        source: Source::of(ctx, &name),
         user_agent: profile.user_agent().to_owned(),
         headers: profile
             .headers()

@@ -233,11 +233,7 @@ fn parse_value(key: &str, kind: Kind, raw: &str) -> anyhow::Result<Value> {
                 .ok_or_else(|| invalid("a number, or -1 / none"))?,
         ),
         Kind::Client => {
-            let name = if raw.ends_with(".client") {
-                raw.to_owned()
-            } else {
-                format!("{raw}.client")
-            };
+            let name = super::clients::file_name(raw);
             if !profile::is_valid_client_name(&name) {
                 return Err(invalid("a profile name such as qbittorrent-5.0.0"));
             }
