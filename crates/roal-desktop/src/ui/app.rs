@@ -703,7 +703,7 @@ impl Controller {
         let change = self.model.torrents.set_sort(sort);
         self.window
             .render_list(&change, &self.model, &selection, focus);
-        if let Err(error) = self.settings.update(|s| s.sort = Some(sort.into())) {
+        if let Err(error) = self.settings.update(|s| s.sort = Some(sort)) {
             tracing::warn!(%error, "cannot save the sort order");
         }
         Vec::new()

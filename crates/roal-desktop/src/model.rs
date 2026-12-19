@@ -12,16 +12,16 @@ use std::collections::HashMap;
 
 use roal_core::model::{ClientInfo, Event, NoticeLevel, Snapshot, Torrent, TorrentStats};
 use roal_core::{Config, InfoHash};
+use serde::{Deserialize, Serialize};
 
 use crate::format;
 use crate::i18n::{Lang, strings};
 
-/// The columns of the list, in display order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// The columns of the list (in display order: [`Column::ALL`]). Stored in `desktop.json` by
+/// their lower-case name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub(crate) enum Column {
-    /// Torrent name.
-    #[default]
-    Name,
     /// Seeding / Queued / Stopped / last announce error.
     Status,
     /// Current upload speed.
@@ -30,6 +30,10 @@ pub(crate) enum Column {
     Uploaded,
     /// Seeders / leechers.
     Peers,
+    /// Torrent name; also what an unknown column (of a later version) reads as.
+    #[default]
+    #[serde(other)]
+    Name,
 }
 
 impl Column {
@@ -49,30 +53,14 @@ impl Column {
             .and_then(|i| Self::ALL.get(i).copied())
     }
 
-    /// Stable identifier, stored in `desktop.json`.
-    pub(crate) const fn key(self) -> &'static str {
-        match self {
-            Self::Name => "name",
-            Self::Status => "status",
-            Self::Speed => "speed",
-            Self::Uploaded => "uploaded",
-            Self::Peers => "peers",
-        }
-    }
-
-    /// The column with identifier `key`.
-    pub(crate) fn from_key(key: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|column| column.key() == key)
-    }
-
     /// Numbers are right-aligned.
     pub(crate) const fn is_numeric(self) -> bool {
         matches!(self, Self::Speed | Self::Uploaded | Self::Peers)
     }
 }
 
-/// Sort order of the list.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+/// Sort order of the list (stored in `desktop.json`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub(crate) struct Sort {
     /// Sorted column.
     pub(crate) column: Column,
@@ -818,9 +806,6 @@ mod tests {
         assert_eq!(Column::from_index(4), Some(Column::Peers));
         assert_eq!(Column::from_index(5), None);
         assert_eq!(Column::from_index(-1), None);
-        for column in Column::ALL {
-            assert_eq!(Column::from_key(column.key()), Some(column));
-        }
     }
 
     #[test]

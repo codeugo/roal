@@ -92,13 +92,7 @@ fn start(
         }
     })?;
 
-    let sort = settings
-        .get()
-        .sort
-        .as_ref()
-        .map(crate::settings::StoredSort::to_sort)
-        .unwrap_or_default();
-    let model = Model::new(sort);
+    let model = Model::new(settings.get().sort.unwrap_or_default());
     let window = window::MainWindow::build();
     wx.set_top_window(&window.frame);
 

@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::Lang;
-use crate::model::{Column, Sort};
+use crate::model::Sort;
 
 /// File name of the desktop preferences inside the data directory.
 pub(crate) const FILE_NAME: &str = "desktop.json";
@@ -53,38 +53,6 @@ impl WindowGeometry {
             let bottom = (self.y + 40).min(sy + sh);
             right - left >= 100 && bottom > top
         })
-    }
-}
-
-/// Saved sort order of the list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct StoredSort {
-    /// [`Column::key`].
-    pub(crate) column: String,
-    /// Descending.
-    pub(crate) descending: bool,
-}
-
-impl From<Sort> for StoredSort {
-    fn from(sort: Sort) -> Self {
-        Self {
-            column: sort.column.key().to_owned(),
-            descending: sort.descending,
-        }
-    }
-}
-
-impl StoredSort {
-    /// Back to a [`Sort`]; an unknown column falls back to the name.
-    pub(crate) fn to_sort(&self) -> Sort {
-        match Column::from_key(&self.column) {
-            Some(column) => Sort {
-                column,
-                descending: self.descending,
-            },
-            None => Sort::default(),
-        }
     }
 }
 
@@ -130,7 +98,7 @@ pub(crate) struct StoredSettings {
     pub(crate) window: Option<WindowGeometry>,
     /// List sort order.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) sort: Option<StoredSort>,
+    pub(crate) sort: Option<Sort>,
     /// [`Lang::code`] of the UI language; absent for the system language.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) language: Option<String>,
@@ -208,6 +176,7 @@ fn write_atomically(path: &Path, settings: &StoredSettings) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::Column;
 
     #[test]
     fn missing_file_yields_defaults() {
@@ -232,8 +201,8 @@ mod tests {
                     height: 600,
                     maximized: false,
                 });
-                s.sort = Some(StoredSort {
-                    column: "speed".into(),
+                s.sort = Some(Sort {
+                    column: Column::Speed,
                     descending: true,
                 });
                 s.set_lang(Some(Lang::Ru));
@@ -363,17 +332,28 @@ mod tests {
     }
 
     #[test]
-    fn sorts_round_trip_and_unknown_columns_fall_back() {
-        let sort = Sort {
-            column: Column::Uploaded,
-            descending: true,
-        };
-        assert_eq!(StoredSort::from(sort).to_sort(), sort);
-        let unknown = StoredSort {
-            column: "eta".into(),
-            descending: true,
-        };
-        assert_eq!(unknown.to_sort(), Sort::default());
+    fn stored_sorts_load_and_unknown_columns_fall_back_to_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(FILE_NAME);
+        for (column, expected) in [
+            ("name", Column::Name),
+            ("status", Column::Status),
+            ("speed", Column::Speed),
+            ("uploaded", Column::Uploaded),
+            ("peers", Column::Peers),
+            ("eta", Column::Name),
+        ] {
+            let json = format!(r#"{{"sort": {{"column": "{column}", "descending": true}}}}"#);
+            std::fs::write(&path, json).unwrap();
+            assert_eq!(
+                SettingsStore::load(dir.path()).get().sort,
+                Some(Sort {
+                    column: expected,
+                    descending: true
+                }),
+                "{column}"
+            );
+        }
     }
 
     #[test]
