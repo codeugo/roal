@@ -48,33 +48,12 @@ pub struct EngineOptions {
     pub rng_seed: Option<u64>,
     /// Period of `stats` events while seeding.
     pub stats_interval: Duration,
-    /// Period after which a new random global speed is drawn (JOAL: 20 minutes).
-    pub speed_refresh_interval: Duration,
     /// Lower bound applied to tracker intervals.
     pub min_announce_interval: Duration,
-    /// First retry delay after a failed announce of a torrent without known interval (doubled at
-    /// each further failure). Torrents with a known interval retry after that interval (JOAL).
-    pub retry_base_delay: Duration,
-    /// Failed announces in a row after which a torrent is archived (JOAL: 5).
-    pub max_consecutive_failures: u32,
-    /// Deadline for the `stopped` announces sent when seeding stops.
-    pub stop_timeout: Duration,
-    /// Announces in flight at the same time.
-    pub max_concurrent_announces: usize,
-    /// TCP connect (and TLS / proxy handshake) timeout.
-    pub connect_timeout: Duration,
-    /// Timeout of one HTTP request/response exchange.
-    pub request_timeout: Duration,
     /// First UDP retransmission timeout (BEP 15: 15 s, doubled at each attempt).
     pub udp_timeout: Duration,
-    /// UDP attempts before giving up.
-    pub udp_max_attempts: u32,
     /// Period of full rescans of the torrents directory (in addition to watching).
     pub rescan_interval: Duration,
-    /// How long an invalid `.torrent` must stay unchanged before it is archived.
-    pub invalid_torrent_grace: Duration,
-    /// Capacity of the event channel; slow subscribers miss events beyond it.
-    pub event_capacity: usize,
 }
 
 impl Default for EngineOptions {
@@ -86,22 +65,21 @@ impl Default for EngineOptions {
             watch_filesystem: true,
             rng_seed: None,
             stats_interval: Duration::from_secs(5),
-            speed_refresh_interval: Duration::from_secs(20 * 60),
             min_announce_interval: Duration::from_secs(60),
-            retry_base_delay: Duration::from_secs(5),
-            max_consecutive_failures: 5,
-            stop_timeout: Duration::from_secs(10),
-            max_concurrent_announces: 16,
-            connect_timeout: Duration::from_secs(10),
-            request_timeout: Duration::from_secs(30),
             udp_timeout: Duration::from_secs(15),
-            udp_max_attempts: 3,
             rescan_interval: Duration::from_secs(30),
-            invalid_torrent_grace: Duration::from_secs(2),
-            event_capacity: 1024,
         }
     }
 }
+
+/// Capacity of the event channel; slow subscribers miss events beyond it.
+const EVENT_CAPACITY: usize = 1024;
+/// TCP connect (and TLS / proxy handshake) timeout.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+/// Timeout of one HTTP request/response exchange.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// UDP attempts before giving up.
+const UDP_MAX_ATTEMPTS: u32 = 3;
 
 /// Builds the tracker transport of a session from its proxy and the engine's UDP endpoint.
 pub(crate) type AnnouncerFactory = Arc<
@@ -119,17 +97,16 @@ pub(crate) struct Backend {
 }
 
 fn real_backend(options: &EngineOptions) -> Backend {
-    let (connect_timeout, request_timeout) = (options.connect_timeout, options.request_timeout);
     let udp = UdpSettings {
         base_timeout: options.udp_timeout,
-        max_attempts: options.udp_max_attempts,
+        max_attempts: UDP_MAX_ATTEMPTS,
     };
     Backend {
         announcers: Arc::new(move |proxy, udp_endpoint| {
             let client = TrackerClient::new(TransportSettings {
                 proxy,
-                connect_timeout,
-                request_timeout,
+                connect_timeout: CONNECT_TIMEOUT,
+                request_timeout: REQUEST_TIMEOUT,
                 udp,
                 udp_endpoint,
                 extra_roots: Vec::new(),
@@ -188,7 +165,7 @@ impl Engine {
         options: EngineOptions,
         backend: Backend,
     ) -> Result<EngineHandle> {
-        let (events, _) = broadcast::channel(options.event_capacity.max(16));
+        let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let (commands, receiver) = mpsc::channel(64);
         let torrents_dir: Arc<Path> = Arc::from(data_dir.torrents_dir());
         actor::Actor::spawn(data_dir, options, backend, events.clone(), receiver).await?;
@@ -234,8 +211,8 @@ impl EngineHandle {
         self.request(Command::Start).await?
     }
 
-    /// Stops seeding (no-op when stopped): sends `stopped` announces, bounded by
-    /// [`EngineOptions::stop_timeout`], and returns once they are done.
+    /// Stops seeding (no-op when stopped): sends `stopped` announces, within a 10-second
+    /// deadline, and returns once they are done.
     pub async fn stop(&self) -> Result<()> {
         self.request(Command::Stop).await?
     }

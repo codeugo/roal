@@ -167,7 +167,6 @@ impl Harness {
                 watch_filesystem: false,
                 rng_seed: Some(7),
                 rescan_interval: Duration::from_secs(365 * 24 * 3600),
-                stop_timeout: Duration::from_secs(10),
                 ..EngineOptions::default()
             },
             delay: Box::new(|_| Duration::ZERO),
@@ -1055,7 +1054,7 @@ async fn unanswered_started_is_cancelled_at_half_the_deadline_and_still_stopped(
     settle().await;
     let start = tokio::time::Instant::now();
     h.handle.stop().await.unwrap();
-    // stop_timeout is 10 s: 5 s for the announce in flight, then the `stopped` (it may have
+    // STOP_TIMEOUT is 10 s: 5 s for the announce in flight, then the `stopped` (it may have
     // registered us).
     assert_eq!(start.elapsed().as_secs(), 5);
     assert_eq!(h.tracker.sent(hash), [Started, Stopped]);

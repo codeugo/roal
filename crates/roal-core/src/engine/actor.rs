@@ -35,8 +35,21 @@ use crate::url::{Scheme, TrackerUrl};
 
 /// Longest interval honoured, whatever the tracker says.
 const MAX_ANNOUNCE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+/// First retry delay after a failed announce of a torrent without known interval (doubled at each
+/// further failure). Torrents with a known interval retry after that interval (JOAL).
+const RETRY_BASE_DELAY: Duration = Duration::from_secs(5);
 /// Longest retry delay after failures.
 const MAX_RETRY_DELAY: Duration = Duration::from_secs(60 * 60);
+/// Failed announces in a row after which a torrent is archived (JOAL: 5).
+const MAX_CONSECUTIVE_FAILURES: u32 = 5;
+/// Announces in flight at the same time.
+const MAX_CONCURRENT_ANNOUNCES: usize = 16;
+/// Deadline for the `stopped` announces sent when seeding stops.
+const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+/// Period after which a new random global speed is drawn (JOAL: 20 minutes).
+const SPEED_REFRESH_INTERVAL: Duration = Duration::from_secs(20 * 60);
+/// How long an invalid `.torrent` must stay unchanged before it is archived.
+const INVALID_TORRENT_GRACE: Duration = Duration::from_secs(2);
 /// External address refresh period (JOAL: 90 minutes for `{ip}`; `{ipv6}` follows it too).
 const IP_REFRESH: Duration = Duration::from_secs(90 * 60);
 /// Delay used to coalesce bursts of file system notifications.
@@ -391,7 +404,6 @@ impl Actor {
         commands: mpsc::Receiver<Command>,
     ) -> Result<()> {
         let dir = data_dir.clone();
-        let grace = options.invalid_torrent_grace;
         let (lock, config, state, cache, outcome) =
             tokio::task::spawn_blocking(move || -> Result<_> {
                 // First, so that a second engine touches nothing.
@@ -406,8 +418,11 @@ impl Actor {
                 dir.ensure()?;
                 let config = dir.load_config()?;
                 let state = State::load(&dir.state_file());
-                let (cache, outcome) =
-                    library::scan(&dir.torrents_dir(), ScanCache::default(), grace);
+                let (cache, outcome) = library::scan(
+                    &dir.torrents_dir(),
+                    ScanCache::default(),
+                    INVALID_TORRENT_GRACE,
+                );
                 Ok((lock, config, state, cache, outcome?))
             })
             .await
@@ -699,12 +714,12 @@ impl Actor {
             emulator: Emulator::new(Arc::clone(&profile)),
             profile,
             announcer,
-            semaphore: Arc::new(Semaphore::new(self.options.max_concurrent_announces.max(1))),
+            semaphore: Arc::new(Semaphore::new(MAX_CONCURRENT_ANNOUNCES)),
             global_speed,
             total_uploaded: 0,
             last_accrual: now,
             next_stats: now + self.options.stats_interval,
-            next_speed_refresh: now + self.options.speed_refresh_interval,
+            next_speed_refresh: now + SPEED_REFRESH_INTERVAL,
             next_ip_refresh: None,
             discover_ipv4: false,
             discover_ipv6: false,
@@ -755,9 +770,8 @@ impl Actor {
             return;
         };
         self.last_total_uploaded = session.total_uploaded;
-        let timeout = self.options.stop_timeout;
         // Announces still in flight get half of the deadline, the `stopped` the rest.
-        let wait = timeout / 2;
+        let wait = STOP_TIMEOUT / 2;
         let mut set = JoinSet::new();
         let mut count = 0;
         let wall = Timestamp::now();
@@ -828,7 +842,7 @@ impl Actor {
                     let _ = (&mut lane.done).await;
                 }
             };
-            if tokio::time::timeout(timeout, stopped).await.is_err() {
+            if tokio::time::timeout(STOP_TIMEOUT, stopped).await.is_err() {
                 tracing::warn!("some stopped announces did not complete in time");
                 set.abort_all();
                 for lane in &earlier {
@@ -1221,14 +1235,14 @@ impl Actor {
         let announcer = Arc::clone(&session.announcer);
         let semaphore = Arc::clone(&session.semaphore);
         let internal = self.internal.clone();
-        let wait = self.options.stop_timeout;
         self.lane_ids += 1;
         let id = self.lane_ids;
         let (done, done_rx) = oneshot::channel();
         let task = tokio::spawn(async move {
             // Dropped when the job ends, which releases the next task of the lane.
             let _done = done;
-            job.run(announcer, &internal, wait, Some(semaphore)).await;
+            job.run(announcer, &internal, STOP_TIMEOUT, Some(semaphore))
+                .await;
             let _ = internal.send(Internal::LaneIdle { info_hash, id });
         });
         self.lanes.insert(
@@ -1265,7 +1279,7 @@ impl Actor {
             self.config.max_upload_rate,
         );
         if let Some(session) = self.session.as_mut() {
-            session.next_speed_refresh = now + self.options.speed_refresh_interval;
+            session.next_speed_refresh = now + SPEED_REFRESH_INTERVAL;
         }
         self.accrue(now);
         if let Some(session) = self.session.as_mut() {
@@ -1462,8 +1476,6 @@ impl Actor {
         let keep_zero = self.config.keep_torrent_with_zero_leechers;
         let ratio_target = self.config.ratio_target();
         let min_interval = self.options.min_announce_interval;
-        let base_delay = self.options.retry_base_delay;
-        let max_failures = self.options.max_consecutive_failures.max(1);
         let Some(entry) = self.torrents.get_mut(&meta.info_hash) else {
             return;
         };
@@ -1513,14 +1525,14 @@ impl Actor {
                 if !entry.trackers.is_empty() {
                     entry.s.tracker = (meta.tracker + 1) % entry.trackers.len();
                 }
-                if entry.s.failures >= max_failures {
+                if entry.s.failures >= MAX_CONSECUTIVE_FAILURES {
                     self.remove_logged(meta.info_hash, RemovalReason::TooManyFailures, now);
                     return;
                 }
                 let delay = match entry.s.interval {
                     Some(seconds) => Duration::from_secs(u64::from(seconds))
                         .clamp(min_interval, MAX_ANNOUNCE_INTERVAL.max(min_interval)),
-                    None => base_delay
+                    None => RETRY_BASE_DELAY
                         .saturating_mul(1 << (entry.s.failures - 1).min(16))
                         .min(MAX_RETRY_DELAY),
                 };
@@ -1673,11 +1685,10 @@ impl Actor {
         };
         self.scan.pending = false;
         let dir = self.data_dir.torrents_dir();
-        let grace = self.options.invalid_torrent_grace;
         let internal = self.internal.clone();
         let scan_seq = self.seq;
         tokio::task::spawn_blocking(move || {
-            let (cache, outcome) = library::scan(&dir, cache, grace);
+            let (cache, outcome) = library::scan(&dir, cache, INVALID_TORRENT_GRACE);
             let _ = internal.send(Internal::ScanDone {
                 cache,
                 outcome,
