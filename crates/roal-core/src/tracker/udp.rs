@@ -7,8 +7,7 @@
 
 use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use rand::RngExt;
@@ -46,29 +45,27 @@ pub(crate) struct ConnectionCache {
 
 impl ConnectionCache {
     fn get(&self, addr: SocketAddr, now: Instant) -> Option<u64> {
-        let ids = self.ids.lock().ok()?;
+        let ids = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
         ids.get(&addr)
             .filter(|(_, at)| now.duration_since(*at) < CONNECTION_ID_LIFETIME)
             .map(|(id, _)| *id)
     }
 
     fn put(&self, addr: SocketAddr, id: u64, now: Instant) {
-        if let Ok(mut ids) = self.ids.lock() {
-            ids.retain(|_, (_, at)| now.duration_since(*at) < CONNECTION_ID_LIFETIME);
-            ids.insert(addr, (id, now));
-        }
+        let mut ids = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
+        ids.retain(|_, (_, at)| now.duration_since(*at) < CONNECTION_ID_LIFETIME);
+        ids.insert(addr, (id, now));
     }
 
     fn forget(&self, addr: SocketAddr) {
-        if let Ok(mut ids) = self.ids.lock() {
-            ids.remove(&addr);
-        }
+        let mut ids = self.ids.lock().unwrap_or_else(PoisonError::into_inner);
+        ids.remove(&addr);
     }
 }
 
-/// Exchanges waiting for a reply: transaction id -> (tracker address, registration number,
-/// where to deliver the datagram).
-type Waiters = Mutex<HashMap<u32, (SocketAddr, u64, oneshot::Sender<Vec<u8>>)>>;
+/// Exchanges waiting for a reply: transaction id -> (tracker address, where to deliver the
+/// datagram).
+type Waiters = Mutex<HashMap<u32, (SocketAddr, oneshot::Sender<Vec<u8>>)>>;
 
 /// The UDP sockets bound on the peer port, shared by every UDP tracker exchange of the engine.
 /// Locks are never held across an await.
@@ -77,7 +74,6 @@ pub(crate) struct Endpoint {
     v4: Mutex<Option<Arc<UdpSocket>>>,
     v6: Mutex<Option<Arc<UdpSocket>>>,
     waiters: Arc<Waiters>,
-    registrations: AtomicU64,
     readers: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -105,7 +101,6 @@ impl Endpoint {
             v4: Mutex::new(v4),
             v6: Mutex::new(v6),
             waiters,
-            registrations: AtomicU64::new(0),
             readers: Mutex::new(readers),
         })
     }
@@ -113,7 +108,7 @@ impl Endpoint {
     /// The socket for the family of `addr`, unless closed or never bound.
     fn socket(&self, addr: SocketAddr) -> Option<Arc<UdpSocket>> {
         let slot = if addr.is_ipv4() { &self.v4 } else { &self.v6 };
-        slot.lock().ok()?.clone()
+        slot.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// The local port of the endpoint (the peer port).
@@ -125,18 +120,15 @@ impl Endpoint {
 
     /// Reserves a fresh transaction id for an exchange with `addr`.
     fn register(&self, addr: SocketAddr) -> Registration<'_> {
-        let number = self.registrations.fetch_add(1, Ordering::Relaxed);
         let (sender, reply) = oneshot::channel();
+        let mut waiters = self.waiters.lock().unwrap_or_else(PoisonError::into_inner);
         let mut transaction_id = rand::rng().random::<u32>();
-        if let Ok(mut waiters) = self.waiters.lock() {
-            while waiters.contains_key(&transaction_id) {
-                transaction_id = rand::rng().random();
-            }
-            waiters.insert(transaction_id, (addr, number, sender));
+        while waiters.contains_key(&transaction_id) {
+            transaction_id = rand::rng().random();
         }
+        waiters.insert(transaction_id, (addr, sender));
         Registration {
             transaction_id,
-            number,
             reply,
             waiters: &self.waiters,
         }
@@ -145,53 +137,50 @@ impl Endpoint {
     /// Stops receiving and releases the sockets; exchanges still waiting fail.
     pub(crate) async fn close(&self) {
         for slot in [&self.v4, &self.v6] {
-            if let Ok(mut socket) = slot.lock() {
-                socket.take();
-            }
+            slot.lock().unwrap_or_else(PoisonError::into_inner).take();
         }
-        let readers = self
-            .readers
-            .lock()
-            .map(|mut readers| std::mem::take(&mut *readers))
-            .unwrap_or_default();
+        let readers =
+            std::mem::take(&mut *self.readers.lock().unwrap_or_else(PoisonError::into_inner));
         for reader in readers {
             reader.abort();
             // Completes once the task (and its socket) is dropped.
             let _ = reader.await;
         }
-        if let Ok(mut waiters) = self.waiters.lock() {
-            waiters.clear();
-        }
+        self.waiters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 }
 
 impl Drop for Endpoint {
     fn drop(&mut self) {
-        if let Ok(readers) = self.readers.get_mut() {
-            for reader in readers.iter() {
-                reader.abort();
-            }
+        let readers = self
+            .readers
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        for reader in readers.iter() {
+            reader.abort();
         }
     }
 }
 
 /// A transaction id reserved on an [`Endpoint`], released when dropped.
+///
+/// Once the reply is delivered, another exchange may draw the same id before this one is
+/// dropped, and lose its registration here: a 2^-32 chance that costs a retransmission.
 struct Registration<'a> {
     transaction_id: u32,
-    number: u64,
     reply: oneshot::Receiver<Vec<u8>>,
     waiters: &'a Waiters,
 }
 
 impl Drop for Registration<'_> {
     fn drop(&mut self) {
-        if let Ok(mut waiters) = self.waiters.lock()
-            && waiters
-                .get(&self.transaction_id)
-                .is_some_and(|(_, number, _)| *number == self.number)
-        {
-            waiters.remove(&self.transaction_id);
-        }
+        self.waiters
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.transaction_id);
     }
 }
 
@@ -206,15 +195,16 @@ async fn read_loop(socket: Arc<UdpSocket>, waiters: Arc<Waiters>) {
                     continue;
                 }
                 let transaction_id = read_u32(&buf, 4);
-                let waiter = waiters.lock().ok().and_then(|mut waiters| {
-                    let (expected, ..) = waiters.get(&transaction_id)?;
-                    if same_endpoint(*expected, from) {
-                        waiters.remove(&transaction_id)
-                    } else {
-                        None
+                let waiter = {
+                    let mut waiters = waiters.lock().unwrap_or_else(PoisonError::into_inner);
+                    match waiters.get(&transaction_id) {
+                        Some((expected, _)) if same_endpoint(*expected, from) => {
+                            waiters.remove(&transaction_id)
+                        }
+                        _ => None,
                     }
-                });
-                if let Some((.., sender)) = waiter {
+                };
+                if let Some((_, sender)) = waiter {
                     let _ = sender.send(buf[..len].to_vec());
                 } else {
                     tracing::trace!(%from, len, "ignoring an unexpected UDP datagram");
