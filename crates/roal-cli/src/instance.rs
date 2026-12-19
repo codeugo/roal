@@ -6,8 +6,7 @@
 //! when the process dies, so a stale `instance.json` left by a crash is recognised as such
 //! (nobody holds the lock) and replaced or ignored.
 
-use std::fs::OpenOptions;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
@@ -48,26 +47,8 @@ impl InstanceFile {
         let path = data_dir.instance_file();
         let mut json = serde_json::to_vec_pretty(&info)?;
         json.push(b'\n');
-        let tmp = path.with_file_name(".instance.json.tmp");
-        let _ = std::fs::remove_file(&tmp);
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt as _;
-            options.mode(0o600);
-        }
-        let mut file = options
-            .open(&tmp)
-            .with_context(|| format!("cannot create {}", tmp.display()))?;
-        file.write_all(&json)
-            .and_then(|()| file.sync_all())
-            .with_context(|| format!("cannot write {}", tmp.display()))?;
-        drop(file);
-        std::fs::rename(&tmp, &path).with_context(|| {
-            let _ = std::fs::remove_file(&tmp);
-            format!("cannot write {}", path.display())
-        })?;
+        roal_core::files::write_private_atomically(&path, &json)
+            .with_context(|| format!("cannot write {}", path.display()))?;
         Ok(Self { path, info })
     }
 }
