@@ -2,6 +2,7 @@
 
 use std::fmt;
 
+use hyper::StatusCode;
 use roal_core::ErrorCode;
 use roal_core::text::Escaped;
 
@@ -82,9 +83,11 @@ pub(crate) fn kind_of(error: &anyhow::Error) -> Kind {
             return match client {
                 ClientError::Unreachable { .. } => Kind::NotRunning,
                 ClientError::InvalidUrl { .. } => Kind::Usage,
-                ClientError::Api { code, .. } => match code.as_str() {
-                    "invalid_config" | "invalid_torrent" | "not_found" | "conflict"
-                    | "payload_too_large" => Kind::Usage,
+                ClientError::Api { status, .. } => match *status {
+                    StatusCode::BAD_REQUEST
+                    | StatusCode::NOT_FOUND
+                    | StatusCode::CONFLICT
+                    | StatusCode::PAYLOAD_TOO_LARGE => Kind::Usage,
                     _ => Kind::Failure,
                 },
                 ClientError::Protocol(_) => Kind::Failure,
@@ -129,14 +132,16 @@ pub(crate) fn report(error: &anyhow::Error, painter: Painter) {
             hint = failure.hint.as_deref();
             break;
         }
-        if let Some(ClientError::Api { code, .. }) = cause.downcast_ref::<ClientError>() {
-            if code == "unauthorized" {
-                hint = Some("check the token (--token, --token-file or ROAL_TOKEN)");
-            } else if code == "too_many_requests" {
-                hint = Some(
+        if let Some(ClientError::Api { status, .. }) = cause.downcast_ref::<ClientError>() {
+            hint = match *status {
+                StatusCode::UNAUTHORIZED => {
+                    Some("check the token (--token, --token-file or ROAL_TOKEN)")
+                }
+                StatusCode::TOO_MANY_REQUESTS => Some(
                     "too many wrong tokens were sent from this address; check the token and retry in a minute",
-                );
-            }
+                ),
+                _ => None,
+            };
             break;
         }
     }
@@ -161,6 +166,18 @@ mod tests {
             source: std::io::Error::other("refused"),
         });
         assert_eq!(kind_of(&unreachable).exit_code(), 3);
+        let api = |status| {
+            anyhow::Error::new(ClientError::Api {
+                status,
+                message: "m".into(),
+            })
+        };
+        assert_eq!(kind_of(&api(StatusCode::CONFLICT)), Kind::Usage);
+        assert_eq!(kind_of(&api(StatusCode::UNAUTHORIZED)), Kind::Failure);
+        assert_eq!(
+            kind_of(&api(StatusCode::SERVICE_UNAVAILABLE)),
+            Kind::Failure
+        );
         assert_eq!(kind_of(&anyhow::anyhow!("boom")).exit_code(), 1);
         assert_eq!(Kind::AlreadyRunning.exit_code(), 4);
     }

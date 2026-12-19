@@ -45,11 +45,7 @@ pub(crate) enum ClientError {
     },
     /// The server answered with an error envelope (or an unexpected status).
     #[error("{message}")]
-    Api {
-        status: StatusCode,
-        code: String,
-        message: String,
-    },
+    Api { status: StatusCode, message: String },
     /// The server's answer could not be understood.
     #[error("unexpected response from the server: {0}")]
     Protocol(String),
@@ -269,29 +265,16 @@ impl ApiClient {
         }
         #[derive(serde::Deserialize)]
         struct Inner {
-            code: String,
             message: String,
         }
         if status.is_success() {
             return Ok(());
         }
-        Err(match serde_json::from_slice::<Envelope>(body) {
-            Ok(Envelope { error }) => ClientError::Api {
-                status,
-                code: error.code,
-                message: error.message,
-            },
-            Err(_) => ClientError::Api {
-                status,
-                code: if status == StatusCode::NOT_FOUND {
-                    "not_found"
-                } else {
-                    "internal"
-                }
-                .to_owned(),
-                message: format!("the server answered {status}"),
-            },
-        })
+        let message = match serde_json::from_slice::<Envelope>(body) {
+            Ok(Envelope { error }) => error.message,
+            Err(_) => format!("the server answered {status}"),
+        };
+        Err(ClientError::Api { status, message })
     }
 
     async fn call<T: DeserializeOwned>(
