@@ -214,14 +214,6 @@ impl ClientProfile {
         self.numwant_on_stop
     }
 
-    /// Whether the query reports an IPv4 (`{ip}`) or IPv6 (`{ipv6}`) address.
-    pub fn uses_ip_placeholders(&self) -> (bool, bool) {
-        (
-            self.query.uses(Placeholder::Ip),
-            self.query.uses(Placeholder::Ipv6),
-        )
-    }
-
     pub(crate) fn numwant_for(&self, event: crate::model::AnnounceEvent) -> u32 {
         if event == crate::model::AnnounceEvent::Stopped {
             self.numwant_on_stop
@@ -531,7 +523,7 @@ impl RawHeader {
                 value[start..=start + end].to_owned(),
             ));
         }
-        if value.bytes().any(|b| (b < 0x20 && b != b'\t') || b == 0x7f) {
+        if value.bytes().any(|b| b.is_ascii_control() && b != b'\t') {
             return Err(ProfileError::Invalid(format!(
                 "invalid value for header {}",
                 self.name
@@ -712,7 +704,8 @@ mod tests {
         assert_eq!(profile.numwant_on_stop(), 0);
         assert_eq!(profile.numwant_for(AnnounceEvent::Stopped), 0);
         assert_eq!(profile.numwant_for(AnnounceEvent::Started), 100);
-        assert_eq!(profile.uses_ip_placeholders(), (false, false));
+        assert!(!profile.query.uses(Placeholder::Ip));
+        assert!(!profile.query.uses(Placeholder::Ipv6));
     }
 
     fn mutate(from: &str, to: &str) -> Result<ClientProfile, ProfileError> {

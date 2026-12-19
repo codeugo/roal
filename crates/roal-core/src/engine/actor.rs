@@ -25,7 +25,7 @@ use crate::model::{
     ANNOUNCE_LOG_LEN, AnnounceEvent, AnnounceOutcome, AnnounceRecord, ClientInfo, Event,
     LastAnnounce, NoticeLevel, RemovalReason, Snapshot, Torrent, TorrentStats,
 };
-use crate::profile::{ClientProfile, Emulator, HeaderEnvironment};
+use crate::profile::{ClientProfile, Emulator, HeaderEnvironment, Placeholder};
 use crate::state::State;
 use crate::text::Escaped;
 use crate::tracker::udp::Endpoint;
@@ -734,10 +734,9 @@ impl Actor {
             ipv4: None,
             ipv6: None,
         };
-        let (uses_ipv4, uses_ipv6) = session.profile.uses_ip_placeholders();
         if self.options.ip_discovery {
-            session.discover_ipv4 = uses_ipv4;
-            session.discover_ipv6 = uses_ipv6 && !proxied;
+            session.discover_ipv4 = session.profile.query.uses(Placeholder::Ip);
+            session.discover_ipv6 = session.profile.query.uses(Placeholder::Ipv6) && !proxied;
             if session.discover_ipv6 {
                 // A local route lookup: cheap, and needed by the very first announces.
                 session.ipv6 = (self.local_ipv6)();
