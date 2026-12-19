@@ -1246,25 +1246,20 @@ impl Actor {
         let Some(session) = &self.session else {
             return;
         };
-        let active: Vec<InfoHash> = self
+        let weights: Vec<f64> = self
             .torrents
-            .iter()
-            .filter(|(_, e)| e.s.active)
-            .map(|(h, _)| *h)
-            .collect();
-        let weights: Vec<f64> = active
-            .iter()
-            .filter_map(|h| self.torrents.get(h))
+            .values()
+            .filter(|e| e.s.active)
             .map(|e| match (e.s.seeders, e.s.leechers) {
                 (Some(s), Some(l)) => bandwidth::weight(s, l),
                 _ => 0.0,
             })
             .collect();
         let speeds = bandwidth::distribute(session.global_speed, &weights);
-        for (hash, speed) in active.iter().zip(speeds) {
-            if let Some(entry) = self.torrents.get_mut(hash) {
-                entry.s.speed = speed;
-            }
+        // Same map, same filter: the same torrents in the same order.
+        let active = self.torrents.values_mut().filter(|e| e.s.active);
+        for (entry, speed) in active.zip(speeds) {
+            entry.s.speed = speed;
         }
         self.emit_stats();
     }
