@@ -369,10 +369,7 @@ fn update_dot_images(frame: &Frame, list: ListCtrl, current_side: &Cell<i32>) {
     current_side.set(side);
     let images = ImageList::new(side, side, false, 2);
     for dot in DOTS {
-        let bitmap = u32::try_from(side)
-            .ok()
-            .and_then(|side| icons::status_dot(dot, side));
-        if let Some(bitmap) = bitmap {
+        if let Some(bitmap) = icons::status_dot(dot, side) {
             images.add_bitmap(&bitmap);
         }
     }
