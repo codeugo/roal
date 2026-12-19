@@ -23,6 +23,15 @@ use crate::config::{AllowedHost, ServerConfig, split_authority};
 use crate::error::ServerError;
 use crate::router;
 
+/// Maximum number of simultaneous HTTP connections (further clients wait in the backlog). A
+/// WebSocket counts as a connection until it has authenticated.
+const MAX_CONNECTIONS: usize = 256;
+/// Deadline for a client to send the request headers (also how long an idle keep-alive connection
+/// is kept).
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long [`Server::shutdown`] waits for in-flight requests and WebSocket sessions to finish.
+const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+
 /// The HTTP server, running in background tasks. Dropping it stops it without waiting for the
 /// connections to close: [`Server::shutdown`] waits for them.
 #[derive(Debug)]
@@ -31,7 +40,6 @@ pub struct Server {
     shutdown: watch::Sender<bool>,
     task: JoinHandle<()>,
     drain: mpsc::Receiver<()>,
-    grace: Duration,
 }
 
 impl Server {
@@ -66,9 +74,8 @@ impl Server {
                 hosts: HostPolicy::new(config.bind, &config.allowed_hosts),
                 auth,
             }),
-            connections: Arc::new(Semaphore::new(config.max_connections.max(1))),
-            per_client: Arc::new(PerClient::new(config.max_connections_per_ip.max(1))),
-            header_read_timeout: config.header_read_timeout,
+            connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
+            per_client: Arc::new(PerClient::new(config.max_connections_per_ip)),
             shutdown: shutdown_rx,
             drain: drain_tx,
         };
@@ -79,7 +86,6 @@ impl Server {
             shutdown: shutdown_tx,
             task,
             drain: drain_rx,
-            grace: config.shutdown_grace,
         })
     }
 
@@ -104,7 +110,7 @@ impl Server {
     }
 
     /// Stops accepting connections, lets in-flight requests finish, closes WebSocket sessions
-    /// (code 1001) and waits for all of it, at most for the configured grace period.
+    /// (code 1001) and waits for all of it, at most for five seconds.
     pub async fn shutdown(mut self) {
         self.shutdown.send_replace(true);
         if let Err(error) = self.task.await {
@@ -112,7 +118,7 @@ impl Server {
         }
         // Every connection task and WebSocket session holds a sender: `recv` returns `None`
         // once they are all gone.
-        if tokio::time::timeout(self.grace, self.drain.recv())
+        if tokio::time::timeout(SHUTDOWN_GRACE, self.drain.recv())
             .await
             .is_err()
         {
@@ -134,7 +140,6 @@ struct Acceptor {
     routing: Arc<Routing>,
     connections: Arc<Semaphore>,
     per_client: Arc<PerClient>,
-    header_read_timeout: Duration,
     shutdown: watch::Receiver<bool>,
     drain: mpsc::Sender<()>,
 }
@@ -244,7 +249,7 @@ impl Acceptor {
     async fn run(mut self) {
         let mut http = hyper::server::conn::http1::Builder::new();
         http.timer(TokioTimer::new())
-            .header_read_timeout(self.header_read_timeout)
+            .header_read_timeout(HEADER_READ_TIMEOUT)
             .max_headers(64);
         loop {
             let permit = tokio::select! {

@@ -24,6 +24,11 @@ use crate::config::ServerConfig;
 use crate::error::ApiError;
 use crate::{ui, ws};
 
+/// Largest accepted body of a request other than `POST /torrents`, in bytes.
+const MAX_BODY_BYTES: usize = 64 * 1024;
+/// Deadline for handling one API request.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// State shared by every handler (cheap to clone).
 #[derive(Clone)]
 pub(crate) struct AppState(Arc<Shared>);
@@ -77,7 +82,6 @@ pub(crate) fn build(
         upload_limit: config.max_upload_bytes,
     }));
     let upload_limit = config.max_upload_bytes;
-    let body_limit = config.max_body_bytes;
 
     let api = Router::new()
         .route("/state", get(get_state))
@@ -101,13 +105,10 @@ pub(crate) fn build(
         ))
         .route("/health", get(health))
         .fallback(api_not_found)
-        .layer(middleware::from_fn_with_state(
-            config.request_timeout,
-            api_layer,
-        ))
+        .layer(middleware::from_fn(api_layer))
         // The event stream is authenticated in-band and long-lived: no timeout layer.
         .route("/events", get(ws::events))
-        .layer(DefaultBodyLimit::max(body_limit));
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
 
     let serve_ui = config.serve_ui;
     let headers = Arc::new(SecurityHeaders::new(config.allow_iframe));
@@ -134,8 +135,8 @@ pub(crate) fn build(
 // ---------------------------------------------------------------------------------------------
 
 /// API responses: request deadline, never cached.
-async fn api_layer(State(timeout): State<Duration>, request: Request, next: Next) -> Response {
-    let mut response = match tokio::time::timeout(timeout, next.run(request)).await {
+async fn api_layer(request: Request, next: Next) -> Response {
+    let mut response = match tokio::time::timeout(REQUEST_TIMEOUT, next.run(request)).await {
         Ok(response) => response,
         Err(_) => ApiError::new(
             StatusCode::SERVICE_UNAVAILABLE,

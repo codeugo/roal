@@ -4,7 +4,6 @@ use std::fmt;
 use std::net::SocketAddr;
 use std::str::FromStr;
 use std::sync::Arc;
-use std::time::Duration;
 
 /// Configuration of a [`Server`](crate::Server).
 ///
@@ -25,16 +24,6 @@ pub struct ServerConfig {
     pub allow_iframe: bool,
     /// Largest accepted `POST /torrents` body, in bytes (413 `payload_too_large` beyond).
     pub max_upload_bytes: usize,
-    /// Largest accepted body of any other request, in bytes.
-    pub max_body_bytes: usize,
-    /// Deadline for handling one API request.
-    pub request_timeout: Duration,
-    /// Deadline for a client to send the request headers (also how long an idle keep-alive
-    /// connection is kept).
-    pub header_read_timeout: Duration,
-    /// Maximum number of simultaneous HTTP connections (further clients wait in the backlog).
-    /// A WebSocket counts as a connection until it has authenticated.
-    pub max_connections: usize,
     /// Maximum number of simultaneous connections from one client (IPv4 address or IPv6 /64);
     /// further ones are closed at once. Behind a reverse proxy every client shares the proxy's
     /// address, so keep it well above what one browser opens (about ten).
@@ -50,9 +39,6 @@ pub struct ServerConfig {
     /// Empty (the default): only those names when [`ServerConfig::bind`] is a loopback address,
     /// any host otherwise.
     pub allowed_hosts: Vec<AllowedHost>,
-    /// How long [`Server::shutdown`](crate::Server::shutdown) waits for in-flight
-    /// requests and WebSocket sessions to finish.
-    pub shutdown_grace: Duration,
 }
 
 impl ServerConfig {
@@ -64,14 +50,9 @@ impl ServerConfig {
             serve_ui: true,
             allow_iframe: false,
             max_upload_bytes: 10 * 1024 * 1024,
-            max_body_bytes: 64 * 1024,
-            request_timeout: Duration::from_secs(60),
-            header_read_timeout: Duration::from_secs(10),
-            max_connections: 256,
             max_connections_per_ip: 64,
             max_event_streams: 64,
             allowed_hosts: Vec::new(),
-            shutdown_grace: Duration::from_secs(5),
         }
     }
 }
