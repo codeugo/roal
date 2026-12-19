@@ -214,8 +214,11 @@ pub(crate) struct ConnectArgs {
     pub(crate) url: Option<String>,
 
     /// API token of the instance given by --url
+    ///
+    /// Checked only with --url: a `ROAL_TOKEN` meant for something else must not break the
+    /// commands that work on the local data directory.
     #[arg(long, env = "ROAL_TOKEN", hide_env_values = true, value_name = "TOKEN")]
-    pub(crate) token: Option<SecretToken>,
+    pub(crate) token: Option<String>,
 
     /// Read the token of the instance given by --url from this file; excludes --token and
     /// `ROAL_TOKEN`
@@ -487,7 +490,9 @@ mod tests {
         assert!(
             Cli::try_parse_from(["roal", "status", "--token", "x", "--token-file", "f"]).is_err()
         );
-        // A token that cannot travel in an HTTP header is refused up front.
-        assert!(Cli::try_parse_from(["roal", "status", "--token", "a\rb"]).is_err());
+        // A token that cannot travel in an HTTP header is refused up front by a server; a
+        // management command checks it only when it reaches an instance with it (--url).
+        assert!(Cli::try_parse_from(["roal", "serve", "--token", "a\rb"]).is_err());
+        assert!(Cli::try_parse_from(["roal", "status", "--token", "a\rb"]).is_ok());
     }
 }

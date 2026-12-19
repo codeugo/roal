@@ -50,8 +50,16 @@ impl Ctx {
         connect: &ConnectArgs,
     ) -> anyhow::Result<Option<ApiClient>> {
         if let Some(url) = &connect.url {
-            let token = resolve_token(connect.token.as_ref(), connect.token_file.as_deref())?
-                .ok_or_else(|| {
+            let token = connect
+                .token
+                .as_deref()
+                .map(SecretToken::new)
+                .transpose()
+                .map_err(|error| {
+                    Failure::usage(format!("invalid --token or ROAL_TOKEN: {error}"))
+                })?;
+            let token =
+                resolve_token(token.as_ref(), connect.token_file.as_deref())?.ok_or_else(|| {
                     Failure::usage("--url needs the instance's token")
                         .hint("pass --token-file <PATH> or --token <TOKEN>, or set ROAL_TOKEN")
                 })?;
