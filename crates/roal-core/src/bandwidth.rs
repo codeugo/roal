@@ -30,12 +30,12 @@ pub(crate) fn weight(seeders: u32, leechers: u32) -> f64 {
 
 /// A random global speed, uniform in `[min, max)` kB/s (`max` when both are equal), in bytes/s.
 pub(crate) fn random_global_speed(rng: &mut impl Rng, min_kb: u64, max_kb: u64) -> BytesPerSecond {
-    let min = min_kb.saturating_mul(1000);
-    let max = max_kb.saturating_mul(1000);
+    let min = BytesPerSecond::from_kilobytes(min_kb);
+    let max = BytesPerSecond::from_kilobytes(max_kb);
     if min >= max {
-        BytesPerSecond(max)
+        max
     } else {
-        BytesPerSecond(rng.random_range(min..max))
+        BytesPerSecond(rng.random_range(min.get()..max.get()))
     }
 }
 
