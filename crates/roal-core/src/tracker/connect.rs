@@ -65,10 +65,9 @@ impl Connector {
 
     /// Connects to the host of an `http`/`https` URL.
     pub(crate) async fn connect(&self, url: &TrackerUrl) -> Result<Connection, TrackerError> {
-        let https = url.scheme() == Scheme::Https;
         let Some(proxy) = &self.proxy else {
             let io = self.tcp(url.host(), url.port()).await?;
-            return self.finish(url, io, https).await;
+            return self.finish(url, io).await;
         };
         let proxy_io = self.tcp(&proxy.host, proxy.port).await?;
         match proxy.kind {
@@ -76,7 +75,7 @@ impl Connector {
                 let mut io = proxy_io;
                 self.timed(socks5_handshake(&mut io, proxy, url.host(), url.port()))
                     .await?;
-                self.finish(url, io, https).await
+                self.finish(url, io).await
             }
             ProxyKind::Http | ProxyKind::Https => {
                 let mut io = if proxy.kind == ProxyKind::Https {
@@ -91,10 +90,10 @@ impl Connector {
                     .credentials
                     .as_ref()
                     .map(|(user, pass)| basic_auth(user, pass));
-                if https {
+                if url.scheme() == Scheme::Https {
                     self.timed(http_connect(&mut io, url, authorization.as_deref()))
                         .await?;
-                    self.finish(url, io, true).await
+                    self.finish(url, io).await
                 } else {
                     Ok(Connection {
                         io,
@@ -106,13 +105,9 @@ impl Connector {
         }
     }
 
-    async fn finish(
-        &self,
-        url: &TrackerUrl,
-        io: BoxIo,
-        https: bool,
-    ) -> Result<Connection, TrackerError> {
-        let io = if https {
+    /// Wraps `io` in TLS for an `https` URL.
+    async fn finish(&self, url: &TrackerUrl, io: BoxIo) -> Result<Connection, TrackerError> {
+        let io = if url.scheme() == Scheme::Https {
             Box::new(
                 self.timed(tls::handshake(&self.tls, url.host(), io))
                     .await?,
@@ -136,8 +131,11 @@ impl Connector {
                     .map_err(|e| TrackerError::Connect(format!("{host}:{port}: {e}")))
             })
             .await?;
-        // Small request/response exchanges: disable Nagle like real clients do.
-        let _ = stream.set_nodelay(true);
+        // Small request/response exchanges: disable Nagle like real clients do. Only latency is
+        // at stake, so a failure does not fail the announce.
+        if let Err(error) = stream.set_nodelay(true) {
+            tracing::debug!(%error, "cannot disable Nagle's algorithm");
+        }
         Ok(Box::new(stream))
     }
 
