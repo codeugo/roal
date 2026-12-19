@@ -262,8 +262,11 @@ impl EngineHandle {
                 reply,
             })
             .await?;
-        if matches!(result, Err(Error::Conflict(_))) {
-            let _ = tokio::fs::remove_file(&path).await;
+        // Added meanwhile by someone else: our copy is a duplicate.
+        if matches!(result, Err(Error::Conflict(_)))
+            && let Err(error) = tokio::fs::remove_file(&path).await
+        {
+            tracing::warn!(%error, path = %path.display(), "cannot remove a duplicate torrent");
         }
         result
     }
