@@ -219,8 +219,8 @@ struct SeedState {
     leechers: Option<u32>,
     interval: Option<u32>,
     last_announce: Option<LastAnnounce>,
+    /// When the next announce is due; `None` while one is in flight (or when inactive).
     next_announce: Option<Instant>,
-    in_flight: bool,
     failures: u32,
     /// Index into `Entry::trackers` of the tracker in use.
     tracker: usize,
@@ -800,7 +800,6 @@ impl Actor {
             entry.s.active = false;
             entry.s.speed = BytesPerSecond::ZERO;
             entry.s.next_announce = None;
-            entry.s.in_flight = false;
             updated.push(entry.dto(now, wall));
             if job.is_empty() {
                 if let Some(previous) = job.previous {
@@ -1214,7 +1213,6 @@ impl Actor {
         entry.s.active = false;
         entry.s.speed = BytesPerSecond::ZERO;
         entry.s.next_announce = None;
-        entry.s.in_flight = false;
         let torrent = entry.dto(now, Timestamp::now());
         self.emit(Event::TorrentUpdated { torrent });
         self.spawn_stop_job(hash, job);
@@ -1369,7 +1367,6 @@ impl Actor {
             ipv4: session.ipv4,
             ipv6: session.ipv6,
         };
-        entry.s.in_flight = true;
         entry.s.next_announce = None;
         let meta = AnnounceMeta {
             generation: session.generation,
@@ -1482,7 +1479,6 @@ impl Actor {
         if !entry.s.active || entry.s.activation != meta.activation {
             return;
         }
-        entry.s.in_flight = false;
         entry.s.last_announce = Some(last);
         match result {
             Ok(response) => {
@@ -1560,11 +1556,7 @@ impl Actor {
             consider(Some(session.next_stats));
             consider(Some(session.next_speed_refresh));
             consider(session.next_ip_refresh);
-            for entry in self
-                .torrents
-                .values()
-                .filter(|e| e.s.active && !e.s.in_flight)
-            {
+            for entry in self.torrents.values().filter(|e| e.s.active) {
                 consider(entry.s.next_announce);
             }
         }
@@ -1585,9 +1577,7 @@ impl Actor {
             let due: Vec<InfoHash> = self
                 .torrents
                 .iter()
-                .filter(|(_, e)| {
-                    e.s.active && !e.s.in_flight && e.s.next_announce.is_some_and(|at| at <= now)
-                })
+                .filter(|(_, e)| e.s.active && e.s.next_announce.is_some_and(|at| at <= now))
                 .map(|(h, _)| *h)
                 .collect();
             let stats_due = session.next_stats <= now;
