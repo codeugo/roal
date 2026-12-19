@@ -26,7 +26,7 @@ impl InfoHash {
 
 impl fmt::Display for InfoHash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write_hex(f, &self.0)
+        self.0.iter().try_for_each(|b| write!(f, "{b:02x}"))
     }
 }
 
@@ -260,18 +260,6 @@ impl<'de> Deserialize<'de> for Timestamp {
         Self::parse_rfc3339(&text)
             .ok_or_else(|| serde::de::Error::custom("expected an RFC 3339 timestamp"))
     }
-}
-
-fn write_hex(f: &mut fmt::Formatter<'_>, bytes: &[u8]) -> fmt::Result {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut buf = [0_u8; 40];
-    for (i, &b) in bytes.iter().take(20).enumerate() {
-        buf[2 * i] = HEX[usize::from(b >> 4)];
-        buf[2 * i + 1] = HEX[usize::from(b & 0x0f)];
-    }
-    let len = bytes.len().min(20) * 2;
-    // Only ASCII hex digits were written above.
-    f.write_str(std::str::from_utf8(&buf[..len]).map_err(|_| fmt::Error)?)
 }
 
 const fn hex_value(c: u8) -> Option<u8> {
