@@ -139,21 +139,14 @@ pub struct Timestamp {
 }
 
 impl Timestamp {
-    /// The current wall-clock time.
+    /// The current wall-clock time, truncated to whole seconds (a clock set before 1970 reads as
+    /// 1970).
     pub fn now() -> Self {
-        Self::from_system_time(SystemTime::now())
-    }
-
-    /// Converts a [`SystemTime`], truncating to whole seconds.
-    pub fn from_system_time(time: SystemTime) -> Self {
-        let unix_seconds = match time.duration_since(UNIX_EPOCH) {
-            Ok(after) => i64::try_from(after.as_secs()).unwrap_or(i64::MAX),
-            Err(before) => {
-                let secs =
-                    before.duration().as_secs() + u64::from(before.duration().subsec_nanos() > 0);
-                i64::try_from(secs).map_or(i64::MIN, |s| -s)
-            }
-        };
+        let unix_seconds = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| {
+                i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+            });
         Self { unix_seconds }
     }
 
