@@ -1,7 +1,6 @@
 //! `.torrent` (metainfo) parsing: info hash, name, total size and tracker tiers.
 
 use std::collections::HashSet;
-use std::path::Path;
 
 use sha1::{Digest, Sha1};
 
@@ -23,9 +22,6 @@ pub struct Metainfo {
     info_hash: InfoHash,
     name: String,
     size: u64,
-    piece_length: u64,
-    piece_count: u64,
-    private: bool,
     trackers: Vec<Vec<String>>,
 }
 
@@ -86,32 +82,14 @@ impl Metainfo {
         {
             return Err(MetainfoError::InconsistentSize);
         }
-        let private = info.get(b"private").and_then(Value::as_integer) == Some(1);
         let digest: [u8; 20] = Sha1::digest(info.raw()).into();
 
         Ok(Self {
             info_hash: InfoHash::new(digest),
             name,
             size,
-            piece_length,
-            piece_count,
-            private,
             trackers: trackers(root),
         })
-    }
-
-    /// Reads and parses a `.torrent` file from disk.
-    pub fn from_file(path: impl AsRef<Path>) -> crate::Result<Self> {
-        let path = path.as_ref();
-        let len = std::fs::metadata(path)
-            .map_err(|e| crate::Error::io(format!("cannot read {}", path.display()), e))?
-            .len();
-        if len > MAX_TORRENT_FILE_SIZE as u64 {
-            return Err(MetainfoError::TooLarge.into());
-        }
-        let bytes = std::fs::read(path)
-            .map_err(|e| crate::Error::io(format!("cannot read {}", path.display()), e))?;
-        Ok(Self::from_bytes(&bytes)?)
     }
 
     /// The v1 info hash (SHA-1 of the raw `info` dictionary).
@@ -127,21 +105,6 @@ impl Metainfo {
     /// Total payload size in bytes.
     pub fn size(&self) -> u64 {
         self.size
-    }
-
-    /// Piece size in bytes.
-    pub fn piece_length(&self) -> u64 {
-        self.piece_length
-    }
-
-    /// Number of pieces.
-    pub fn piece_count(&self) -> u64 {
-        self.piece_count
-    }
-
-    /// Whether the torrent is flagged private (BEP 27).
-    pub fn is_private(&self) -> bool {
-        self.private
     }
 
     /// Tracker URLs grouped in tiers (BEP 12), deduplicated, in file order.
@@ -187,11 +150,6 @@ impl ParsedTorrent {
     /// The parsed metainfo.
     pub fn metainfo(&self) -> &Metainfo {
         &self.metainfo
-    }
-
-    /// The file content.
-    pub fn bytes(&self) -> &[u8] {
-        &self.bytes
     }
 
     /// The file content and its metainfo.
@@ -326,13 +284,11 @@ mod tests {
         let meta = Metainfo::from_bytes(&bytes).unwrap();
         assert_eq!(meta.name(), "ubuntu.iso");
         assert_eq!(meta.size(), 100_000);
-        assert_eq!(meta.piece_length(), 16_384);
         assert_eq!(meta.trackers().len(), 2);
         assert_eq!(
             meta.tracker_urls().collect::<Vec<_>>(),
             ["http://a.example/announce", "udp://b.example:80"]
         );
-        assert!(!meta.is_private());
 
         // The info hash is the SHA-1 of the exact info bytes.
         let root = bencode::decode(&bytes).unwrap();
@@ -375,7 +331,6 @@ mod tests {
             (&b"name.utf-8"[..], Value::Bytes("répertoire".as_bytes())),
             (&b"piece length"[..], Value::Integer(16)),
             (&b"pieces"[..], Value::Bytes(&pieces)),
-            (&b"private"[..], Value::Integer(1)),
         ]);
         let bytes = Value::dict(vec![
             (&b"announce"[..], Value::Bytes(b"http://ignored.example/")),
@@ -393,7 +348,6 @@ mod tests {
         let meta = Metainfo::from_bytes(&bytes).unwrap();
         assert_eq!(meta.size(), 30);
         assert_eq!(meta.name(), "répertoire");
-        assert!(meta.is_private());
         assert_eq!(
             meta.trackers(),
             &[
@@ -500,7 +454,6 @@ mod tests {
     fn parsed_torrents_keep_their_bytes() {
         let bytes = torrent_bytes("p", 10, &["http://t/"]);
         let parsed = ParsedTorrent::parse(bytes.clone()).unwrap();
-        assert_eq!(parsed.bytes(), bytes);
         assert_eq!(parsed.metainfo().name(), "p");
         let (raw, meta) = parsed.into_parts();
         assert_eq!((raw, meta.name()), (bytes, "p"));
