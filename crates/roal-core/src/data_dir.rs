@@ -21,6 +21,9 @@ pub const DATA_DIR_ENV: &str = "ROAL_DATA_DIR";
 /// [`DataDir::portable_root`]). Only its presence matters, not its content.
 pub const PORTABLE_MARKER: &str = "portable.txt";
 
+/// Name of the configuration file, at the root of the data directory.
+pub(crate) const CONFIG_FILE: &str = "config.json";
+
 /// Name of the data directory of a portable copy, next to its executable.
 const PORTABLE_DATA_DIR: &str = "data";
 
@@ -100,7 +103,7 @@ impl DataDir {
 
     /// `<root>/config.json`.
     pub fn config_file(&self) -> PathBuf {
-        self.root.join("config.json")
+        self.root.join(CONFIG_FILE)
     }
 
     /// `<root>/clients`.

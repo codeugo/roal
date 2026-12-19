@@ -1,11 +1,13 @@
 //! The torrents directory: scanning, adding, archiving, and change notifications.
 
 use std::collections::HashMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use tokio::sync::mpsc;
 
+use crate::data_dir::{CONFIG_FILE, DataDir};
 use crate::error::{Error, Result};
 use crate::files;
 use crate::metainfo::{MAX_TORRENT_FILE_SIZE, Metainfo, MetainfoError};
@@ -345,18 +347,16 @@ impl WatchedPath {
 struct WatchTargets {
     torrents: WatchedPath,
     clients: WatchedPath,
-    /// The directory holding `config.json` (the data-directory root).
-    config_dir: WatchedPath,
-    config_name: Option<std::ffi::OsString>,
+    /// The data-directory root, which holds `config.json`.
+    root: WatchedPath,
 }
 
 impl WatchTargets {
-    fn new(torrents_dir: &Path, clients_dir: &Path, config_file: &Path) -> Self {
+    fn new(data_dir: &DataDir) -> Self {
         Self {
-            torrents: WatchedPath::new(torrents_dir),
-            clients: WatchedPath::new(clients_dir),
-            config_dir: WatchedPath::new(config_file.parent().unwrap_or(Path::new(""))),
-            config_name: config_file.file_name().map(ToOwned::to_owned),
+            torrents: WatchedPath::new(&data_dir.torrents_dir()),
+            clients: WatchedPath::new(&data_dir.clients_dir()),
+            root: WatchedPath::new(data_dir.root()),
         }
     }
 
@@ -367,8 +367,8 @@ impl WatchTargets {
             Some(DirChange::Torrents)
         } else if within(&self.clients) {
             Some(DirChange::Clients)
-        } else if parent.is_some_and(|p| self.config_dir.is(p))
-            && path.file_name() == self.config_name.as_deref()
+        } else if parent.is_some_and(|p| self.root.is(p))
+            && path.file_name() == Some(OsStr::new(CONFIG_FILE))
         {
             Some(DirChange::Config)
         } else {
@@ -390,60 +390,43 @@ impl std::fmt::Debug for Watcher {
 }
 
 impl Watcher {
-    /// Starts watching; changes are sent on `tx` (coalescing is up to the receiver).
+    /// Starts watching; changes are sent on `tx`, possibly several times for one event (the
+    /// receiver coalesces them).
     pub(crate) fn start(
-        torrents_dir: &Path,
-        clients_dir: &Path,
-        config_file: &Path,
+        data_dir: &DataDir,
         tx: mpsc::UnboundedSender<DirChange>,
     ) -> notify::Result<Self> {
         use notify::Watcher as _;
-        let targets = WatchTargets::new(torrents_dir, clients_dir, config_file);
+        let targets = WatchTargets::new(data_dir);
         let mut watcher =
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                let Ok(event) = event else {
-                    // On watcher errors, ask for every reload: they are cheap and self-correcting.
-                    let _ = tx.send(DirChange::Torrents);
-                    let _ = tx.send(DirChange::Clients);
-                    let _ = tx.send(DirChange::Config);
-                    return;
-                };
-                if matches!(event.kind, notify::EventKind::Access(_)) {
-                    return;
-                }
-                let mut torrents_changed = false;
-                let mut clients_changed = false;
-                let mut config_changed = false;
-                for path in &event.paths {
-                    match targets.classify(path) {
-                        Some(DirChange::Torrents) => torrents_changed = true,
-                        Some(DirChange::Clients) => clients_changed = true,
-                        Some(DirChange::Config) => config_changed = true,
-                        None => {}
+                let event = match event {
+                    Ok(event) if matches!(event.kind, notify::EventKind::Access(_)) => return,
+                    Ok(event) if !event.paths.is_empty() => event,
+                    // Watcher errors and events without paths: every reload, as they are cheap
+                    // and self-correcting.
+                    _ => {
+                        for change in [DirChange::Torrents, DirChange::Clients, DirChange::Config] {
+                            let _ = tx.send(change);
+                        }
+                        return;
                     }
-                }
-                if event.paths.is_empty() {
-                    torrents_changed = true;
-                    clients_changed = true;
-                    config_changed = true;
-                }
-                if torrents_changed {
-                    let _ = tx.send(DirChange::Torrents);
-                }
-                if clients_changed {
-                    let _ = tx.send(DirChange::Clients);
-                }
-                if config_changed {
-                    let _ = tx.send(DirChange::Config);
+                };
+                for change in event.paths.iter().filter_map(|path| targets.classify(path)) {
+                    let _ = tx.send(change);
                 }
             })?;
-        watcher.watch(torrents_dir, notify::RecursiveMode::NonRecursive)?;
+        watcher.watch(
+            &data_dir.torrents_dir(),
+            notify::RecursiveMode::NonRecursive,
+        )?;
+        let clients_dir = data_dir.clients_dir();
         if clients_dir.is_dir() {
-            watcher.watch(clients_dir, notify::RecursiveMode::NonRecursive)?;
+            watcher.watch(&clients_dir, notify::RecursiveMode::NonRecursive)?;
         }
         // The file itself cannot be watched: editors and `Config::save` replace it by renaming.
-        if let Some(root) = config_file.parent().filter(|root| root.is_dir()) {
-            watcher.watch(root, notify::RecursiveMode::NonRecursive)?;
+        if data_dir.root().is_dir() {
+            watcher.watch(data_dir.root(), notify::RecursiveMode::NonRecursive)?;
         }
         Ok(Self { _inner: watcher })
     }
@@ -464,8 +447,7 @@ mod tests {
         let targets = WatchTargets {
             torrents: watched("/var/data/torrents", "/private/var/data/torrents"),
             clients: watched("/var/data/clients", "/private/var/data/clients"),
-            config_dir: watched("/var/data", "/private/var/data"),
-            config_name: Some("config.json".into()),
+            root: watched("/var/data", "/private/var/data"),
         };
         let classify = |path: &str| targets.classify(Path::new(path));
         assert_eq!(

@@ -1855,12 +1855,7 @@ fn prepare_stop(
 /// Watches the torrents and clients directories and `config.json`; `None` (periodic rescans
 /// only, no live configuration reload) if the platform refuses.
 fn start_watcher(data_dir: &DataDir, tx: mpsc::UnboundedSender<DirChange>) -> Option<Watcher> {
-    match Watcher::start(
-        &data_dir.torrents_dir(),
-        &data_dir.clients_dir(),
-        &data_dir.config_file(),
-        tx,
-    ) {
+    match Watcher::start(data_dir, tx) {
         Ok(watcher) => Some(watcher),
         Err(e) => {
             tracing::warn!(error = %e, "file system watching unavailable; relying on periodic rescans");
