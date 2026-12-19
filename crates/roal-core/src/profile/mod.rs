@@ -11,6 +11,7 @@ mod generator;
 mod pattern;
 mod query;
 
+use std::io::ErrorKind;
 use std::path::Path;
 use std::time::Duration;
 
@@ -562,19 +563,28 @@ pub fn available_clients(clients_dir: &Path) -> Vec<String> {
     let mut names: Vec<String> = bundled_profiles()
         .map(|(name, _)| name.to_owned())
         .collect();
-    if let Ok(entries) = std::fs::read_dir(clients_dir) {
-        for entry in entries.flatten() {
-            let is_file = entry
-                .file_type()
-                .is_ok_and(|t| t.is_file() || t.is_symlink());
-            if let Some(name) = entry.file_name().to_str()
-                && is_file
-                && is_valid_client_name(name)
-                && !names.iter().any(|n| n == name)
-            {
-                names.push(name.to_owned());
+    match std::fs::read_dir(clients_dir) {
+        Ok(entries) => {
+            for entry in entries.flatten() {
+                let is_file = entry
+                    .file_type()
+                    .is_ok_and(|t| t.is_file() || t.is_symlink());
+                if let Some(name) = entry.file_name().to_str()
+                    && is_file
+                    && is_valid_client_name(name)
+                    && !names.iter().any(|n| n == name)
+                {
+                    names.push(name.to_owned());
+                }
             }
         }
+        // No clients directory: only the bundled profiles exist.
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => tracing::warn!(
+            %error,
+            dir = %clients_dir.display(),
+            "cannot list the user client profiles"
+        ),
     }
     sort_client_names(&mut names);
     names
@@ -627,6 +637,11 @@ pub fn load_profile(
             }
             std::fs::read_to_string(&user_path)
                 .map_err(|e| Error::io(format!("cannot read {}", user_path.display()), e))?
+        }
+        // A user file that cannot be examined must not be silently replaced by the bundled one.
+        // A name that cannot be a file (Windows refuses `?`) is simply absent.
+        Err(e) if !matches!(e.kind(), ErrorKind::NotFound | ErrorKind::InvalidFilename) => {
+            return Err(Error::io(format!("cannot read {}", user_path.display()), e));
         }
         _ => bundled_profiles()
             .find(|(bundled, _)| *bundled == name)
@@ -967,6 +982,10 @@ mod tests {
         ));
         assert!(matches!(
             load_profile(dir.path(), "../x.client", &test_env()),
+            Err(Error::ClientNotFound { .. })
+        ));
+        assert!(matches!(
+            load_profile(dir.path(), "what?.client", &test_env()),
             Err(Error::ClientNotFound { .. })
         ));
 
