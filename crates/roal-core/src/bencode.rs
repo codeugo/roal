@@ -1,4 +1,4 @@
-//! A small, strict, zero-copy bencode decoder (and encoder).
+//! A small, strict, zero-copy bencode decoder.
 //!
 //! The decoder borrows from its input: byte strings are slices of it, and every dictionary
 //! remembers the raw bytes it was decoded from, which is how the info hash is computed (SHA-1 of
@@ -46,11 +46,6 @@ impl<'a> Value<'a> {
         Self::List(items.into_boxed_slice())
     }
 
-    /// A dictionary value built with [`Dict::from_entries`] (keys sorted and deduplicated).
-    pub fn dict(entries: Vec<(&'a [u8], Value<'a>)>) -> Self {
-        Self::Dict(Box::new(Dict::from_entries(entries)))
-    }
-
     /// The integer, if this is an integer.
     pub fn as_integer(&self) -> Option<i64> {
         match *self {
@@ -87,43 +82,6 @@ impl<'a> Value<'a> {
             _ => None,
         }
     }
-
-    /// Appends the canonical encoding of this value to `out`.
-    ///
-    /// Dictionary entries are written in their stored order; build dictionaries with
-    /// [`Dict::from_entries`] to get the canonical sorted order.
-    pub fn encode_into(&self, out: &mut Vec<u8>) {
-        match self {
-            Self::Integer(i) => {
-                out.push(b'i');
-                out.extend_from_slice(i.to_string().as_bytes());
-                out.push(b'e');
-            }
-            Self::Bytes(b) => encode_bytes(b, out),
-            Self::List(items) => {
-                out.push(b'l');
-                for item in items {
-                    item.encode_into(out);
-                }
-                out.push(b'e');
-            }
-            Self::Dict(dict) => {
-                out.push(b'd');
-                for (key, value) in &dict.entries {
-                    encode_bytes(key, out);
-                    value.encode_into(out);
-                }
-                out.push(b'e');
-            }
-        }
-    }
-
-    /// The encoding of this value as a new buffer.
-    pub fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::new();
-        self.encode_into(&mut out);
-        out
-    }
 }
 
 impl fmt::Debug for Value<'_> {
@@ -144,12 +102,6 @@ impl fmt::Debug for Value<'_> {
     }
 }
 
-fn encode_bytes(bytes: &[u8], out: &mut Vec<u8>) {
-    out.extend_from_slice(bytes.len().to_string().as_bytes());
-    out.push(b':');
-    out.extend_from_slice(bytes);
-}
-
 /// A bencode dictionary: entries in input order plus the raw bytes it was decoded from.
 #[derive(Clone)]
 pub struct Dict<'a> {
@@ -158,23 +110,9 @@ pub struct Dict<'a> {
 }
 
 impl<'a> Dict<'a> {
-    /// Builds a dictionary from entries, sorted by key as the specification requires.
-    ///
-    /// The result has no raw span ([`Dict::raw`] is empty) since it was not decoded.
-    pub fn from_entries(mut entries: Vec<(&'a [u8], Value<'a>)>) -> Self {
-        entries.sort_by(|a, b| a.0.cmp(b.0));
-        entries.dedup_by(|a, b| a.0 == b.0);
-        Self { entries, raw: &[] }
-    }
-
     /// Looks up a key.
     pub fn get(&self, key: &[u8]) -> Option<&Value<'a>> {
         self.entries.iter().find(|(k, _)| *k == key).map(|(_, v)| v)
-    }
-
-    /// The entries, in the order they were decoded (or sorted, for [`Dict::from_entries`]).
-    pub fn entries(&self) -> &[(&'a [u8], Value<'a>)] {
-        &self.entries
     }
 
     /// The exact input bytes of this dictionary, `d` to `e` inclusive (empty if not decoded).
@@ -404,6 +342,61 @@ impl<'a> Decoder<'a> {
         }
         self.pos = data_end;
         Ok(&self.input[data_start..data_end])
+    }
+}
+
+/// An encoder, for tests to build their inputs: ROAL itself never writes bencode.
+#[cfg(test)]
+mod encode {
+    use super::{Dict, Value};
+
+    impl<'a> Value<'a> {
+        /// A dictionary value, keys sorted and deduplicated as the specification requires. It has
+        /// no raw span ([`Dict::raw`] is empty) since it was not decoded.
+        pub(crate) fn dict(mut entries: Vec<(&'a [u8], Value<'a>)>) -> Self {
+            entries.sort_by(|a, b| a.0.cmp(b.0));
+            entries.dedup_by(|a, b| a.0 == b.0);
+            Self::Dict(Box::new(Dict { entries, raw: &[] }))
+        }
+
+        /// The encoding of this value, dictionary entries in their stored order.
+        pub(crate) fn encode(&self) -> Vec<u8> {
+            let mut out = Vec::new();
+            self.encode_into(&mut out);
+            out
+        }
+
+        fn encode_into(&self, out: &mut Vec<u8>) {
+            match self {
+                Self::Integer(i) => {
+                    out.push(b'i');
+                    out.extend_from_slice(i.to_string().as_bytes());
+                    out.push(b'e');
+                }
+                Self::Bytes(b) => encode_bytes(b, out),
+                Self::List(items) => {
+                    out.push(b'l');
+                    for item in items {
+                        item.encode_into(out);
+                    }
+                    out.push(b'e');
+                }
+                Self::Dict(dict) => {
+                    out.push(b'd');
+                    for (key, value) in &dict.entries {
+                        encode_bytes(key, out);
+                        value.encode_into(out);
+                    }
+                    out.push(b'e');
+                }
+            }
+        }
+    }
+
+    fn encode_bytes(bytes: &[u8], out: &mut Vec<u8>) {
+        out.extend_from_slice(bytes.len().to_string().as_bytes());
+        out.push(b':');
+        out.extend_from_slice(bytes);
     }
 }
 
