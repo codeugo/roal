@@ -225,6 +225,14 @@ struct SeedState {
     started_on: Option<usize>,
 }
 
+impl SeedState {
+    /// The tracker reported no other seeder or no leecher (JOAL removes such torrents unless
+    /// `keepTorrentWithZeroLeechers`).
+    fn starved(&self) -> bool {
+        self.seeders == Some(0) || self.leechers == Some(0)
+    }
+}
+
 struct Entry {
     path: PathBuf,
     meta: Metainfo,
@@ -911,9 +919,7 @@ impl Actor {
                 let starved: Vec<InfoHash> = self
                     .torrents
                     .iter()
-                    .filter(|(_, e)| {
-                        e.s.active && (e.s.seeders == Some(0) || e.s.leechers == Some(0))
-                    })
+                    .filter(|(_, e)| e.s.active && e.s.starved())
                     .map(|(h, _)| *h)
                     .collect();
                 for hash in starved {
@@ -1433,13 +1439,11 @@ impl Actor {
                 entry.s.leechers = Some(leechers);
                 entry.s.interval = Some(response.interval);
                 let seconds = response.interval.max(response.min_interval.unwrap_or(0));
-                let interval = Duration::from_secs(u64::from(seconds))
-                    .clamp(min_interval, MAX_ANNOUNCE_INTERVAL.max(min_interval));
-                entry.s.next_announce = Some(now + interval);
+                entry.s.next_announce = Some(now + announce_interval(seconds, min_interval));
                 if let Some(warning) = &response.warning {
                     tracing::warn!(torrent = %Escaped(entry.meta.name()), %warning, "tracker warning");
                 }
-                if (seeders < 1 || leechers < 1) && !keep_zero {
+                if entry.s.starved() && !keep_zero {
                     self.remove_logged(meta.info_hash, RemovalReason::NoLeechers, now);
                     return;
                 }
@@ -1463,8 +1467,7 @@ impl Actor {
                     return;
                 }
                 let delay = match entry.s.interval {
-                    Some(seconds) => Duration::from_secs(u64::from(seconds))
-                        .clamp(min_interval, MAX_ANNOUNCE_INTERVAL.max(min_interval)),
+                    Some(seconds) => announce_interval(seconds, min_interval),
                     None => RETRY_BASE_DELAY
                         .saturating_mul(1 << (entry.s.failures - 1).min(16))
                         .min(MAX_RETRY_DELAY),
@@ -1713,6 +1716,12 @@ fn client_info(session: &Session) -> ClientInfo {
         file: session.client.clone(),
         user_agent: session.profile.user_agent().to_owned(),
     }
+}
+
+/// The wait before the next announce for a tracker interval of `seconds`: at least `min` (the
+/// engine's lower bound), at most [`MAX_ANNOUNCE_INTERVAL`] unless `min` is longer.
+fn announce_interval(seconds: u32, min: Duration) -> Duration {
+    Duration::from_secs(u64::from(seconds)).clamp(min, MAX_ANNOUNCE_INTERVAL.max(min))
 }
 
 fn ratio_reached(uploaded: u64, size: u64, target: f64) -> bool {
