@@ -55,8 +55,8 @@ pub(crate) struct ScanOutcome {
 pub struct LocalTorrent {
     /// Full path.
     pub path: PathBuf,
-    /// Parsed metainfo, or why the file is invalid.
-    pub metainfo: Result<Metainfo, MetainfoError>,
+    /// Parsed metainfo, or why the file could not be read or is invalid.
+    pub metainfo: Result<Metainfo>,
 }
 
 fn is_torrent_file(name: &str) -> bool {
@@ -98,14 +98,14 @@ fn torrent_paths(dir: &Path) -> Result<Vec<(PathBuf, FileStamp)>> {
     Ok(paths)
 }
 
-fn parse_file(path: &Path, stamp: FileStamp) -> Result<Metainfo, MetainfoError> {
+/// Reads and parses a torrent file. A file that cannot be read (the outer error) says nothing
+/// about its content, and may be readable a moment later (locked by another program on Windows,
+/// opened by an antivirus): only the inner error means an invalid torrent.
+fn parse_file(path: &Path, stamp: FileStamp) -> std::io::Result<Result<Metainfo, MetainfoError>> {
     if stamp.len > MAX_TORRENT_FILE_SIZE as u64 {
-        return Err(MetainfoError::TooLarge);
+        return Ok(Err(MetainfoError::TooLarge));
     }
-    match std::fs::read(path) {
-        Ok(bytes) => Metainfo::from_bytes(&bytes),
-        Err(_) => Err(MetainfoError::InvalidField("unreadable file")),
-    }
+    Ok(Metainfo::from_bytes(&std::fs::read(path)?))
 }
 
 /// Lists the `.torrent` files of `dir` (not recursive), parsed, sorted by path.
@@ -113,7 +113,10 @@ pub fn list_torrents(dir: &Path) -> Result<Vec<LocalTorrent>> {
     Ok(torrent_paths(dir)?
         .into_iter()
         .map(|(path, stamp)| {
-            let metainfo = parse_file(&path, stamp);
+            let metainfo = match parse_file(&path, stamp) {
+                Ok(parsed) => parsed.map_err(Error::from),
+                Err(e) => Err(Error::io("cannot read the file", e)),
+            };
             LocalTorrent { path, metainfo }
         })
         .collect())
@@ -137,14 +140,18 @@ pub(crate) fn scan(
     for (path, stamp) in paths {
         let cached = match cache.files.remove(&path) {
             Some(cached) if cached.stamp == stamp => cached,
-            _ => {
-                let parsed = parse_file(&path, stamp);
-                CachedFile {
+            _ => match parse_file(&path, stamp) {
+                Ok(parsed) => CachedFile {
                     stamp,
                     invalid_since: parsed.is_err().then_some(now),
                     parsed,
+                },
+                // Not cached: the next scan reads it again.
+                Err(e) => {
+                    tracing::warn!(path = %path.display(), error = %e, "cannot read torrent file");
+                    continue;
                 }
-            }
+            },
         };
         match &cached.parsed {
             Ok(metainfo) => {
@@ -544,6 +551,32 @@ mod tests {
         assert_eq!(outcome.archived_invalid[0].0, "broken.torrent");
         assert!(!root.join("broken.torrent").exists());
         assert!(root.join(ARCHIVE_DIR).join("broken.torrent").exists());
+    }
+
+    /// Regression: a file that could not be read was taken for an invalid torrent and archived.
+    #[cfg(windows)]
+    #[test]
+    fn unreadable_files_are_not_archived() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("locked.torrent");
+        std::fs::write(&path, torrent_bytes("a", 100, &[])).unwrap();
+        // Opened without sharing, as some programs do while they write a file.
+        let lock = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let (cache, outcome) = scan(dir.path(), ScanCache::default(), Duration::ZERO);
+        let outcome = outcome.unwrap();
+        assert!(outcome.torrents.is_empty());
+        assert_eq!(outcome.archived_invalid.len(), 0);
+        assert!(path.exists());
+        assert!(list_torrents(dir.path()).unwrap()[0].metainfo.is_err());
+
+        drop(lock);
+        let (_, outcome) = scan(dir.path(), cache, Duration::ZERO);
+        assert_eq!(outcome.unwrap().torrents.len(), 1);
     }
 
     #[test]

@@ -169,10 +169,7 @@ async fn list(ctx: &Ctx, instance: Option<&ApiClient>) -> anyhow::Result<Vec<Tor
                     torrents.push(torrent);
                 }
             }
-            Err(error) => tracing::warn!(
-                "{}: invalid torrent ({error})",
-                escape(&local.path.display().to_string())
-            ),
+            Err(error) => tracing::warn!("{}: {error}", escape(&local.path.display().to_string())),
         }
     }
     torrents.sort_by(|a, b| a.name.cmp(&b.name));
