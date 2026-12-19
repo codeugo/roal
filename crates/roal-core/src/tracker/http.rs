@@ -123,14 +123,9 @@ async fn get_once(
         headers.iter().copied(),
         connection.proxy_authorization.as_deref(),
     );
-    connection.io.write_all(&head).await.map_err(io_error)?;
-    connection.io.flush().await.map_err(io_error)?;
+    connection.io.write_all(&head).await?;
+    connection.io.flush().await?;
     read_response(&mut connection.io).await
-}
-
-#[allow(clippy::needless_pass_by_value)] // used as a `map_err` callback
-fn io_error(e: std::io::Error) -> TrackerError {
-    TrackerError::Io(e.to_string())
 }
 
 struct Head {
@@ -203,7 +198,7 @@ impl Reader<'_> {
             self.pos = 0;
         }
         let mut chunk = [0_u8; 8192];
-        let n = self.io.read(&mut chunk).await.map_err(io_error)?;
+        let n = self.io.read(&mut chunk).await?;
         if n == 0 {
             self.eof = true;
             return Ok(false);

@@ -270,9 +270,7 @@ impl<'a> Link<'a> {
         } else {
             (Ipv6Addr::UNSPECIFIED, 0).into()
         };
-        let socket = UdpSocket::bind(bind)
-            .await
-            .map_err(|e| TrackerError::Io(e.to_string()))?;
+        let socket = UdpSocket::bind(bind).await?;
         socket
             .connect(addr)
             .await
@@ -300,10 +298,7 @@ impl<'a> Link<'a> {
                 let closed = || TrackerError::Io("the UDP endpoint is closed".into());
                 // Not kept while waiting, so that closing the endpoint releases the port.
                 let socket = endpoint.socket(*addr).ok_or_else(closed)?;
-                socket
-                    .send_to(packet, *addr)
-                    .await
-                    .map_err(|e| TrackerError::Io(e.to_string()))?;
+                socket.send_to(packet, *addr).await?;
                 drop(socket);
                 match tokio::time::timeout(timeout, &mut registration.reply).await {
                     Err(_) => Ok(None),
@@ -314,10 +309,7 @@ impl<'a> Link<'a> {
             Self::Own { socket, buf } => {
                 let transaction_id = rand::rng().random::<u32>();
                 encode(packet, transaction_id);
-                socket
-                    .send(packet)
-                    .await
-                    .map_err(|e| TrackerError::Io(e.to_string()))?;
+                socket.send(packet).await?;
                 Ok(receive(socket, buf, transaction_id, timeout)
                     .await?
                     .map(<[u8]>::to_vec))

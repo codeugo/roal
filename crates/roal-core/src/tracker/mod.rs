@@ -123,6 +123,14 @@ impl TrackerError {
     }
 }
 
+/// A local I/O failure. Errors that tell where the exchange failed (connecting, the proxy) are
+/// mapped to their own variant explicitly: [`TrackerError::may_have_reached`] depends on it.
+impl From<std::io::Error> for TrackerError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Io(error.to_string())
+    }
+}
+
 /// A boxed, `'static` future.
 pub(crate) type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 
