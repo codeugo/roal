@@ -231,15 +231,15 @@ impl DataDir {
         let _lock = InstanceLock::try_acquire(self)?;
         let path = self.state_file();
         let mut state = State::load(&path);
-        let before = state.paused.clone();
+        let mut changed = false;
         for hash in torrents {
-            if paused {
-                state.paused.insert(*hash);
+            changed |= if paused {
+                state.paused.insert(*hash)
             } else {
-                state.paused.remove(hash);
-            }
+                state.paused.remove(hash)
+            };
         }
-        if state.paused == before {
+        if !changed {
             return Ok(());
         }
         state.save(&path)
