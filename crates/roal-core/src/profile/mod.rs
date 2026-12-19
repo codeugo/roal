@@ -11,7 +11,6 @@ mod generator;
 mod pattern;
 mod query;
 
-use std::cmp::Ordering;
 use std::path::Path;
 use std::time::Duration;
 
@@ -89,12 +88,6 @@ impl HeaderEnvironment {
     }
 }
 
-impl Default for HeaderEnvironment {
-    fn default() -> Self {
-        Self::detect()
-    }
-}
-
 fn normalize_locale(raw: &str) -> Option<String> {
     let tag = raw.split(['.', '@']).next()?.replace('_', "-");
     let valid = !tag.is_empty()
@@ -139,11 +132,6 @@ pub struct ClientProfile {
 }
 
 impl ClientProfile {
-    /// Parses a profile, resolving header placeholders for the current machine.
-    pub fn parse(name: &str, json: &str) -> Result<Self, ProfileError> {
-        Self::parse_with_env(name, json, &HeaderEnvironment::detect())
-    }
-
     /// Parses a profile with explicit header placeholder values.
     pub fn parse_with_env(
         name: &str,
@@ -611,15 +599,11 @@ pub fn available_clients(clients_dir: &Path) -> Vec<String> {
 }
 
 /// Sorts profile file names the way [`available_clients`] does.
-pub fn sort_client_names(names: &mut [String]) {
+fn sort_client_names(names: &mut [String]) {
     names.sort_by_cached_key(|name| client_sort_key(name));
 }
 
-/// Compares two profile file names (client name, then numeric version, then raw name).
-pub fn compare_client_names(a: &str, b: &str) -> Ordering {
-    client_sort_key(a).cmp(&client_sort_key(b))
-}
-
+/// The sort key of a profile file name: client name, then numeric version, then raw name.
 fn client_sort_key(name: &str) -> (String, Vec<u64>, String) {
     let stem = name
         .strip_suffix(".client")
@@ -978,10 +962,6 @@ mod tests {
                 "zz-atorrent-1.0.0.client",
                 "zz-atorrent-1.10.0.client",
             ]
-        );
-        assert_eq!(
-            compare_client_names("deluge-2.1.1.client", "deluge-2.0.3.client"),
-            Ordering::Greater
         );
     }
 
