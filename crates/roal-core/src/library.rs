@@ -198,19 +198,10 @@ pub(crate) fn archive(dir: &Path, path: &Path) -> Result<PathBuf> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             Err(Error::NotFound(path.display().to_string()))
         }
-        Err(e) => {
-            // Windows refuses to replace in some situations: retry after removing the target.
-            if target.exists() {
-                let _ = std::fs::remove_file(&target);
-                if std::fs::rename(path, &target).is_ok() {
-                    return Ok(target);
-                }
-            }
-            Err(Error::io(
-                format!("cannot move {} to {}", path.display(), target.display()),
-                e,
-            ))
-        }
+        Err(e) => Err(Error::io(
+            format!("cannot move {} to {}", path.display(), target.display()),
+            e,
+        )),
     }
 }
 
