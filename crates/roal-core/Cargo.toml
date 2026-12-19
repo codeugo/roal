@@ -5,6 +5,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
+publish = false
 build = "build.rs"
 
 [lints]
@@ -12,25 +13,25 @@ workspace = true
 
 [dependencies]
 # The default data directory (`DataDir::default_location`), shared by the CLI and the desktop app.
-directories = "6.0.0"
-flate2 = "1.1.11"
+directories.workspace = true
+flate2.workspace = true
 httparse = "1.10.1"
 notify = "8.2.1"
 rand = "0.10.5"
 regex-syntax = "0.8.12"
-serde = { version = "1.0.230", features = ["derive"] }
-serde_json = "1.0.157"
+serde.workspace = true
+serde_json.workspace = true
 sha1 = "0.11.0"
 # IPv6-only UDP socket on the peer port (next to the IPv4 one); already in the tree via tokio.
 socket2 = "0.6.5"
-sys-locale = "0.3.2"
-thiserror = "2.0.21"
-tokio = { version = "1.54.1", features = ["rt", "rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util"] }
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "logging", "tls12"] }
-tracing = "0.1.44"
+sys-locale.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "net", "time", "sync", "fs", "io-util"] }
+tokio-rustls.workspace = true
+tracing.workspace = true
 webpki-roots = "1.0.12"
 
 [dev-dependencies]
 rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem"] }
-tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["test-util", "macros", "rt-multi-thread"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }

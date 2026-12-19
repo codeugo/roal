@@ -5,6 +5,8 @@ mod connect;
 mod http;
 mod response;
 mod tls;
+
+pub use tls::tls_connector;
 pub(crate) mod udp;
 
 use std::future::Future;

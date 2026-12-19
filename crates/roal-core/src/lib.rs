@@ -12,8 +12,6 @@
 //! Everything the front-ends use is exported here, each item under one path; the modules stay
 //! private so that the compiler reports what is no longer used.
 
-#![forbid(unsafe_code)]
-
 mod bandwidth;
 mod bencode;
 mod config;
@@ -43,4 +41,5 @@ pub use lock::InstanceLock;
 pub use metainfo::{MAX_TORRENT_FILE_SIZE, Metainfo, ParsedTorrent};
 pub use profile::{HeaderEnvironment, bundled_profiles, is_valid_client_name};
 pub use text::{Escaped, escape};
+pub use tracker::tls_connector;
 pub use types::{BytesPerSecond, InfoHash, Timestamp};

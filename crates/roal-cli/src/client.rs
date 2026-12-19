@@ -3,7 +3,6 @@
 
 use std::io;
 use std::pin::Pin;
-use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -21,7 +20,6 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls::pki_types::ServerName;
-use tokio_rustls::rustls::{self, ClientConfig, RootCertStore};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -120,7 +118,7 @@ impl ApiClient {
             port,
             authority: authority.as_str().to_owned(),
             base_path,
-            tls: if tls { Some(tls_connector()?) } else { None },
+            tls: tls.then(roal_core::tls_connector),
             token,
         })
     }
@@ -384,21 +382,6 @@ fn multipart(file_name: &str, bytes: &[u8]) -> Result<(String, Vec<u8>), ClientE
     body.extend_from_slice(bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     Ok((format!("multipart/form-data; boundary={boundary}"), body))
-}
-
-fn tls_connector() -> Result<TlsConnector, ClientError> {
-    let roots = RootCertStore {
-        roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
-    };
-    // Same provider as roal-core (see its `tracker::tls` for why `ring`).
-    #[allow(deprecated)]
-    let provider = rustls::crypto::ring::default_provider();
-    let config = ClientConfig::builder_with_provider(Arc::new(provider))
-        .with_safe_default_protocol_versions()
-        .map_err(|e| ClientError::Protocol(e.to_string()))?
-        .with_root_certificates(roots)
-        .with_no_client_auth();
-    Ok(TlsConnector::from(Arc::new(config)))
 }
 
 /// A TCP stream, optionally wrapped in TLS.

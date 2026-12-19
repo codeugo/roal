@@ -1,4 +1,5 @@
-//! TLS client configuration (rustls with the `ring` provider and the bundled Mozilla roots).
+//! TLS client configuration (rustls with the `ring` provider and the bundled Mozilla roots),
+//! for the trackers and for the CLI's connections to a ROAL instance.
 
 use std::sync::Arc;
 
@@ -35,6 +36,15 @@ pub(crate) fn connector(
         .with_root_certificates(roots)
         .with_no_client_auth();
     Ok(TlsConnector::from(Arc::new(config)))
+}
+
+/// The TLS connector of ROAL's HTTPS clients: [`connector`] with the bundled roots only.
+///
+/// # Panics
+///
+/// Never: the `ring` provider supports the safe default protocol versions.
+pub fn tls_connector() -> TlsConnector {
+    connector(&[]).expect("the ring provider supports the safe default protocol versions")
 }
 
 /// Performs a TLS handshake over `io` for `host`.

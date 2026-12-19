@@ -2016,7 +2016,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "unicode-width",
- "webpki-roots",
 ]
 
 [[package]]

@@ -47,8 +47,6 @@
 //! while the client authenticated. A lagging client receives a fresh snapshot frame. The server
 //! pings every 20 seconds and closes with 1001 on shutdown.
 
-#![forbid(unsafe_code)]
-
 mod auth;
 mod config;
 mod error;
