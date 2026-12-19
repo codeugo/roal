@@ -27,7 +27,7 @@ tempfile = "3.27.0"
 thiserror = "2.0.21"
 tokio = "1.54.1"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "logging", "tls12"] }
-tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
 tracing = "0.1.44"
 
 [workspace.lints.rust]
