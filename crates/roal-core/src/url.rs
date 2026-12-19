@@ -17,12 +17,12 @@ pub(crate) enum Scheme {
 }
 
 impl Scheme {
-    pub(crate) const fn default_port(self) -> u16 {
+    /// The port of a URL that names none; UDP trackers have no default, a port is mandatory.
+    pub(crate) const fn default_port(self) -> Option<u16> {
         match self {
-            Self::Http => 80,
-            Self::Https => 443,
-            // UDP trackers have no default port; a port is mandatory in practice.
-            Self::Udp => 0,
+            Self::Http => Some(80),
+            Self::Https => Some(443),
+            Self::Udp => None,
         }
     }
 
@@ -138,11 +138,9 @@ impl TrackerUrl {
             return Err(UrlError::UnexpectedCredentials);
         }
         let (host, host_text, port) = split_host_port(authority)?;
-        let port = match port {
-            Some(port) => port,
-            None if scheme == Scheme::Udp => return Err(UrlError::InvalidPort),
-            None => scheme.default_port(),
-        };
+        let port = port
+            .or(scheme.default_port())
+            .ok_or(UrlError::InvalidPort)?;
         let tail = tail.split('#').next().unwrap_or_default();
         let mut target = String::with_capacity(tail.len() + 1);
         if !tail.starts_with('/') {
@@ -206,7 +204,7 @@ impl TrackerUrl {
     /// `host` or `host:port` when the port is not the scheme default, with the host spelled as in
     /// the announce URL: what real clients (JOAL, libtorrent, curl) send in the `Host` header.
     pub(crate) fn host_header(&self) -> String {
-        if self.port == self.scheme.default_port() {
+        if Some(self.port) == self.scheme.default_port() {
             self.host_text.clone()
         } else {
             format!("{}:{}", self.host_text, self.port)
