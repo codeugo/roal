@@ -1582,9 +1582,10 @@ impl Actor {
         let announcer = Arc::clone(&session.announcer);
         let generation = session.generation;
         let internal = self.internal.clone();
-        let seed = rand::Rng::next_u64(&mut self.rng);
+        let mut providers = net::IPV4_PROVIDERS.to_vec();
+        providers.shuffle(&mut self.rng);
         tokio::spawn(async move {
-            let ip = net::discover_ipv4(announcer, seed).await;
+            let ip = net::discover_ipv4(announcer, providers).await;
             let _ = internal.send(Internal::Ipv4 { generation, ip });
         });
     }

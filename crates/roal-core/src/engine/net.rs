@@ -14,7 +14,7 @@ use crate::tracker::Announcer;
 const PORT_RANGE: std::ops::RangeInclusive<u16> = 49152..=65534;
 
 /// Public IPv4 echo services (JOAL's list), queried in random order through the tracker transport.
-const IPV4_PROVIDERS: &[&str] = &[
+pub(crate) const IPV4_PROVIDERS: &[&str] = &[
     "http://whatismyip.akamai.com",
     "http://ipecho.net/plain",
     "http://ip.tyk.nu/",
@@ -163,16 +163,11 @@ fn is_global_ipv6(ip: Ipv6Addr) -> bool {
     (s[0] & 0xe000) == 0x2000 && !(s[0] == 0x2001 && (s[1] == 0x0db8 || s[1] == 0))
 }
 
-/// Asks the IPv4 echo services (in random order) until one answers with an address.
+/// Asks the IPv4 echo services `providers` (in this order) until one answers with an address.
 pub(crate) async fn discover_ipv4(
     announcer: Arc<dyn Announcer>,
-    order_seed: u64,
+    providers: Vec<&'static str>,
 ) -> Option<Ipv4Addr> {
-    let mut providers = IPV4_PROVIDERS.to_vec();
-    rand::seq::SliceRandom::shuffle(
-        providers.as_mut_slice(),
-        &mut <rand::rngs::StdRng as rand::SeedableRng>::seed_from_u64(order_seed),
-    );
     // A browser-like User-Agent: some services reject unknown clients.
     let headers = [(
         "User-Agent",
