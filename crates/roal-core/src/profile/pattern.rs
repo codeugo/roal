@@ -31,21 +31,18 @@ pub enum PatternError {
     RepetitionTooLarge,
 }
 
-/// Parses a pattern with JOAL-compatible settings.
+/// Parses a pattern with the default `regex-syntax` settings.
 pub(crate) fn parse(pattern: &str) -> Result<Hir, PatternError> {
-    regex_syntax::ParserBuilder::new()
-        .build()
-        .parse(pattern)
-        .map_err(|e| {
-            PatternError::Syntax(
-                e.to_string()
-                    .lines()
-                    .last()
-                    .unwrap_or_default()
-                    .trim()
-                    .to_owned(),
-            )
-        })
+    regex_syntax::parse(pattern).map_err(|e| {
+        PatternError::Syntax(
+            e.to_string()
+                .lines()
+                .last()
+                .unwrap_or_default()
+                .trim()
+                .to_owned(),
+        )
+    })
 }
 
 /// A compiled byte-string generator.
@@ -58,31 +55,15 @@ pub(crate) struct Pattern {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Node {
     Bytes(Vec<u8>),
-    Class(ByteClass),
-    Repeat { node: Box<Node>, min: u32, max: u32 },
+    /// A character class, as the list of its bytes in ascending order (never empty).
+    Class(Vec<u8>),
+    Repeat {
+        node: Box<Node>,
+        min: u32,
+        max: u32,
+    },
     Concat(Vec<Node>),
     Alternation(Vec<Node>),
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct ByteClass {
-    ranges: Vec<(u8, u8)>,
-    size: u32,
-}
-
-impl ByteClass {
-    fn pick(&self, rng: &mut impl Rng) -> u8 {
-        let mut index = rng.random_range(0..self.size);
-        for &(start, end) in &self.ranges {
-            let width = u32::from(end - start) + 1;
-            if index < width {
-                // index < width <= 256 and start + index <= end: always a valid byte.
-                return start + u8::try_from(index).unwrap_or_default();
-            }
-            index -= width;
-        }
-        self.ranges.last().map_or(0, |r| r.1)
-    }
 }
 
 impl Pattern {
@@ -130,29 +111,24 @@ fn compile(hir: &Hir) -> Result<Node, PatternError> {
             Node::Bytes(text.chars().map(latin1).collect::<Result<_, _>>()?)
         }
         HirKind::Class(class) => {
-            let ranges: Vec<(u8, u8)> = match class {
+            // Characters above U+00FF are left out: they have no ISO-8859-1 byte.
+            let bytes: Vec<u8> = match class {
                 Class::Unicode(unicode) => unicode
                     .ranges()
                     .iter()
-                    .filter(|r| u32::from(r.start()) <= 0xFF)
-                    .map(|r| {
-                        (
-                            latin1(r.start()).unwrap_or(0xFF),
-                            latin1(r.end()).unwrap_or(0xFF),
-                        )
-                    })
+                    .flat_map(|r| r.start()..=r.end().min('\u{ff}'))
+                    .filter_map(|c| u8::try_from(c).ok())
                     .collect(),
                 Class::Bytes(bytes) => bytes
                     .ranges()
                     .iter()
-                    .map(|r| (r.start(), r.end()))
+                    .flat_map(|r| r.start()..=r.end())
                     .collect(),
             };
-            let size = ranges.iter().map(|&(s, e)| u32::from(e - s) + 1).sum();
-            if size == 0 {
+            if bytes.is_empty() {
                 return Err(PatternError::EmptyClass);
             }
-            Node::Class(ByteClass { ranges, size })
+            Node::Class(bytes)
         }
         HirKind::Repetition(rep) => {
             let max = rep
@@ -180,7 +156,7 @@ fn compile(hir: &Hir) -> Result<Node, PatternError> {
 fn generate(node: &Node, rng: &mut impl Rng, out: &mut Vec<u8>) {
     match node {
         Node::Bytes(bytes) => out.extend_from_slice(bytes),
-        Node::Class(class) => out.push(class.pick(rng)),
+        Node::Class(bytes) => out.push(bytes[rng.random_range(0..bytes.len())]),
         Node::Repeat { node, min, max } => {
             for _ in 0..rng.random_range(*min..=*max) {
                 generate(node, rng, out);
@@ -219,10 +195,9 @@ fn bounds(node: &Node) -> (u64, u64) {
 
 fn collect_bytes(node: &Node, set: &mut [bool; 256]) {
     match node {
-        Node::Bytes(bytes) => bytes.iter().for_each(|&b| set[usize::from(b)] = true),
-        Node::Class(class) => {
-            for &(start, end) in &class.ranges {
-                (start..=end).for_each(|b| set[usize::from(b)] = true);
+        Node::Bytes(bytes) | Node::Class(bytes) => {
+            for &b in bytes {
+                set[usize::from(b)] = true;
             }
         }
         Node::Repeat { node, max, .. } => {
@@ -238,11 +213,6 @@ fn collect_bytes(node: &Node, set: &mut [bool; 256]) {
     }
 }
 
-/// Whether `hir` matches exactly the one-character string `c` (Java `Pattern.matches`).
-pub(crate) fn matches_single_char(hir: &Hir, c: char) -> bool {
-    can_match_char(hir, c)
-}
-
 fn can_match_empty(hir: &Hir) -> bool {
     match hir.kind() {
         HirKind::Empty | HirKind::Look(_) => true,
@@ -255,7 +225,8 @@ fn can_match_empty(hir: &Hir) -> bool {
     }
 }
 
-fn can_match_char(hir: &Hir, c: char) -> bool {
+/// Whether `hir` matches exactly the one-character string `c` (Java `Pattern.matches`).
+pub(crate) fn matches_single_char(hir: &Hir, c: char) -> bool {
     match hir.kind() {
         HirKind::Empty | HirKind::Look(_) => false,
         HirKind::Literal(literal) => {
@@ -274,18 +245,18 @@ fn can_match_char(hir: &Hir, c: char) -> bool {
         }),
         HirKind::Repetition(rep) => {
             rep.max.is_none_or(|max| max >= 1)
-                && can_match_char(&rep.sub, c)
+                && matches_single_char(&rep.sub, c)
                 && (rep.min <= 1 || can_match_empty(&rep.sub))
         }
-        HirKind::Capture(capture) => can_match_char(&capture.sub, c),
+        HirKind::Capture(capture) => matches_single_char(&capture.sub, c),
         HirKind::Concat(parts) => (0..parts.len()).any(|i| {
-            can_match_char(&parts[i], c)
+            matches_single_char(&parts[i], c)
                 && parts
                     .iter()
                     .enumerate()
                     .all(|(j, p)| j == i || can_match_empty(p))
         }),
-        HirKind::Alternation(parts) => parts.iter().any(|p| can_match_char(p, c)),
+        HirKind::Alternation(parts) => parts.iter().any(|p| matches_single_char(p, c)),
     }
 }
 
