@@ -85,7 +85,8 @@ enum Internal {
 /// Identifies what an announce result belongs to, so stale results are ignored.
 #[derive(Debug, Clone, Copy)]
 struct AnnounceMeta {
-    generation: u64,
+    /// The activation of the torrent that sent it: activation ids are never reused, so a result
+    /// of an earlier activation, or of an earlier session, never matches.
     activation: u64,
     info_hash: InfoHash,
     event: AnnounceEvent,
@@ -1369,7 +1370,6 @@ impl Actor {
         };
         entry.s.next_announce = None;
         let meta = AnnounceMeta {
-            generation: session.generation,
             activation: entry.s.activation,
             info_hash: hash,
             event,
@@ -1461,13 +1461,6 @@ impl Actor {
                 let torrent = entry.dto(now, wall);
                 self.emit(Event::TorrentUpdated { torrent });
             }
-            return;
-        }
-        if self
-            .session
-            .as_ref()
-            .is_none_or(|s| s.generation != meta.generation)
-        {
             return;
         }
         let keep_zero = self.config.keep_torrent_with_zero_leechers;
@@ -1839,7 +1832,6 @@ fn prepare_stop(
             ipv6: session.ipv6,
         };
         let meta = AnnounceMeta {
-            generation: session.generation,
             activation: entry.s.activation,
             info_hash: hash,
             event: AnnounceEvent::Stopped,
