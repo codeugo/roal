@@ -72,10 +72,7 @@ impl Config {
         if !ratio.is_finite() || (ratio < 0.0 && (ratio - -1.0).abs() > f64::EPSILON) {
             return invalid("uploadRatioTarget must be greater than 0 (or equal to -1)");
         }
-        if let Some(proxy) = &self.proxy {
-            ProxyUrl::parse(proxy)
-                .map_err(|e| Error::InvalidConfig(format!("invalid proxy URL: {e}")))?;
-        }
+        self.proxy_url()?;
         Ok(())
     }
 
@@ -115,12 +112,19 @@ impl Config {
     /// Keys unknown to ROAL that are present in the existing file are preserved.
     pub fn save(&self, path: &Path) -> Result<()> {
         self.validate()?;
-        let mut document = std::fs::read_to_string(path)
-            .ok()
-            .and_then(|existing| {
-                serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&existing).ok()
-            })
-            .unwrap_or_default();
+        let lost = |error: &dyn std::fmt::Display| {
+            tracing::warn!(
+                path = %path.display(),
+                %error,
+                "cannot read the existing configuration: the keys unknown to ROAL it held are lost"
+            );
+            serde_json::Map::new()
+        };
+        let mut document = match std::fs::read_to_string(path) {
+            Ok(existing) => serde_json::from_str(&existing).unwrap_or_else(|e| lost(&e)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Map::new(),
+            Err(e) => lost(&e),
+        };
         let serde_json::Value::Object(known) =
             serde_json::to_value(self).map_err(|e| Error::InvalidConfig(e.to_string()))?
         else {
