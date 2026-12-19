@@ -643,14 +643,12 @@ pub fn load_profile(
 
 /// The newest bundled qBittorrent profile, used for the default configuration.
 pub(crate) fn default_client_name() -> String {
-    let mut names: Vec<String> = bundled_profiles()
-        .map(|(n, _)| n.to_owned())
-        .filter(|n| n.starts_with("qbittorrent-"))
-        .collect();
-    sort_client_names(&mut names);
-    names
-        .pop()
-        .unwrap_or_else(|| "qbittorrent-5.0.0.client".to_owned())
+    bundled_profiles()
+        .map(|(name, _)| name)
+        .filter(|name| name.starts_with("qbittorrent-"))
+        .max_by_key(|name| client_sort_key(name))
+        .expect("qBittorrent profiles are bundled at build time")
+        .to_owned()
 }
 
 #[cfg(test)]
@@ -983,12 +981,13 @@ mod tests {
     fn default_client_is_the_newest_qbittorrent() {
         let name = default_client_name();
         assert!(name.starts_with("qbittorrent-"));
-        let mut all: Vec<String> = bundled_profiles()
-            .map(|(n, _)| n.to_owned())
-            .filter(|n| n.starts_with("qbittorrent-"))
-            .collect();
-        sort_client_names(&mut all);
-        assert_eq!(all.last(), Some(&name));
+        let newest = client_sort_key(&name);
+        for (other, _) in bundled_profiles().filter(|(n, _)| n.starts_with("qbittorrent-")) {
+            assert!(
+                client_sort_key(other) <= newest,
+                "{other} is newer than {name}"
+            );
+        }
     }
 
     #[test]
