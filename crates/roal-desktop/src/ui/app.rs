@@ -125,7 +125,6 @@ pub(crate) struct Controller {
     messages: mpsc::Receiver<Message>,
     pump_scheduled: Arc<AtomicBool>,
     leaving: Arc<AtomicBool>,
-    timer: Timer<Frame>,
     /// A start or stop is in flight.
     busy: bool,
     /// Quit requested.
@@ -140,9 +139,6 @@ pub(crate) struct Controller {
 
 /// Installs the controller and wires the event handlers.
 pub(crate) fn install(parts: Parts) {
-    let window = &parts.window;
-    let frame = window.frame;
-    let timer = Timer::new(&frame);
     let autostart = Autostart::new(parts.data_dir.root());
     // Without a tray, closing the window quits and the app never starts hidden.
     let tray = tray::host_available(&parts.runtime).then(|| {
@@ -164,7 +160,6 @@ pub(crate) fn install(parts: Parts) {
         messages: parts.messages,
         pump_scheduled: parts.pump_scheduled,
         leaving: parts.leaving,
-        timer,
         busy: false,
         quitting: false,
         exit_pending: false,
@@ -172,12 +167,6 @@ pub(crate) fn install(parts: Parts) {
         notification: None,
     };
     bind_window_events(&controller.window);
-    controller.timer.on_tick(|_| {
-        dispatch(Controller::tick);
-    });
-    // Commands that depend on the selection are refreshed on this tick (virtual lists do not
-    // report every selection change); it also drains messages should a pump be lost.
-    controller.timer.start(250, false);
     CONTROLLER.with(|cell| *cell.borrow_mut() = Some(controller));
 }
 
@@ -206,6 +195,12 @@ fn bind_window_events(window: &MainWindow) {
         if let Some(column) = event.get_column() {
             dispatch(|c| c.sort_by(column));
         }
+    });
+    list.on_item_selected(|_| {
+        dispatch(Controller::selection_changed);
+    });
+    list.on_item_deselected(|_| {
+        dispatch(Controller::selection_changed);
     });
     list.on_item_right_click(|_| {
         dispatch(|c| c.context_menu());
@@ -240,9 +235,14 @@ pub(crate) fn on_command(id: Id) {
     dispatch(|c| c.command(id));
 }
 
-/// Processes the pending engine messages.
+/// Processes the pending engine messages; tried again on the next pass of the event loop when
+/// the controller is busy (the pump came in during an event it is handling).
 pub(crate) fn pump() {
-    dispatch(Controller::drain);
+    if CONTROLLER.with(|cell| cell.try_borrow_mut().is_err()) {
+        wxdragon::call_after(Box::new(pump));
+    } else {
+        dispatch(Controller::drain);
+    }
 }
 
 /// Second launch or macOS "open file": adds `.torrent` files given by path.
@@ -268,7 +268,6 @@ pub(crate) fn reopen() {
 pub(crate) fn session_ending() {
     dispatch(|c| {
         c.terminating = true;
-        c.timer.stop();
         c.end_session();
         // Only the notification-area entry: wxWidgets deletes its top-level windows, the
         // tray's hidden one included, and deleting it here as well would free it twice.
@@ -301,7 +300,9 @@ fn is_terminating() -> bool {
 }
 
 /// Runs `f` on the controller, then the work it deferred. Does nothing if the controller is
-/// gone or already borrowed (a re-entrant event; the periodic tick catches up).
+/// gone or already borrowed: a re-entrant event, raised by what the controller is doing to the
+/// widgets (selecting rows while it redraws the list, then refreshing the commands itself).
+/// [`pump`] checks first and comes back later instead.
 fn dispatch(f: impl FnOnce(&mut Controller) -> Vec<Deferred>) {
     let deferred = CONTROLLER.with(|cell| {
         let mut guard = cell.try_borrow_mut().ok()?;
@@ -415,7 +416,6 @@ fn exit() {
     let Some(mut controller) = take() else {
         return;
     };
-    controller.timer.stop();
     // Now, while the toolkit runs: a notification of wxWidgets' generic implementation (its
     // fallback on Linux when libnotify is not available) owns a popup window, which wxWidgets
     // deletes with the other top-level windows when the event loop ends; destroying the
@@ -537,12 +537,11 @@ impl Controller {
         Vec::new()
     }
 
-    /// The periodic tick.
-    fn tick(&mut self) -> Vec<Deferred> {
-        let deferred = self.drain();
+    /// Rows were selected or deselected: Remove follows the selection.
+    fn selection_changed(&mut self) -> Vec<Deferred> {
         let commands = self.commands();
         self.window.set_commands(commands);
-        deferred
+        Vec::new()
     }
 
     /// Applies the pending engine messages, then redraws once.
