@@ -8,6 +8,7 @@ use flate2::write::GzEncoder;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 
+use super::connect::basic_auth;
 use super::*;
 use crate::profile::test_env;
 use tokio_rustls::rustls::pki_types::CertificateDer;

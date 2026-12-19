@@ -2,7 +2,7 @@
 //! [`Announcer`] abstraction so the engine can be tested against an in-memory fake.
 
 mod connect;
-pub(crate) mod http;
+mod http;
 mod response;
 mod tls;
 pub(crate) mod udp;
@@ -19,9 +19,6 @@ use crate::model::AnnounceEvent;
 use crate::profile::{ClientProfile, Key, QueryValues};
 use crate::types::{InfoHash, PeerId};
 use crate::url::{ProxyUrl, Scheme, TrackerUrl};
-
-#[cfg(test)]
-pub(crate) use self::connect::basic_auth;
 
 /// Everything needed to send one announce.
 #[derive(Debug, Clone)]

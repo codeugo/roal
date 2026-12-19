@@ -19,7 +19,7 @@ use crate::url::TrackerUrl;
 /// Largest response head accepted.
 const MAX_HEAD: usize = 32 * 1024;
 /// Largest response body accepted (before and after decoding).
-pub(crate) const MAX_BODY: usize = 4 * 1024 * 1024;
+const MAX_BODY: usize = 4 * 1024 * 1024;
 /// Redirects followed before giving up.
 const MAX_REDIRECTS: usize = 5;
 /// Longest chunk-size / trailer line accepted.
@@ -33,7 +33,7 @@ pub(crate) struct HttpResponse {
 }
 
 /// Writes a request head: request line, `Host`, the given headers verbatim, blank line.
-pub(crate) fn write_request_head(
+fn write_request_head(
     out: &mut Vec<u8>,
     target: &str,
     host: &str,
@@ -331,10 +331,7 @@ impl Head {
 
 /// Undoes `Content-Encoding` (applied in order, so decoded in reverse), with size limits.
 /// A gzip body sent without the header is also recognized by its magic number.
-pub(crate) fn decode_body(
-    mut body: Vec<u8>,
-    encodings: &[String],
-) -> Result<Vec<u8>, TrackerError> {
+fn decode_body(mut body: Vec<u8>, encodings: &[String]) -> Result<Vec<u8>, TrackerError> {
     for encoding in encodings.iter().rev() {
         body = match encoding.as_str() {
             "gzip" | "x-gzip" => inflate(MultiGzDecoder::new(body.as_slice()))?,

@@ -26,7 +26,7 @@ const ACTION_ERROR: u32 = 3;
 const CONNECTION_ID_LIFETIME: Duration = Duration::from_secs(60);
 /// Receive buffer size: any UDP datagram fits. With a smaller buffer, Windows fails the receive
 /// (`WSAEMSGSIZE`) instead of truncating, and an IPv6 tracker returning 200 peers sends 3620 bytes.
-pub(crate) const MAX_DATAGRAM: usize = 65_536;
+const MAX_DATAGRAM: usize = 65_536;
 
 /// Retransmission settings: attempt `n` (from 0) waits `base_timeout * 2^n`.
 #[derive(Debug, Clone, Copy)]
@@ -299,7 +299,7 @@ fn encode_connect(out: &mut Vec<u8>, transaction_id: u32) {
 }
 
 /// Encodes an announce request (98 bytes + BEP 41 options).
-pub(crate) fn encode_announce(
+fn encode_announce(
     out: &mut Vec<u8>,
     connection_id: u64,
     transaction_id: u32,
