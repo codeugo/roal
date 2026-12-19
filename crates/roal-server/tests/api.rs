@@ -13,7 +13,7 @@ use hyper::body::Bytes;
 use hyper::header::{self, HeaderMap, HeaderValue};
 use hyper::{Method, Request, StatusCode};
 use roal_core::{DataDir, EngineHandle, EngineOptions, Metainfo};
-use roal_server::{RunningServer, SecretToken, Server, ServerConfig};
+use roal_server::{SecretToken, Server, ServerConfig};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -45,7 +45,7 @@ struct Harness {
     _dir: tempfile::TempDir,
     data: DataDir,
     engine: EngineHandle,
-    server: RunningServer,
+    server: Server,
 }
 
 impl Harness {

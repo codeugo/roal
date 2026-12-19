@@ -23,17 +23,21 @@ use crate::config::{AllowedHost, ServerConfig, split_authority};
 use crate::error::ServerError;
 use crate::router;
 
-/// Entry point: binds and starts the HTTP server.
+/// The HTTP server, running in background tasks. Dropping it stops it without waiting for the
+/// connections to close: [`Server::shutdown`] waits for them.
 #[derive(Debug)]
-pub struct Server;
+pub struct Server {
+    local_addr: SocketAddr,
+    shutdown: watch::Sender<bool>,
+    task: JoinHandle<()>,
+    drain: mpsc::Receiver<()>,
+    grace: Duration,
+}
 
 impl Server {
     /// Binds `config.bind` and starts serving the API (and the UI unless disabled) for `engine`
     /// in background tasks. Must be called within a Tokio runtime.
-    pub async fn bind(
-        config: ServerConfig,
-        engine: EngineHandle,
-    ) -> Result<RunningServer, ServerError> {
+    pub async fn bind(config: ServerConfig, engine: EngineHandle) -> Result<Self, ServerError> {
         let listener =
             TcpListener::bind(config.bind)
                 .await
@@ -70,28 +74,15 @@ impl Server {
         };
         let task = tokio::spawn(accept.run());
         tracing::debug!(%local_addr, "HTTP server listening");
-        Ok(RunningServer {
+        Ok(Self {
             local_addr,
-            shutdown: ShutdownHandle(Arc::new(shutdown_tx)),
+            shutdown: shutdown_tx,
             task,
             drain: drain_rx,
             grace: config.shutdown_grace,
         })
     }
-}
 
-/// A server running in the background. Dropping it does not stop it: call
-/// [`RunningServer::shutdown`].
-#[derive(Debug)]
-pub struct RunningServer {
-    local_addr: SocketAddr,
-    shutdown: ShutdownHandle,
-    task: JoinHandle<()>,
-    drain: mpsc::Receiver<()>,
-    grace: Duration,
-}
-
-impl RunningServer {
     /// The address actually bound (useful with port 0).
     pub fn local_addr(&self) -> SocketAddr {
         self.local_addr
@@ -112,15 +103,10 @@ impl RunningServer {
         format!("http://{addr}/")
     }
 
-    /// A handle that can trigger the shutdown from elsewhere.
-    pub fn shutdown_handle(&self) -> ShutdownHandle {
-        self.shutdown.clone()
-    }
-
     /// Stops accepting connections, lets in-flight requests finish, closes WebSocket sessions
     /// (code 1001) and waits for all of it, at most for the configured grace period.
     pub async fn shutdown(mut self) {
-        self.shutdown.shutdown();
+        self.shutdown.send_replace(true);
         if let Err(error) = self.task.await {
             tracing::error!(%error, "HTTP accept loop failed");
         }
@@ -133,17 +119,6 @@ impl RunningServer {
             tracing::warn!("HTTP connections still open after the shutdown grace period");
         }
         tracing::debug!("HTTP server stopped");
-    }
-}
-
-/// Triggers the shutdown of a [`RunningServer`]; cheap to clone.
-#[derive(Debug, Clone)]
-pub struct ShutdownHandle(Arc<watch::Sender<bool>>);
-
-impl ShutdownHandle {
-    /// Asks the server to shut down (idempotent; does not wait).
-    pub fn shutdown(&self) {
-        self.0.send_replace(true);
     }
 }
 

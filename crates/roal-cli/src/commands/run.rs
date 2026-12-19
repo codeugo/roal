@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::Context as _;
 use roal_core::model::Event;
 use roal_core::{DataDir, EngineHandle, EngineOptions, Error, Timestamp};
-use roal_server::{RunningServer, SecretToken, Server, ServerConfig};
+use roal_server::{SecretToken, Server, ServerConfig};
 use tokio::sync::broadcast::error::RecvError;
 
 use roal_core::text::Escaped;
@@ -122,7 +122,7 @@ async fn start_server(
     args: &RunArgs,
     token: Option<SecretToken>,
     engine: &EngineHandle,
-) -> anyhow::Result<(RunningServer, InstanceFile)> {
+) -> anyhow::Result<(Server, InstanceFile)> {
     let serve = &args.serve;
     let stored = token.is_none();
     let token = match token {
@@ -207,7 +207,7 @@ fn stored_token(data_dir: &DataDir) -> anyhow::Result<SecretToken> {
 
 /// The startup message of `--web`, printed once on stderr (the token is deliberately not
 /// logged through `tracing`).
-fn banner(ctx: &Ctx, server: &RunningServer, token: &SecretToken, stored: bool, exposed: bool) {
+fn banner(ctx: &Ctx, server: &Server, token: &SecretToken, stored: bool, exposed: bool) {
     let paint = |text: &str, s| ctx.err.paint(text, s);
     let url = server.local_url();
     let mut lines = vec![

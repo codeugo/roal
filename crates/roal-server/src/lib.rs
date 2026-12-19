@@ -59,7 +59,7 @@ mod ws;
 
 pub use config::{AllowedHost, InvalidAllowedHost, InvalidToken, SecretToken, ServerConfig};
 pub use error::ServerError;
-pub use server::{RunningServer, Server, ShutdownHandle};
+pub use server::Server;
 
 /// Whether this build embeds the real web UI (`false`: a placeholder page explains how to build
 /// it, because `web/dist` was missing at compile time).

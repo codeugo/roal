@@ -14,7 +14,7 @@ use std::time::Duration;
 #[non_exhaustive]
 pub struct ServerConfig {
     /// Address to listen on. Port 0 picks a free port (see
-    /// [`RunningServer::local_addr`](crate::RunningServer::local_addr)).
+    /// [`Server::local_addr`](crate::Server::local_addr)).
     pub bind: SocketAddr,
     /// The secret every API request (and the WebSocket auth frame) must present.
     pub token: SecretToken,
@@ -50,7 +50,7 @@ pub struct ServerConfig {
     /// Empty (the default): only those names when [`ServerConfig::bind`] is a loopback address,
     /// any host otherwise.
     pub allowed_hosts: Vec<AllowedHost>,
-    /// How long [`RunningServer::shutdown`](crate::RunningServer::shutdown) waits for in-flight
+    /// How long [`Server::shutdown`](crate::Server::shutdown) waits for in-flight
     /// requests and WebSocket sessions to finish.
     pub shutdown_grace: Duration,
 }
