@@ -3,13 +3,13 @@
 //! [`super::app`].
 //!
 //! Everything is a stock control with its native look; the only styling is what keeps the
-//! chrome as flat as the system's own windows (see [`build_toolbar`], [`build_list`] and
-//! [`build_status_bar`]).
+//! chrome as flat as the system's own windows (see [`build_toolbar`] and [`build_list`]).
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use roal_core::InfoHash;
+use wxdragon::ffi;
 use wxdragon::prelude::*;
 
 use crate::clients;
@@ -25,9 +25,6 @@ const DEFAULT_SIZE: (i32, i32) = (880, 520);
 
 /// Side of the square image holding a row's status dot (device-independent pixels).
 const DOT_BOX: i32 = 16;
-
-/// `wxBORDER_NONE`, which `ListCtrlStyle` does not name.
-const BORDER_NONE: i64 = 0x0020_0000;
 
 /// Width of each column (device-independent pixels).
 const fn column_width(column: Column) -> i32 {
@@ -414,11 +411,8 @@ fn menu_bar() -> MenuBar {
 /// The toolbar. Start and Stop are two tools, the one that does not apply being disabled:
 /// wxdragon can neither change a tool's image and label nor remove a tool.
 ///
-/// `NoDivider`: without it the Windows toolbar draws a 2 px etched line along its top edge,
-/// which wxWidgets paints in the window colour in dark mode: a black bar under the menu bar.
-/// In dark mode the toolbar also takes the menu bar's colour (wxWidgets gives it the slightly
-/// lighter button face colour), so that the two share one flat surface as in the system's own
-/// windows; in light mode both already use the system colours.
+/// `NoDivider`: no etched line between the menu bar and the toolbar, which keeps the chrome
+/// flat.
 fn build_toolbar(frame: &Frame) -> Option<ToolBar> {
     let s = tr();
     let icons_only = ToolBarStyle::Default | ToolBarStyle::Flat | ToolBarStyle::NoDivider;
@@ -431,9 +425,6 @@ fn build_toolbar(frame: &Frame) -> Option<ToolBar> {
         icons_only | ToolBarStyle::Text
     };
     let toolbar = frame.create_tool_bar(Some(style), -1)?;
-    if cfg!(windows) && is_dark() {
-        toolbar.set_background_color(SystemSettings::get_colour(SystemColour::Menu));
-    }
     toolbar.add_tool_bundle(
         ids::START,
         s.tool_start,
@@ -479,7 +470,7 @@ fn build_toolbar(frame: &Frame) -> Option<ToolBar> {
 fn build_list(frame: &Frame) -> ListCtrl {
     let s = tr();
     let list = ListCtrl::builder(frame)
-        .with_style(ListCtrlStyle::Report | ListCtrlStyle::from_bits_retain(BORDER_NONE))
+        .with_style(ListCtrlStyle::Report | ListCtrlStyle::from_bits_retain(ffi::WXD_BORDER_NONE))
         .build();
     for (index, column) in Column::ALL.into_iter().enumerate() {
         let title = match column {
@@ -506,16 +497,10 @@ fn build_list(frame: &Frame) -> ListCtrl {
 
 /// The status bar: speed · uploaded this session · emulated client · torrent count.
 ///
-/// On Windows it has wxWidgets' default style (`wxSTB_DEFAULT_STYLE`: size grip, ellipsized
-/// fields with their full text as tooltip). Without the size grip the native control is placed
-/// with `CCS_TOP`, which draws a divider along its top edge, and in dark mode both that divider
-/// and the field borders come out black; with the grip, wxWidgets paints the dark status bar
-/// itself, with the subtle 1 px separators of the light one.
+/// It has wxWidgets' default style, `wxSTB_DEFAULT_STYLE` (size grip, ellipsized fields with
+/// their full text as tooltip), which wxdragon's own `STB_DEFAULT_STYLE` (0) does not hold.
 fn build_status_bar(frame: &Frame) -> StatusBar {
-    /// `wxSTB_SIZEGRIP | wxSTB_SHOW_TIPS | wxSTB_ELLIPSIZE_END | wxFULL_REPAINT_ON_RESIZE`.
-    const STB_DEFAULT_STYLE: i64 = 0x0010 | 0x0020 | 0x0100 | 0x0001_0000;
-    let style = if cfg!(windows) { STB_DEFAULT_STYLE } else { 0 };
-    let status = frame.create_status_bar(4, style, -1, "status");
+    let status = frame.create_status_bar(4, ffi::WXD_STB_DEFAULT_STYLE, -1, "status");
     status.set_status_widths(&[
         frame.from_dip_int(150),
         frame.from_dip_int(170),
@@ -523,10 +508,4 @@ fn build_status_bar(frame: &Frame) -> StatusBar {
         frame.from_dip_int(110),
     ]);
     status
-}
-
-/// Whether the window uses dark colours.
-fn is_dark() -> bool {
-    let window = SystemSettings::get_colour(SystemColour::Window);
-    u32::from(window.r) + u32::from(window.g) + u32::from(window.b) < 3 * 128
 }

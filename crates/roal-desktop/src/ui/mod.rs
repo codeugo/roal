@@ -144,25 +144,29 @@ fn start(
 /// Makes the toolkit draw every window in `theme` until the app quits; called before any
 /// window exists. The system theme is the one in use right now: it is asked for as light or
 /// dark, not as "the system's", which wxWidgets would follow when the system changes while the
-/// toolbar keeps the glyphs and the background it was built with.
+/// toolbar keeps the glyphs it was built with, drawn in the text colour of the start-up theme.
 fn apply_theme(theme: Theme) {
+    let apply = |appearance| {
+        let result = set_appearance(appearance);
+        if result != AppearanceResult::Ok {
+            tracing::warn!(?appearance, ?result, "cannot apply the theme");
+        }
+    };
     let dark = match theme {
         Theme::Light => false,
         Theme::Dark => true,
         Theme::System => {
-            // On Windows the toolkit only knows the system theme once it follows it.
-            let _ = set_appearance(Appearance::System);
+            // On Windows the toolkit only knows the system theme once it follows it (until
+            // then it reports the light one).
+            apply(Appearance::System);
             wxdragon::appearance::is_system_dark_mode()
         }
     };
-    let result = set_appearance(if dark {
+    apply(if dark {
         Appearance::Dark
     } else {
         Appearance::Light
     });
-    if result != AppearanceResult::Ok {
-        tracing::warn!(?theme, ?result, "cannot apply the theme");
-    }
 }
 
 /// The channel end used by the engine side: queues the message and schedules one pump on the
