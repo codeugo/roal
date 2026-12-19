@@ -55,11 +55,7 @@ impl AnnounceRequest {
             ipv4: self.ipv4,
             ipv6: self.ipv6,
         };
-        let mut query = String::with_capacity(256);
-        profile
-            .query
-            .render_into(&values, &profile.encoder, &mut query);
-        query
+        profile.query.render(&values, &profile.encoder)
     }
 }
 

@@ -1,7 +1,7 @@
 //! The announce query template (`info_hash={infohash}&peer_id={peerid}&...`).
 //!
 //! The template is parsed once into parameters made of literal and placeholder segments, so
-//! rendering is a single pass into a reusable buffer. Semantics follow JOAL:
+//! rendering is a single pass. Semantics follow JOAL:
 //! - runs of `&` collapse and leading/trailing `&` disappear;
 //! - a parameter whose whole value is `{event}` is dropped for regular announces (no event);
 //! - a parameter whose whole value is `{ip}` / `{ipv6}` is dropped when that address is unknown;
@@ -102,13 +102,15 @@ impl QueryTemplate {
                 "query contains the forbidden character {c:?}"
             )));
         }
-        let params = template
-            .split('&')
-            .filter(|p| !p.is_empty())
-            .map(parse_param)
+        let parts: Vec<&str> = template.split('&').filter(|p| !p.is_empty()).collect();
+        let params = parts
+            .iter()
+            .map(|part| parse_param(part))
             .collect::<Result<Vec<_>, _>>()?;
-        let source = params_source(template);
-        Ok(Self { source, params })
+        Ok(Self {
+            source: parts.join("&"),
+            params,
+        })
     }
 
     /// The template with `&` runs collapsed, as JOAL exposes it.
@@ -123,13 +125,9 @@ impl QueryTemplate {
             .any(|s| *s == Segment::Placeholder(placeholder))
     }
 
-    /// Renders the query (without the leading `?`) into `out`.
-    pub(crate) fn render_into(
-        &self,
-        values: &QueryValues<'_>,
-        encoder: &UrlEncoder,
-        out: &mut String,
-    ) {
+    /// Renders the query (without the leading `?`).
+    pub(crate) fn render(&self, values: &QueryValues<'_>, encoder: &UrlEncoder) -> String {
+        let mut out = String::new();
         let mut first = true;
         for param in &self.params {
             let present = match param.optional {
@@ -148,16 +146,10 @@ impl QueryTemplate {
             for segment in &param.segments {
                 match segment {
                     Segment::Literal(text) => out.push_str(text),
-                    Segment::Placeholder(p) => render_placeholder(*p, values, encoder, out),
+                    Segment::Placeholder(p) => render_placeholder(*p, values, encoder, &mut out),
                 }
             }
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn render(&self, values: &QueryValues<'_>, encoder: &UrlEncoder) -> String {
-        let mut out = String::new();
-        self.render_into(values, encoder, &mut out);
         out
     }
 }
@@ -244,14 +236,6 @@ fn is_word_assignment(text: &str) -> bool {
     text.strip_suffix('=').is_some_and(|name| {
         !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
     })
-}
-
-fn params_source(template: &str) -> String {
-    template
-        .split('&')
-        .filter(|p| !p.is_empty())
-        .collect::<Vec<_>>()
-        .join("&")
 }
 
 #[cfg(test)]
