@@ -283,7 +283,7 @@ pub(crate) fn session_ending() {
     std::mem::forget(take());
 }
 
-/// Takes the controller out once the event loop has ended (dropping it joins the runtime).
+/// Takes the controller out once the event loop has ended (dropping it stops the runtime).
 pub(crate) fn take() -> Option<Controller> {
     CONTROLLER
         .with(|cell| cell.try_borrow_mut().ok().and_then(|mut c| c.take()))

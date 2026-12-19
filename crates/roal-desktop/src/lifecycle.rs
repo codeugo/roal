@@ -7,10 +7,10 @@
 //! bounded by [`SESSION_END_TIMEOUT`], because the process is killed soon after. [`Phase`]
 //! makes both paths agree: a session end during a quit waits for that quit's shutdown.
 
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::time::Duration;
 
 use roal_core::DataDir;
+use tokio::sync::watch;
 
 use crate::i18n::Lang;
 
@@ -23,52 +23,51 @@ pub(crate) const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 pub(crate) const SESSION_END_TIMEOUT: Duration = Duration::from_secs(4);
 
 /// Where the app is in its lifetime, as seen by the quit logic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(u8)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Phase {
     /// Normal operation.
-    Running = 0,
+    #[default]
+    Running,
     /// A quit was requested; the engine is shutting down.
-    ShuttingDown = 1,
+    ShuttingDown,
     /// The engine is down.
-    Done = 2,
+    Done,
 }
 
 /// [`Phase`], shared between the UI thread and the engine runtime.
-#[derive(Debug)]
-pub(crate) struct Lifecycle(AtomicU8);
-
-impl Default for Lifecycle {
-    fn default() -> Self {
-        Self(AtomicU8::new(Phase::Running as u8))
-    }
-}
+#[derive(Debug, Default)]
+pub(crate) struct Lifecycle(watch::Sender<Phase>);
 
 impl Lifecycle {
     /// The current phase.
+    #[cfg(test)]
     pub(crate) fn phase(&self) -> Phase {
-        match self.0.load(Ordering::Acquire) {
-            0 => Phase::Running,
-            1 => Phase::ShuttingDown,
-            _ => Phase::Done,
-        }
+        *self.0.borrow()
     }
 
     /// Moves from `Running` to `ShuttingDown`; `false` if a shutdown already started.
     pub(crate) fn begin_shutdown(&self) -> bool {
-        self.0
-            .compare_exchange(
-                Phase::Running as u8,
-                Phase::ShuttingDown as u8,
-                Ordering::AcqRel,
-                Ordering::Acquire,
-            )
-            .is_ok()
+        self.0.send_if_modified(|phase| {
+            let begins = *phase == Phase::Running;
+            if begins {
+                *phase = Phase::ShuttingDown;
+            }
+            begins
+        })
     }
 
     /// Marks the shutdown as complete.
     pub(crate) fn finish_shutdown(&self) {
-        self.0.store(Phase::Done as u8, Ordering::Release);
+        self.0.send_replace(Phase::Done);
+    }
+
+    /// Waits for the shutdown to be complete.
+    pub(crate) async fn shutdown_done(&self) {
+        self.0
+            .subscribe()
+            .wait_for(|phase| *phase == Phase::Done)
+            .await
+            .expect("the sender lives as long as self");
     }
 }
 

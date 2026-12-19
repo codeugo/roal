@@ -1,4 +1,4 @@
-//! The engine side of the app: a tokio runtime on a background thread runs the `roal-core`
+//! The engine side of the app: the worker threads of a tokio runtime run the `roal-core`
 //! engine; the UI thread talks to it with [`Command`]s and hears back through [`Message`]s
 //! delivered by a [`Sink`] (which marshals them onto the UI thread, see `ui::post`).
 //!
@@ -12,16 +12,17 @@
 //! two; when it falls behind and the broadcast channel drops events, it sends a fresh snapshot.
 //! Nothing here touches wxWidgets.
 
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use roal_core::model::{Event, Snapshot};
 use roal_core::{DataDir, EngineHandle, EngineOptions, InfoHash};
-use tokio::sync::{broadcast::error::RecvError, mpsc, oneshot};
+use tokio::sync::{broadcast::error::RecvError, mpsc};
 
 use crate::i18n::tr;
-use crate::lifecycle::{Lifecycle, Phase, SESSION_END_TIMEOUT, SHUTDOWN_TIMEOUT};
+use crate::lifecycle::{Lifecycle, SESSION_END_TIMEOUT, SHUTDOWN_TIMEOUT};
 use crate::torrents;
 
 /// What the UI asks the engine to do.
@@ -70,67 +71,45 @@ pub(crate) enum Message {
 /// Delivers [`Message`]s to the UI thread. Called from runtime threads.
 pub(crate) type Sink = Arc<dyn Fn(Message) + Send + Sync>;
 
-/// The tokio runtime, on a thread of its own.
+/// The tokio runtime, used from the UI thread; its worker threads run the engine.
 ///
 /// [`Runtime::stop`] ends it; it must run while the process is alive and well: when Windows
 /// ends the session, wxWidgets lets the C runtime exit the process right after the
 /// `WM_ENDSESSION` handler, which kills the other threads before the main thread's
-/// thread-locals are destroyed, and joining a killed thread then aborts. So the session-end
+/// thread-locals are destroyed, and waiting for a killed thread then aborts. So the session-end
 /// path stops the runtime explicitly once the engine is down.
 #[derive(Debug)]
-pub(crate) struct Runtime {
-    handle: tokio::runtime::Handle,
-    stop: std::sync::Mutex<Option<oneshot::Sender<()>>>,
-    thread: std::sync::Mutex<Option<std::thread::JoinHandle<()>>>,
-}
+pub(crate) struct Runtime(RefCell<Option<tokio::runtime::Runtime>>);
 
 impl Runtime {
-    /// Starts the runtime thread.
+    /// Starts the runtime.
     pub(crate) fn start() -> std::io::Result<Self> {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .thread_name("roal-engine")
             .enable_all()
             .build()?;
-        let handle = runtime.handle().clone();
-        let (stop, stopped) = oneshot::channel::<()>();
-        let thread = std::thread::Builder::new()
-            .name("roal-runtime".into())
-            .spawn(move || {
-                runtime.block_on(async {
-                    let _ = stopped.await;
-                });
-                runtime.shutdown_timeout(Duration::from_secs(1));
-            })?;
-        Ok(Self {
-            handle,
-            stop: std::sync::Mutex::new(Some(stop)),
-            thread: std::sync::Mutex::new(Some(thread)),
-        })
+        Ok(Self(RefCell::new(Some(runtime))))
     }
 
     /// Runs `future` to completion from a non-runtime thread (the UI thread), giving up after
     /// `timeout`. `None` as well once the runtime is stopped.
     pub(crate) fn block_on<F: Future>(&self, timeout: Duration, future: F) -> Option<F::Output> {
-        if self.is_stopped() {
-            return None;
-        }
-        self.handle
+        self.0
+            .borrow()
+            .as_ref()?
             .block_on(async { tokio::time::timeout(timeout, future).await.ok() })
     }
 
-    /// Stops the runtime and waits for its thread (idempotent).
+    /// Stops the runtime, waiting a second at most for its tasks (idempotent).
     pub(crate) fn stop(&self) {
-        if let Some(stop) = self.stop.lock().ok().and_then(|mut stop| stop.take()) {
-            let _ = stop.send(());
-        }
-        if let Some(thread) = self.thread.lock().ok().and_then(|mut thread| thread.take()) {
-            let _ = thread.join();
+        if let Some(runtime) = self.0.borrow_mut().take() {
+            runtime.shutdown_timeout(Duration::from_secs(1));
         }
     }
 
     fn is_stopped(&self) -> bool {
-        self.stop.lock().map_or(true, |stop| stop.is_none())
+        self.0.borrow().is_none()
     }
 }
 
@@ -156,23 +135,19 @@ impl Bridge {
         data_dir: DataDir,
         sink: Sink,
     ) -> Result<Self, roal_core::Error> {
-        let spawned = runtime.block_on(
-            Duration::from_secs(60),
-            EngineHandle::spawn(data_dir, EngineOptions::default()),
-        );
-        let engine = spawned.unwrap_or(Err(roal_core::Error::EngineStopped))?;
         let lifecycle = Arc::new(Lifecycle::default());
         let (commands, receiver) = mpsc::unbounded_channel();
-        let events = engine.subscribe();
-        runtime
-            .handle
-            .spawn(forward_events(engine.clone(), events, sink.clone()));
-        runtime.handle.spawn(run_commands(
-            engine.clone(),
-            receiver,
-            sink,
-            lifecycle.clone(),
-        ));
+        let spawned = runtime.block_on(Duration::from_secs(60), {
+            let lifecycle = lifecycle.clone();
+            async move {
+                let engine = EngineHandle::spawn(data_dir, EngineOptions::default()).await?;
+                let events = engine.subscribe();
+                tokio::spawn(forward_events(engine.clone(), events, sink.clone()));
+                tokio::spawn(run_commands(engine.clone(), receiver, sink, lifecycle));
+                Ok::<_, roal_core::Error>(engine)
+            }
+        });
+        let engine = spawned.unwrap_or(Err(roal_core::Error::EngineStopped))?;
         Ok(Self {
             engine,
             commands,
@@ -194,7 +169,7 @@ impl Bridge {
 
     /// The shutdown phase.
     #[cfg(test)]
-    fn phase(&self) -> Phase {
+    fn phase(&self) -> crate::lifecycle::Phase {
         self.lifecycle.phase()
     }
 
@@ -214,16 +189,14 @@ impl Bridge {
                 }
                 lifecycle.finish_shutdown();
             } else {
-                while lifecycle.phase() != Phase::Done {
-                    tokio::time::sleep(Duration::from_millis(50)).await;
-                }
+                lifecycle.shutdown_done().await;
             }
         };
         if runtime.block_on(SESSION_END_TIMEOUT, wait).is_none() {
             tracing::warn!(timeout = ?SESSION_END_TIMEOUT, "engine shutdown cut short by the session end");
         }
-        // The process may be torn down right after: end the runtime thread while it can be
-        // joined (see `Runtime`).
+        // The process may be torn down right after: end the runtime while its threads can be
+        // waited for (see `Runtime`).
         runtime.stop();
     }
 }
@@ -372,6 +345,7 @@ async fn add(engine: &EngineHandle, paths: Vec<PathBuf>, sink: &Sink) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lifecycle::Phase;
     use std::sync::Mutex;
 
     /// Collects the messages; `wait` polls for one matching a predicate.
