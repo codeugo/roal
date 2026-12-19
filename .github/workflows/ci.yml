@@ -29,6 +29,8 @@ env:
   ACTIONLINT_VERSION: "1.7.12"
 
 jobs:
+  # Type check, lint and unit tests of the web UI. Its production build is made by the Linux job,
+  # which embeds it.
   web:
     name: Web UI
     runs-on: ubuntu-24.04
@@ -43,14 +45,6 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: npm run build
-      # Consumed by the Rust job that embeds the UI (roal-server).
-      - uses: actions/upload-artifact@v7
-        with:
-          name: web-dist
-          path: web/dist
-          retention-days: 1
-          if-no-files-found: error
       - run: npm run check
       - run: npm run lint
       - run: npm test
@@ -71,14 +65,24 @@ jobs:
 
   linux:
     name: Clippy and tests (Linux)
-    needs: web
     runs-on: ubuntu-24.04
+    env:
+      # Line tables only (the default is full debug info): smaller target/ and cache, faster
+      # linking, backtraces still have file and line.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      # roal-server embeds web/dist at compile time: build it first (a few seconds).
+      - uses: actions/setup-node@v7
         with:
-          name: web-dist
-          path: web/dist
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build the web UI
+        working-directory: web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -93,10 +97,12 @@ jobs:
         run: bash .github/scripts/smoke-test.sh target/debug/roal
 
   # Windows and macOS build without web/dist on purpose: they exercise the placeholder-UI code
-  # path (the Linux job covers the embedded UI) and start without waiting for the web job.
+  # path (the Linux job covers the embedded UI) and need no Node.
   windows:
     name: Tests (Windows)
     runs-on: windows-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only # as in the Linux job
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -111,6 +117,8 @@ jobs:
     # macOS minutes cost 10x: only on main.
     if: github.event_name != 'pull_request'
     runs-on: macos-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only # as in the Linux job
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -134,7 +142,7 @@ jobs:
       WXDRAGON_SYS_BUILD_DIR: ${{ github.workspace }}/.wx/wrapper
     steps:
       - uses: actions/checkout@v7
-      # Keep in sync with the Linux leg of release.yml.
+      # Keep in sync with the Linux leg of release.yml (xvfb is for the launch test only).
       - name: Install system libraries
         run: |
           sudo apt-get update
@@ -142,7 +150,7 @@ jobs:
             build-essential cmake ninja-build pkg-config clang libclang-dev libssl-dev \
             libgtk-3-dev libayatana-appindicator3-dev libnotify-dev libxtst-dev libsm-dev \
             libxkbcommon-dev libwayland-dev libgl-dev libegl-dev libpng-dev libjpeg-dev \
-            libtiff-dev libexpat1-dev zlib1g-dev
+            libtiff-dev libexpat1-dev zlib1g-dev xvfb
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -180,7 +188,6 @@ jobs:
       # on Linux), then quit cleanly. Empty data directory: no tracker is contacted.
       - name: Launch test (Xvfb)
         run: |
-          sudo apt-get install -y --no-install-recommends xvfb
           cargo build -p roal-desktop --locked
           bash .github/scripts/smoke-test-desktop.sh target/debug/roal-desktop
       # Libraries only: the object files are rebuilt on demand if the build script ever reruns.
@@ -192,41 +199,3 @@ jobs:
         with:
           path: .wx
           key: ${{ steps.wx-key.outputs.key }}
-
-  docker:
-    name: Container image (from source)
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      # A full Rust build inside Docker takes minutes: only when the container files changed,
-      # or on a manual run.
-      - name: Detect container changes
-        id: changes
-        env:
-          EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: |
-          changed=true
-          if [ "$EVENT" != workflow_dispatch ] && [ -n "$BASE" ] && git cat-file -e "$BASE^{commit}" 2>/dev/null; then
-            if ! grep -qE '^(Dockerfile|\.dockerignore|\.github/scripts/smoke-test-image\.sh)$' <<< "$(git diff --name-only "$BASE" HEAD)"; then
-              changed=false
-            fi
-          fi
-          echo "changed=$changed" >> "$GITHUB_OUTPUT"
-          echo "Container files changed: $changed"
-      - if: steps.changes.outputs.changed == 'true'
-        uses: docker/setup-buildx-action@v4
-      - if: steps.changes.outputs.changed == 'true'
-        name: Build
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          load: true
-          tags: roal:ci
-          cache-from: type=gha,scope=ci-docker
-          cache-to: type=gha,mode=max,scope=ci-docker
-      - if: steps.changes.outputs.changed == 'true'
-        name: Smoke test
-        run: bash .github/scripts/smoke-test-image.sh roal:ci

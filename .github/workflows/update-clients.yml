@@ -36,13 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Source tarballs already analysed (the script caches them under ~/.cache/qbt_analyzer).
-      - uses: actions/cache@v6
-        with:
-          path: ~/.cache/qbt_analyzer
-          key: qbt-analyzer-${{ hashFiles('resources/clients/qbittorrent-*.client') }}
-          restore-keys: qbt-analyzer-
-
+      # No caches here: GitHub evicts a cache unused for 7 days, and this runs every 14.
       - name: Generate missing profiles
         env:
           # Authenticated GitHub API calls (higher rate limit).
@@ -69,10 +63,6 @@ jobs:
       # The profile tests parse every bundled profile and check JOAL's invariants.
       - if: steps.diff.outputs.changed == 'true'
         uses: dtolnay/rust-toolchain@stable
-      - if: steps.diff.outputs.changed == 'true'
-        uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: update-clients
       - if: steps.diff.outputs.changed == 'true'
         name: Check that every bundled profile loads
         run: cargo test -p roal-core --lib --locked -- "profile::"
