@@ -78,7 +78,12 @@ pub(crate) async fn run(ctx: &Ctx, args: StatusArgs) -> anyhow::Result<()> {
                     continue;
                 }
                 match serde_json::from_str::<Frame>(text.as_str()) {
-                    Ok(Frame::Snapshot { snapshot }) => state = Some(*snapshot),
+                    Ok(Frame::Snapshot { snapshot }) => {
+                        if !interactive {
+                            output::println(&summary_line(&snapshot))?;
+                        }
+                        state = Some(*snapshot);
+                    }
                     Ok(Frame::Event(event)) => {
                         let Some(snapshot) = state.as_mut() else { continue };
                         if let Event::Notice { level, message } = &event {
@@ -92,7 +97,10 @@ pub(crate) async fn run(ctx: &Ctx, args: StatusArgs) -> anyhow::Result<()> {
                                 output::println(&line)?;
                             }
                         }
-                        let summary = matches!(event, Event::Stats { .. });
+                        let summary = matches!(
+                            event,
+                            Event::Stats { .. } | Event::SeedingStarted { .. } | Event::SeedingStopped
+                        );
                         apply(snapshot, event);
                         if !interactive && summary {
                             output::println(&summary_line(snapshot))?;
