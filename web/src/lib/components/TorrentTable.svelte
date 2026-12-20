@@ -205,7 +205,7 @@
     }
     e.preventDefault();
     // Like native lists: with nothing selected, the first arrow press selects the focused row.
-    if (selection.selected.size === 0 && at >= 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    if (!mod && selection.selected.size === 0 && at >= 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       target = at;
     }
     const clamped = Math.max(0, Math.min(n - 1, target));
