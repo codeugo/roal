@@ -1,6 +1,7 @@
 //! One engine per data directory: an OS file lock, per open file, released by the kernel on exit.
 
 use std::fs::{File, OpenOptions, TryLockError};
+use std::io::ErrorKind;
 use std::time::{Duration, Instant};
 
 use crate::data_dir::DataDir;
@@ -74,11 +75,13 @@ impl Drop for InstanceLock {
 }
 
 pub(crate) fn is_locked(data_dir: &DataDir) -> Result<bool> {
-    if !data_dir.lock_file().exists() {
-        return Ok(false);
-    }
+    let path = data_dir.lock_file();
+    let file = match File::open(&path) {
+        Ok(file) => file,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(Error::io(format!("cannot open {}", path.display()), e)),
+    };
     // Shared, so two concurrent probes do not mistake each other for an engine.
-    let file = open(data_dir)?;
     match file.try_lock_shared() {
         Ok(()) => {
             let _ = file.unlock();
