@@ -270,12 +270,7 @@ impl TorrentList {
             return Change::None;
         }
         self.sort = sort;
-        if self.is_sorted() {
-            Change::None
-        } else {
-            self.sort_rows();
-            Change::Layout
-        }
+        self.after_values_changed(Change::None)
     }
 
     pub(crate) fn upsert(&mut self, torrent: &Torrent) -> Change {
