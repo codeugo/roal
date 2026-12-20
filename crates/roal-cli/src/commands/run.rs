@@ -1,5 +1,4 @@
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -84,8 +83,7 @@ pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
         // The event stream only ends with the engine.
         _ = &mut logger => true,
     };
-    let instance_path = server.is_some().then(|| data.instance_file());
-    tokio::spawn(force_exit_on_second_signal(instance_path));
+    tokio::spawn(force_exit_on_second_signal());
 
     if let Some(server) = server {
         server.shutdown().await;
@@ -240,12 +238,10 @@ fn banner(ctx: &Ctx, server: &Server, token: &SecretToken, stored: bool, exposed
     output::eprintln(&lines.join("\n"));
 }
 
-async fn force_exit_on_second_signal(instance_file: Option<PathBuf>) {
+/// The `instance.json` left behind is stale once the lock is gone, as after a crash.
+async fn force_exit_on_second_signal() {
     signals::terminate().await;
     tracing::warn!("forced exit");
-    if let Some(path) = instance_file {
-        let _ = std::fs::remove_file(path);
-    }
     std::process::exit(130);
 }
 
