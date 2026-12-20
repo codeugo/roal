@@ -146,7 +146,7 @@ impl Session {
         let token = match tokio::time::timeout(AUTH_TIMEOUT, self.read_auth()).await {
             Ok(Ok(token)) => token,
             Ok(Err(end)) => return end,
-            Err(_) => return End::Close(CLOSE_UNAUTHORIZED, "authentication timed out"),
+            Err(_) => return End::Close(close_code::AGAIN, "authentication timed out"),
         };
         if let Err(rejection) = self.state.auth.verify(client.ip(), token.as_deref()) {
             rejection.delay().await;

@@ -974,7 +974,7 @@ async fn event_stream_requires_auth_within_five_seconds() {
     let h = Harness::start(|_| {}).await;
     let mut socket = open_socket(h.addr(), "/api/v1/events", None).await.unwrap();
     let started = std::time::Instant::now();
-    assert_eq!(close_code(&mut socket).await, CloseCode::from(4401));
+    assert_eq!(close_code(&mut socket).await, CloseCode::Again);
     let waited = started.elapsed();
     assert!(waited >= Duration::from_millis(4500), "{waited:?}");
     h.stop().await;
