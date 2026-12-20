@@ -142,7 +142,6 @@ impl HostPolicy {
         let Some((host, port)) = authority.and_then(split_authority) else {
             return false;
         };
-        let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
         host == "localhost"
             || host.ends_with(".localhost")
             || host.parse::<IpAddr>().is_ok()

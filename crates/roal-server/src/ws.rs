@@ -107,10 +107,7 @@ fn same_origin(headers: &HeaderMap) -> bool {
         return false;
     };
     let normalize = |authority| {
-        split_authority(authority).map(|(name, port): (&str, Option<u16>)| {
-            let name = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
-            (name, port.unwrap_or(default_port))
-        })
+        split_authority(authority).map(|(name, port)| (name, port.unwrap_or(default_port)))
     };
     // An origin is `scheme://host[:port]`, nothing more.
     if origin_authority.contains(['/', '@', '?', '#']) {
