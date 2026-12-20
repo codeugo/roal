@@ -5,6 +5,7 @@ use std::path::Path;
 use auto_launch::{AutoLaunch, AutoLaunchBuilder};
 
 use crate::cli;
+use crate::i18n::tr;
 
 const NAME: &str = "ROAL";
 
@@ -50,7 +51,7 @@ impl Autostart {
         let auto = self
             .inner
             .as_ref()
-            .ok_or_else(|| "launch at login is not available on this system".to_owned())?;
+            .ok_or_else(|| tr().launch_at_login_unavailable.to_owned())?;
         let result = if enabled {
             auto.enable()
         } else {
