@@ -78,6 +78,5 @@ fn main() -> ExitCode {
     }
 
     // Start-up failures exit with status 1 from inside.
-    ui::run(args, data, server);
-    ExitCode::SUCCESS
+    ui::run(args, data, server)
 }

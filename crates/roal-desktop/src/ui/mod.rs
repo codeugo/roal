@@ -10,6 +10,7 @@ mod tray;
 mod window;
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -29,17 +30,22 @@ pub(crate) fn run(
     args: LaunchArgs,
     data: Option<(DataDir, SettingsStore)>,
     server: Option<instance::Server>,
-) {
+) -> ExitCode {
     let result = wxdragon::main(move |wx| {
         if let Err(message) = start(wx, &args, data, server) {
             fatal(&message.0, &message.1);
         }
     });
-    if let Err(error) = result {
-        tracing::warn!(%error, "the event loop ended with an error");
-    }
+    let code = match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(%error, "the event loop ended with an error");
+            ExitCode::FAILURE
+        }
+    };
     drop(app::take());
     tracing::info!("exited");
+    code
 }
 
 /// On failure, the dialog `(title, message)` to show.
