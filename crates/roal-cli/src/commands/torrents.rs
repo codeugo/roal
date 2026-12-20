@@ -23,7 +23,7 @@ pub(crate) async fn run(ctx: &Ctx, command: TorrentsCommand) -> anyhow::Result<(
             }
             if instance.is_none() && std::io::stdout().is_terminal() {
                 output::eprintln(&ctx.err.paint(
-                    "No running instance: listing the torrents directory.",
+                    "No control endpoint to ask: listing the torrents directory.",
                     style::DIM,
                 ));
             }
