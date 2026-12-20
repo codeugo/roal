@@ -385,8 +385,7 @@ impl Actor {
         let mut rng = options
             .rng_seed
             .map_or_else(rand::make_rng::<StdRng>, StdRng::seed_from_u64);
-        let saved_port = state.peer_port.filter(|_| options.listen_port.is_none());
-        let peer = net::bind_peer_port(options.listen_port, saved_port, &mut rng).await?;
+        let peer = net::bind_peer_port(options.listen_port, state.peer_port, &mut rng).await?;
         let port = peer.port;
         tracing::info!(port, udp = peer.udp_v4.is_some(), "peer port bound");
         let mut state = state;
