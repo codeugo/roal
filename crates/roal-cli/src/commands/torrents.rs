@@ -10,7 +10,7 @@ use roal_core::{DataDir, InfoHash, Metainfo, Timestamp};
 use crate::cli::TorrentsCommand;
 use crate::client::ApiClient;
 use crate::context::Ctx;
-use crate::error::Failure;
+use crate::error::{Failure, Kind};
 use crate::output::{self, Align, Cell, Painter, Table, style};
 
 pub(crate) async fn run(ctx: &Ctx, command: TorrentsCommand) -> anyhow::Result<()> {
@@ -168,6 +168,8 @@ async fn list(ctx: &Ctx, instance: Option<&ApiClient>) -> anyhow::Result<Vec<Tor
 
 async fn add(ctx: &Ctx, instance: Option<&ApiClient>, files: &[PathBuf]) -> anyhow::Result<()> {
     let mut failed = 0;
+    // Usage only if every failure was: an unreachable instance or a rejected token says so.
+    let mut kind = Kind::Usage;
     for path in files {
         match add_one(ctx, instance, path).await {
             Ok(torrent) => output::println(&format!(
@@ -179,15 +181,21 @@ async fn add(ctx: &Ctx, instance: Option<&ApiClient>, files: &[PathBuf]) -> anyh
             ))?,
             Err(error) => {
                 failed += 1;
+                match crate::error::kind_of(&error) {
+                    Kind::Usage => {}
+                    other => kind = other,
+                }
                 crate::error::report(&error.context(path.display().to_string()), ctx.err);
             }
         }
     }
     match failed {
         0 => Ok(()),
-        n => {
-            Err(Failure::usage(format!("{n} of {} file(s) could not be added", files.len())).into())
-        }
+        n => Err(Failure::new(
+            kind,
+            format!("{n} of {} file(s) could not be added", files.len()),
+        )
+        .into()),
     }
 }
 

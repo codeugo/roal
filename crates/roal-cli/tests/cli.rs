@@ -313,6 +313,21 @@ fn management_commands_need_an_instance() {
         &["status", "--url", "http://127.0.0.1:9/", "--token", "x"],
     ));
     assert_eq!(code, 3, "unreachable remote");
+    let file = dir.path().join("in.torrent");
+    std::fs::write(&file, torrent("in", 1000)).unwrap();
+    let (code, _) = failure(&mut roal(
+        dir.path(),
+        &[
+            "torrents",
+            "add",
+            file.to_str().unwrap(),
+            "--url",
+            "http://127.0.0.1:9/",
+            "--token",
+            "x",
+        ],
+    ));
+    assert_eq!(code, 3, "add to an unreachable remote");
 }
 
 #[test]
