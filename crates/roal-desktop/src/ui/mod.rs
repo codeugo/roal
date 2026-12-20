@@ -71,6 +71,16 @@ fn start(
     let pump_scheduled = Arc::new(AtomicBool::new(false));
     let sink = sink(sender, Arc::clone(&pump_scheduled));
     let leaving = Arc::new(AtomicBool::new(false));
+    // Before the engine loads, which can outlast a second launch's patience; requests queue meanwhile.
+    if let Some(server) = server {
+        let forward = Arc::clone(&sink);
+        let result = server.serve(Arc::clone(&leaving), move |request| {
+            forward(Message::SecondLaunch(request));
+        });
+        if let Err(error) = result {
+            tracing::warn!(%error, "cannot serve second launches");
+        }
+    }
     let bridge = Bridge::start(&runtime, data_dir.clone(), Arc::clone(&sink)).map_err(|error| {
         tracing::error!(%error, "the engine could not start");
         match error {
@@ -99,7 +109,7 @@ fn start(
         data_dir,
         messages,
         pump_scheduled,
-        leaving: Arc::clone(&leaving),
+        leaving,
     });
 
     // macOS: Finder opens, Dock clicks, logout.
@@ -112,16 +122,6 @@ fn start(
     // Windows: wx's default closes the window, which hides to the tray and so blocks the logoff.
     wx.on_query_end_session(|event| event.skip(false));
     wx.on_end_session(|_| app::session_ending());
-
-    if let Some(server) = server {
-        let forward = Arc::clone(&sink);
-        let result = server.serve(leaving, move |request| {
-            forward(Message::SecondLaunch(request));
-        });
-        if let Err(error) = result {
-            tracing::warn!(%error, "cannot serve second launches");
-        }
-    }
     app::with_controller(|controller| controller.start(args));
     Ok(())
 }
