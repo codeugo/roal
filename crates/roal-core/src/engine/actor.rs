@@ -1272,7 +1272,7 @@ impl Actor {
             tracing::info!(
                 torrent = %Escaped(entry.meta.name()),
                 event = ?meta.event,
-                uploaded = meta.uploaded,
+                uploaded = exchange.uploaded,
                 seeders = response.complete,
                 leechers = response.incomplete,
                 interval = response.interval,
