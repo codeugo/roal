@@ -227,15 +227,14 @@ async fn run_commands(
             }
             Command::Add(paths) => add(&engine, paths, &sink).await,
             Command::Remove(hashes) => {
+                let mut errors = Vec::new();
                 for info_hash in hashes {
                     if let Err(error) = engine.remove_torrent(info_hash).await {
                         tracing::warn!(%error, %info_hash, "cannot remove torrent");
-                        sink(Message::Failed {
-                            title: tr().cannot_remove,
-                            message: error.to_string(),
-                        });
+                        errors.push(error.to_string());
                     }
                 }
+                report(&sink, tr().cannot_remove, &errors);
             }
             Command::Pause(hashes) => set_paused(&engine, hashes, true, &sink).await,
             Command::Resume(hashes) => set_paused(&engine, hashes, false, &sink).await,
@@ -256,6 +255,7 @@ async fn run_commands(
 }
 
 async fn set_paused(engine: &EngineHandle, hashes: Vec<InfoHash>, paused: bool, sink: &Sink) {
+    let mut errors = Vec::new();
     for info_hash in hashes {
         let outcome = if paused {
             engine.pause_torrent(info_hash).await
@@ -264,15 +264,24 @@ async fn set_paused(engine: &EngineHandle, hashes: Vec<InfoHash>, paused: bool, 
         };
         if let Err(error) = outcome {
             tracing::warn!(%error, %info_hash, paused, "cannot pause or resume torrent");
-            sink(Message::Failed {
-                title: if paused {
-                    tr().cannot_pause
-                } else {
-                    tr().cannot_resume
-                },
-                message: error.to_string(),
-            });
+            errors.push(error.to_string());
         }
+    }
+    let title = if paused {
+        tr().cannot_pause
+    } else {
+        tr().cannot_resume
+    };
+    report(sink, title, &errors);
+}
+
+/// One dialog for a whole selection, as for added files.
+fn report(sink: &Sink, title: &'static str, errors: &[String]) {
+    if !errors.is_empty() {
+        sink(Message::Failed {
+            title,
+            message: errors.join("\n"),
+        });
     }
 }
 
@@ -342,11 +351,20 @@ mod tests {
         collector.wait("add failure", |m| {
             matches!(m, Message::AddFailed(failures) if failures.len() == 1 && failures[0].0 == "notes.txt")
         });
-        bridge.send(Command::Resume(vec![InfoHash::new([7; 20])]));
+        bridge.send(Command::Resume(vec![
+            InfoHash::new([7; 20]),
+            InfoHash::new([8; 20]),
+        ]));
         collector.wait(
             "resume failure",
-            |m| matches!(m, Message::Failed { title, .. } if *title == tr().cannot_resume),
+            |m| matches!(m, Message::Failed { title, message } if *title == tr().cannot_resume && message.lines().count() == 2),
         );
+        let messages = collector.0.lock().unwrap();
+        let failures = messages
+            .iter()
+            .filter(|m| matches!(m, Message::Failed { .. }));
+        assert_eq!(failures.count(), 1, "one dialog for the selection");
+        drop(messages);
 
         bridge.send(Command::Shutdown);
         collector.wait("shutdown", |m| matches!(m, Message::ShutdownComplete));
