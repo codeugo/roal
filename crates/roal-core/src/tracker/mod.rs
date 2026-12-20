@@ -184,9 +184,7 @@ impl Announcer for TrackerClient {
                 .await;
             }
             let query = request.query();
-            let url = request
-                .url
-                .with_target(request.url.target_with_query(&query));
+            let url = request.url.with_query(&query);
             let headers: Vec<(&str, &str)> = request.profile.headers().collect();
             tracing::debug!(tracker = %request.url, event = ?request.event, "announcing");
             let response = http::get(&self.connector, &url, &headers, self.request_timeout).await?;
