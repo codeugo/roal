@@ -328,7 +328,9 @@ jobs:
               cargo generate-rpm -p crates/roal-desktop --target x86_64-unknown-linux-gnu
               # The .deb's dependencies must resolve on the distribution it is built on.
               sudo apt-get install -y --no-install-recommends ./target/packages/*.deb
-              dpkg -L roal-desktop | grep -E '^/usr/(bin/roal-desktop|share/applications/roal-desktop\.desktop)$'
+              files=$(dpkg -L roal-desktop)
+              grep -Fx /usr/bin/roal-desktop <<< "$files"
+              grep -Fx /usr/share/applications/roal-desktop.desktop <<< "$files"
               ;;
             macOS) package universal-apple-darwin app,dmg ;;
             Windows)
