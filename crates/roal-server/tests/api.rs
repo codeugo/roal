@@ -749,7 +749,7 @@ async fn any_host_is_served_when_bound_elsewhere_without_a_list() {
     let engine = EngineHandle::spawn(DataDir::new(dir.path()), options)
         .await
         .unwrap();
-    // Not a loopback address, yet only reachable from this machine.
+    // Not a loopback address: no host restriction applies.
     let config = ServerConfig::new(
         "0.0.0.0:0".parse().unwrap(),
         SecretToken::new(TOKEN).unwrap(),
