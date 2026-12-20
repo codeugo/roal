@@ -70,14 +70,13 @@ describe('backoffDelay', () => {
 });
 
 describe('ApiError.from', () => {
-  it('normalises the shapes the transports reject with', () => {
-    expect(ApiError.from({ code: 'invalid_config', message: 'bad' })).toMatchObject({
-      code: 'invalid_config',
-      message: 'bad',
+  it('keeps an ApiError and wraps any other error', () => {
+    const conflict = new ApiError('conflict', 'dup', 409);
+    expect(ApiError.from(conflict)).toBe(conflict);
+    expect(ApiError.from(new TypeError('Failed to fetch'))).toMatchObject({
+      code: 'network',
+      message: 'Failed to fetch',
     });
-    expect(ApiError.from(new TypeError('Failed to fetch')).code).toBe('network');
-    expect(ApiError.from('boom').message).toBe('boom');
-    expect(new ApiError('internal', 'x', 401).unauthorized).toBe(true);
   });
 });
 
@@ -85,7 +84,7 @@ describe('addEach', () => {
   it('collects per-file outcomes in order', async () => {
     const files = [new File(['d'], 'a.torrent'), new File(['x'], 'b.torrent')];
     const results = await addEach(files, async (f) => {
-      if (f.name === 'b.torrent') throw { code: 'invalid_torrent', message: 'nope' };
+      if (f.name === 'b.torrent') throw new ApiError('invalid_torrent', 'nope', 400);
       return { name: 'a' } as Torrent;
     });
     expect(results[0]).toMatchObject({ name: 'a.torrent', ok: true });

@@ -1,6 +1,6 @@
-import { addEach, ApiError, isErrorBody } from './transport';
+import { addEach, ApiError } from './transport';
 import type { AddTorrentResult, ConnectionStatus, Transport } from './transport';
-import type { AnnounceRecord, Config, Snapshot, StreamMessage, Torrent } from './types';
+import type { AnnounceRecord, ApiErrorBody, Config, Snapshot, StreamMessage, Torrent } from './types';
 
 /** Exponential backoff with ±20 % jitter, capped at 15 s. */
 export function backoffDelay(attempt: number, random: number = Math.random()): number {
@@ -16,23 +16,13 @@ function apiUrl(path: string): URL {
   return new URL(`api/v1${path}`, document.baseURI);
 }
 
-function statusToCode(status: number): string {
-  switch (status) {
-    case 400:
-      return 'invalid_config';
-    case 401:
-      return 'unauthorized';
-    case 404:
-      return 'not_found';
-    case 409:
-      return 'conflict';
-    case 413:
-      return 'payload_too_large';
-    case 429:
-      return 'too_many_requests';
-    default:
-      return 'internal';
-  }
+function isErrorBody(value: unknown): value is ApiErrorBody {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    typeof (value as ApiErrorBody).code === 'string' &&
+    typeof (value as ApiErrorBody).message === 'string'
+  );
 }
 
 export class HttpTransport implements Transport {
@@ -73,7 +63,7 @@ export class HttpTransport implements Transport {
       }
       const inner = (payload as { error?: unknown } | null)?.error;
       if (isErrorBody(inner)) throw new ApiError(inner.code, inner.message, res.status);
-      throw new ApiError(statusToCode(res.status), res.statusText || `HTTP ${res.status}`, res.status);
+      throw new ApiError('internal', res.statusText || `HTTP ${res.status}`, res.status);
     }
     if (res.status === 204 || res.headers.get('Content-Length') === '0') return undefined as T;
     return (await res.json()) as T;

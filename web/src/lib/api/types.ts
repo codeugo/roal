@@ -95,7 +95,9 @@ export type RoalEvent =
 export type StreamMessage = RoalEvent | { type: 'snapshot'; snapshot: Snapshot };
 
 export type ErrorCode =
+  | 'bad_request'
   | 'unauthorized'
+  | 'forbidden'
   | 'invalid_config'
   | 'invalid_torrent'
   | 'not_found'
@@ -108,6 +110,6 @@ export type ErrorCode =
 
 /** Inside `{"error": {...}}`. */
 export interface ApiErrorBody {
-  code: ErrorCode | string;
+  code: ErrorCode;
   message: string;
 }
