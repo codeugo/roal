@@ -81,10 +81,6 @@ jobs:
               publish=true
             fi
           fi
-          web_version=$(python3 -c 'import json; print(json.load(open("web/package.json"))["version"])')
-          if [ "$web_version" != "$version" ]; then
-            echo "::warning::web/package.json is at $web_version, the workspace at $version."
-          fi
           prerelease=false
           case "$version" in *-*) prerelease=true ;; esac
           {
