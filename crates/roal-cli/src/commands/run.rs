@@ -66,6 +66,11 @@ pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
     if args.serve.paused {
         tracing::info!("seeding is paused: start it from the UI or with `roal start`");
     } else if let Err(error) = engine.start().await {
+        if args.no_control {
+            // Nothing could start it later.
+            let _ = engine.shutdown().await;
+            return Err(anyhow::Error::new(error).context("cannot start seeding"));
+        }
         // Keep running: the configuration can be fixed live.
         tracing::error!("cannot start seeding: {error}");
     }

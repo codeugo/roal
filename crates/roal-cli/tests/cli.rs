@@ -379,6 +379,23 @@ fn desktop_owned_data_directory() {
 }
 
 #[test]
+fn run_without_control_exits_when_seeding_cannot_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    stdout(&mut roal(data, &["init"]));
+    let config = std::fs::read_to_string(data.join("config.json")).unwrap();
+    std::fs::write(
+        data.join("config.json"),
+        config.replace("\"client\": \"", "\"client\": \"missing-"),
+    )
+    .unwrap();
+    let (code, stderr) =
+        failure(roal(data, &["run", "--no-control"]).timeout(Duration::from_secs(30)));
+    assert_eq!(code, 2);
+    assert!(stderr.contains("cannot start seeding"), "{stderr}");
+}
+
+#[test]
 fn stale_instance_file_is_ignored_and_removed() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
