@@ -103,13 +103,7 @@ function applyStats(s: UiState, totalUploaded: number, stats: TorrentStats[], no
       ? s.torrents
       : s.torrents.map((t) => {
           const st = byHash.get(t.infoHash);
-          if (!st) return t;
-          const floor = nextFloor(
-            { base: t.uploaded, speed: t.speed, sampledAt: t.sampledAt, floor: t.floor },
-            st.uploaded,
-            now,
-          );
-          return { ...t, speed: st.speed, uploaded: st.uploaded, sampledAt: now, floor };
+          return st ? rebased(t, { ...t, ...st }, now) : t;
         });
   const totalFloor = nextFloor(
     { base: s.totalUploaded, speed: uploadSpeed(s), sampledAt: s.totalSampledAt, floor: s.totalFloor },
