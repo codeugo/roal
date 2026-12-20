@@ -66,10 +66,10 @@ impl PeerIdAlgorithm {
             Self::Regex(pattern) => {
                 let mut out = Vec::with_capacity(PEER_ID_LENGTH);
                 pattern.generate_into(rng, &mut out);
-                let mut id = [0_u8; PEER_ID_LENGTH];
-                let n = out.len().min(PEER_ID_LENGTH);
-                id[..n].copy_from_slice(&out[..n]);
-                PeerId::new(id)
+                PeerId::new(
+                    out.try_into()
+                        .expect("profile validation admits only patterns of exactly 20 bytes"),
+                )
             }
             Self::RandomPool { prefix, pool, base } => {
                 let mut random = [0_u8; PEER_ID_LENGTH];
