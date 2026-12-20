@@ -125,7 +125,9 @@
       <div class="messages">
         {#if lost}
           <p class="message">
-            <span class="text">{t('conn.reconnectingIn', { seconds: retryIn })}</span>
+            <span class="text">
+              {retryIn > 0 ? t('conn.reconnectingIn', { seconds: retryIn }) : t('conn.reconnecting')}
+            </span>
             <button type="button" onclick={() => app.retryNow()}>{t('conn.retryNow')}</button>
           </p>
         {/if}
