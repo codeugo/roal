@@ -76,8 +76,12 @@ class AppStore {
     });
 
     if (transport.kind === 'http') {
-      // A rejected link leaves the stored token in place.
       if (fromHash && (await this.signIn(fromHash))) return;
+      // Only a link the server rejects leaves the stored token in place.
+      if (fromHash && this.authMessage?.key === 'auth.unreachable') {
+        this.#token = fromHash;
+        save(TOKEN_KEY, fromHash);
+      }
       if (!this.#token) {
         this.phase = 'auth';
         return;
