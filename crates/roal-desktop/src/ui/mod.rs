@@ -19,9 +19,8 @@ use wxdragon::prelude::*;
 
 use crate::bridge::{Bridge, Message, Runtime, Sink};
 use crate::cli::LaunchArgs;
-use crate::i18n::{self, tr};
+use crate::i18n::tr;
 use crate::instance;
-use crate::lifecycle;
 use crate::model::Model;
 use crate::settings::{SettingsStore, Theme};
 
@@ -51,7 +50,6 @@ fn start(
     server: Option<instance::Server>,
 ) -> Result<(), (String, String)> {
     let s = tr();
-    let lang = i18n::lang();
     apply_theme(
         data.as_ref()
             .map(|(_, settings)| settings.get().theme)
@@ -86,11 +84,11 @@ fn start(
         match error {
             roal_core::Error::Conflict(_) => (
                 s.already_running_title.to_owned(),
-                lifecycle::already_running_message(&data_dir, lang),
+                s.already_running(&data_dir),
             ),
             other => (
                 s.cannot_start_title.to_owned(),
-                lifecycle::engine_failure_message(&data_dir, &other, lang),
+                s.engine_failure(&data_dir, &other),
             ),
         }
     })?;
