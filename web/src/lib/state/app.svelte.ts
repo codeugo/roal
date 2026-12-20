@@ -136,8 +136,8 @@ class AppStore {
     this.messages = [...this.messages, { id: this.#nextMessage++, text }].slice(-20);
   }
 
-  dismiss(id?: number): void {
-    this.messages = id === undefined ? [] : this.messages.filter((m) => m.id !== id);
+  dismiss(): void {
+    this.messages = [];
   }
 
   /** On failure, `authMessage` says why. */
@@ -208,12 +208,11 @@ class AppStore {
   }
 
   /** Throws `ApiError` so the settings form can show server errors inline. */
-  async saveConfig(config: Config): Promise<Config> {
+  async saveConfig(config: Config): Promise<void> {
     if (!this.#transport) throw new ApiError('network', 'Not connected');
     try {
       const applied = await this.#transport.updateConfig(config);
       this.ui = { ...this.ui, config: applied };
-      return applied;
     } catch (err) {
       throw this.#fail(err);
     }
@@ -245,24 +244,22 @@ class AppStore {
     if (added > 0) this.flash(tn('add.done', added));
   }
 
-  /** Returns the info hashes actually removed. */
-  async remove(torrents: { infoHash: string; name: string }[]): Promise<string[]> {
+  async remove(torrents: { infoHash: string; name: string }[]): Promise<void> {
     const transport = this.#transport;
-    if (!transport) return [];
-    const removed: string[] = [];
+    if (!transport) return;
+    let removed = 0;
     for (const { infoHash, name } of torrents) {
       try {
         await transport.removeTorrent(infoHash);
         this.#onMessage({ type: 'torrentRemoved', infoHash, name, reason: 'deleted' });
-        removed.push(infoHash);
+        removed++;
       } catch (err) {
         const e = this.#fail(err);
         if (e.unauthorized) break;
         this.error(t('remove.failed', { name, message: e.message }));
       }
     }
-    if (removed.length > 0) this.flash(tn('remove.done', removed.length));
-    return removed;
+    if (removed > 0) this.flash(tn('remove.done', removed));
   }
 
   async setPaused(torrents: { infoHash: string; name: string }[], paused: boolean): Promise<void> {

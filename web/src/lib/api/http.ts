@@ -121,7 +121,7 @@ export class HttpTransport implements Transport {
     const connect = () => {
       timer = undefined;
       if (closed) return;
-      onStatus(attempt === 0 ? { state: 'connecting' } : { state: 'reconnecting', attempt });
+      onStatus(attempt === 0 ? { state: 'connecting' } : { state: 'reconnecting' });
       const url = apiUrl('/events');
       url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
       const socket = new WebSocket(url);
@@ -162,7 +162,7 @@ export class HttpTransport implements Transport {
     const schedule = () => {
       attempt += 1;
       const delay = backoffDelay(attempt);
-      onStatus({ state: 'reconnecting', attempt, retryAt: Date.now() + delay });
+      onStatus({ state: 'reconnecting', retryAt: Date.now() + delay });
       timer = setTimeout(connect, delay);
     };
 

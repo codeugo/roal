@@ -9,7 +9,6 @@ export interface ConnectionStatus {
   state: ConnectionState;
   /** Epoch ms. */
   retryAt?: number;
-  attempt?: number;
 }
 
 export class ApiError extends Error {

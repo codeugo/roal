@@ -57,10 +57,10 @@
     if (selected.length === 1 && only) logTarget = { infoHash: only.infoHash, name: only.name };
   }
 
-  async function confirmRemove() {
+  function confirmRemove() {
     const targets = pendingRemoval;
     pendingRemoval = [];
-    await app.remove(targets);
+    void app.remove(targets);
   }
 
   function onFiles(e: Event) {
