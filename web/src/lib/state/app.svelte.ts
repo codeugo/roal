@@ -89,11 +89,7 @@ class AppStore {
     // A `#token=` link opened in an already-loaded tab only changes the fragment.
     window.addEventListener('hashchange', () => {
       const token = takeTokenFromHash();
-      if (token && this.kind === 'http') {
-        void this.signIn(token).then((err) => {
-          if (err) this.authMessage = err;
-        });
-      }
+      if (token && this.kind === 'http') void this.signIn(token);
     });
 
     if (transport.kind === 'http' && !this.#token) {
@@ -141,11 +137,15 @@ class AppStore {
     this.messages = id === undefined ? [] : this.messages.filter((m) => m.id !== id);
   }
 
-  async signIn(token: string): Promise<{ key: MessageKey; detail?: string } | null> {
+  /** On failure, `authMessage` says why. */
+  async signIn(token: string): Promise<boolean> {
     const transport = this.#transport;
     const candidate = token.trim();
-    if (!transport) return null;
-    if (!candidate) return { key: 'auth.required' };
+    if (!transport) return false;
+    if (!candidate) {
+      this.authMessage = { key: 'auth.required' };
+      return false;
+    }
     const previous = this.#token;
     this.#token = candidate;
     try {
@@ -153,16 +153,17 @@ class AppStore {
     } catch (err) {
       this.#token = previous;
       const e = ApiError.from(err);
-      if (e.throttled) return { key: 'auth.throttled' };
-      if (e.unauthorized) return { key: 'auth.rejected' };
-      return { key: 'auth.unreachable', detail: e.message };
+      if (e.throttled) this.authMessage = { key: 'auth.throttled' };
+      else if (e.unauthorized) this.authMessage = { key: 'auth.rejected' };
+      else this.authMessage = { key: 'auth.unreachable', detail: e.message };
+      return false;
     }
     writeToken(candidate);
     this.authMessage = null;
     this.ui = initialState();
     this.phase = 'app';
     this.#connect();
-    return null;
+    return true;
   }
 
   signOut(reason?: MessageKey): void {
