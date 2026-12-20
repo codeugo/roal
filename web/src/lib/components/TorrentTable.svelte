@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { app } from '../state/app.svelte';
   import { torrentUploadedAt, type TorrentEntry } from '../state/reducer';
   import {
@@ -219,10 +220,11 @@
   const canResume = $derived(selected.some((r) => r.paused));
   const canShowLog = $derived(selected.length === 1);
 
-  function showMenu(x: number, y: number) {
+  async function showMenu(x: number, y: number) {
     if (!menu) return;
     menuX = x;
     menuY = y;
+    await tick();
     menu.showPopover();
     const r = menu.getBoundingClientRect();
     if (r.right > window.innerWidth) menuX = Math.max(0, window.innerWidth - r.width - 2);
@@ -238,14 +240,14 @@
     if (!selection.selected.has(hash)) selection = clickRow(selection, order, hash);
     else selection = { ...selection, cursor: hash };
     table?.focus({ preventScroll: true });
-    showMenu(e.clientX, e.clientY);
+    void showMenu(e.clientX, e.clientY);
   }
 
   function openMenuAtCursor() {
     if (selection.selected.size === 0) return;
     const el = selection.cursor ? document.getElementById(rowId(selection.cursor)) : null;
     const r = (el ?? table)?.getBoundingClientRect();
-    if (r) showMenu(r.left + 24, r.bottom);
+    if (r) void showMenu(r.left + 24, r.bottom);
   }
 
   function onMenuToggle(e: Event) {
