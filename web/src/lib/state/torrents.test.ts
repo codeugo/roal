@@ -42,6 +42,7 @@ describe('torrentStatus', () => {
     expect(torrentStatus(list[2]!, true)).toBe('failing');
     expect(torrentStatus(list[2]!, false)).toBe('stopped');
     expect(torrentStatus(list[0]!, false)).toBe('stopped');
+    expect(torrentStatus({ ...list[2]!, active: false }, true)).toBe('queued');
   });
 
   it('shows a pause whether seeding is on or off', () => {

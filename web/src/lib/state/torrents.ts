@@ -5,8 +5,8 @@ export type TorrentStatus = 'failing' | 'seeding' | 'queued' | 'paused' | 'stopp
 export function torrentStatus(t: TorrentEntry, seeding: boolean): TorrentStatus {
   if (t.paused) return 'paused';
   if (!seeding) return 'stopped';
-  if (isFailing(t)) return 'failing';
-  return t.active ? 'seeding' : 'queued';
+  if (!t.active) return 'queued';
+  return isFailing(t) ? 'failing' : 'seeding';
 }
 
 export type SortKey = 'name' | 'status' | 'speed' | 'uploaded' | 'peers';
