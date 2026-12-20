@@ -176,8 +176,8 @@ async fn qbittorrent_wire_format() {
         AnnounceResponse {
             interval: 1800,
             min_interval: None,
-            complete: 5,
-            incomplete: 7,
+            complete: Some(5),
+            incomplete: Some(7),
             warning: None
         }
     );
@@ -441,7 +441,7 @@ async fn udp_announce_with_retransmission_and_connection_reuse() {
     let response = client.announce(req.clone()).await.unwrap();
     assert_eq!(
         (response.interval, response.incomplete, response.complete),
-        (1800, 4, 11)
+        (1800, Some(4), Some(11))
     );
     let second = client
         .announce(AnnounceRequest {
@@ -520,13 +520,13 @@ async fn udp_timeout_after_max_attempts() {
 async fn udp_replies_larger_than_2048_bytes_are_received() {
     let (port, sources) = udp_tracker(200).await;
     let response = client(None).announce(udp_request(port)).await.unwrap();
-    assert_eq!((response.interval, response.complete), (1800, 11));
+    assert_eq!((response.interval, response.complete), (1800, Some(11)));
     let endpoint = endpoint().await;
     let response = client_with(&endpoint)
         .announce(udp_request(port))
         .await
         .unwrap();
-    assert_eq!((response.interval, response.complete), (1800, 11));
+    assert_eq!((response.interval, response.complete), (1800, Some(11)));
     assert_eq!(sources.lock().unwrap().len(), 4);
 }
 

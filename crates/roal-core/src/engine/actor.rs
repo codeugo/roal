@@ -1303,8 +1303,8 @@ impl Actor {
             outcome: match result {
                 Ok(response) => AnnounceOutcome::Success {
                     interval: response.interval,
-                    seeders: response.complete,
-                    leechers: response.incomplete,
+                    seeders: response.complete.unwrap_or(0),
+                    leechers: response.incomplete.unwrap_or(0),
                 },
                 Err(error) => AnnounceOutcome::Failure {
                     error: error.to_string(),
@@ -1352,10 +1352,8 @@ impl Actor {
                 }
                 entry.s.reported = meta.uploaded;
                 // JOAL: we are one of the seeders.
-                let seeders = response.complete.saturating_sub(1);
-                let leechers = response.incomplete;
-                entry.s.seeders = Some(seeders);
-                entry.s.leechers = Some(leechers);
+                entry.s.seeders = response.complete.map(|c| c.saturating_sub(1));
+                entry.s.leechers = response.incomplete;
                 entry.s.interval = Some(response.interval);
                 let seconds = response.interval.max(response.min_interval.unwrap_or(0));
                 entry.s.next_announce = Some(now + announce_interval(seconds, min_interval));

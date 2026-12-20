@@ -61,9 +61,9 @@ pub(crate) struct AnnounceResponse {
     /// Seconds.
     pub(crate) interval: u32,
     pub(crate) min_interval: Option<u32>,
-    /// Seeders, including us when registered.
-    pub(crate) complete: u32,
-    pub(crate) incomplete: u32,
+    /// Seeders, including us when registered; `None` when the tracker does not say.
+    pub(crate) complete: Option<u32>,
+    pub(crate) incomplete: Option<u32>,
     pub(crate) warning: Option<String>,
 }
 

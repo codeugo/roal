@@ -34,8 +34,8 @@ pub(crate) fn parse(body: &[u8], require_interval: bool) -> Result<AnnounceRespo
     Ok(AnnounceResponse {
         interval,
         min_interval: seconds(b"min interval"),
-        complete: seconds(b"complete").unwrap_or(0),
-        incomplete: seconds(b"incomplete").unwrap_or(0),
+        complete: seconds(b"complete"),
+        incomplete: seconds(b"incomplete"),
         warning: dict
             .get(b"warning message")
             .and_then(Value::as_bytes)
@@ -60,15 +60,15 @@ mod tests {
             AnnounceResponse {
                 interval: 1800,
                 min_interval: Some(60),
-                complete: 12,
-                incomplete: 3,
+                complete: Some(12),
+                incomplete: Some(3),
                 warning: None
             }
         );
         let r = parse(b"d8:intervali900e15:warning message4:slowe\n", true).unwrap();
         assert_eq!(
             (r.complete, r.incomplete, r.warning.as_deref()),
-            (0, 0, Some("slow"))
+            (None, None, Some("slow"))
         );
     }
 

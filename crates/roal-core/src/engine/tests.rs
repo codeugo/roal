@@ -70,8 +70,8 @@ fn ok(
     Some(Ok(AnnounceResponse {
         interval,
         min_interval: None,
-        complete,
-        incomplete,
+        complete: Some(complete),
+        incomplete: Some(incomplete),
         warning: None,
     }))
 }
@@ -441,6 +441,29 @@ async fn swarm_without_leechers_is_dropped_unless_kept() {
         removed(&kept.drain()),
         [(kept.hashes[0], RemovalReason::NoLeechers)]
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn swarm_of_unknown_size_is_kept() {
+    let mut h = Harness::new(
+        &[("quiet", 1000, TRACKER)],
+        |c| c.keep_torrent_with_zero_leechers = false,
+        Box::new(|_| {
+            Some(Ok(AnnounceResponse {
+                interval: 1800,
+                min_interval: None,
+                complete: None,
+                incomplete: None,
+                warning: None,
+            }))
+        }),
+    )
+    .await;
+    h.handle.start().await.unwrap();
+    settle().await;
+    assert_eq!(removed(&h.drain()), Vec::new());
+    let torrent = h.torrent(h.hashes[0]).await.unwrap();
+    assert_eq!((torrent.seeders, torrent.leechers), (None, None));
 }
 
 #[tokio::test(start_paused = true)]

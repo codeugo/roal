@@ -447,8 +447,8 @@ fn parse_announce(reply: &[u8]) -> Result<AnnounceResponse, TrackerError> {
         ACTION_ANNOUNCE if reply.len() >= 20 => Ok(AnnounceResponse {
             interval: read_u32(reply, 8),
             min_interval: None,
-            incomplete: read_u32(reply, 12),
-            complete: read_u32(reply, 16),
+            incomplete: Some(read_u32(reply, 12)),
+            complete: Some(read_u32(reply, 16)),
             warning: None,
         }),
         ACTION_ERROR => Err(error_message(reply)),
@@ -499,7 +499,10 @@ mod tests {
             announce.extend_from_slice(&v.to_be_bytes());
         }
         let r = parse_announce(&announce).unwrap();
-        assert_eq!((r.interval, r.incomplete, r.complete), (1800, 5, 9));
+        assert_eq!(
+            (r.interval, r.incomplete, r.complete),
+            (1800, Some(5), Some(9))
+        );
         assert!(parse_announce(&announce[..16]).is_err());
     }
 
