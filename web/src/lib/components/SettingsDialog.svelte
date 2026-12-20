@@ -84,7 +84,7 @@
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="settings-title" onclose={onClose}>
-  <form onsubmit={submit}>
+  <form novalidate onsubmit={submit}>
     <h2 id="settings-title">{t('settings.title')}</h2>
 
     {#if form}
