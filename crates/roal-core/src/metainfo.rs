@@ -64,7 +64,8 @@ impl Metainfo {
         if pieces.len() % 20 != 0 {
             return Err(MetainfoError::InvalidField("pieces"));
         }
-        let piece_length = positive(info.get(b"piece length"))
+        let piece_length = non_negative(info.get(b"piece length"))
+            .filter(|&length| length > 0)
             .ok_or(MetainfoError::InvalidField("piece length"))?;
         let name = text(info.get(b"name.utf-8"))
             .or_else(|| text(info.get(b"name")))
@@ -139,13 +140,6 @@ impl ParsedTorrent {
     pub fn into_parts(self) -> (Vec<u8>, Metainfo) {
         (self.bytes, self.metainfo)
     }
-}
-
-fn positive(value: Option<&Value<'_>>) -> Option<u64> {
-    value
-        .and_then(Value::as_integer)
-        .and_then(|i| u64::try_from(i).ok())
-        .filter(|&i| i > 0)
 }
 
 fn non_negative(value: Option<&Value<'_>>) -> Option<u64> {
