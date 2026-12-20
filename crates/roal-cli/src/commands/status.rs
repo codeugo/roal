@@ -210,7 +210,7 @@ fn summary_line(snapshot: &Snapshot) -> String {
         } else {
             "stopped"
         },
-        output::speed(snapshot.global_speed.get()),
+        speed_summary(snapshot),
         output::bytes(snapshot.total_uploaded),
         snapshot.torrents.len(),
     )
@@ -461,6 +461,11 @@ mod tests {
         starved.active = true;
         s.torrents.extend([busy, starved]);
         assert_eq!(speed_summary(&s), "120 kB/s (global budget 150 kB/s)");
+        assert!(
+            summary_line(&s).contains(" seeding · 120 kB/s (global budget 150 kB/s) · "),
+            "{}",
+            summary_line(&s)
+        );
     }
 
     #[test]
