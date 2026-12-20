@@ -85,7 +85,7 @@ impl Pattern {
     }
 }
 
-fn latin1(c: char) -> Result<u8, PatternError> {
+pub(crate) fn latin1(c: char) -> Result<u8, PatternError> {
     u8::try_from(u32::from(c)).map_err(|_| PatternError::NonLatin1(c))
 }
 
