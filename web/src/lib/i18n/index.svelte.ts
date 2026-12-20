@@ -21,13 +21,9 @@ function readStored(): LocaleChoice {
   return isLocale(v) ? v : 'auto';
 }
 
-function browserLocale(): Locale {
-  return detectLocale(navigator.languages ?? [navigator.language]);
-}
-
 class I18n {
   choice = $state<LocaleChoice>(readStored());
-  locale = $derived<Locale>(this.choice === 'auto' ? browserLocale() : this.choice);
+  locale = $derived<Locale>(this.choice === 'auto' ? detectLocale(navigator.languages) : this.choice);
 
   set(choice: LocaleChoice): void {
     this.choice = choice;
