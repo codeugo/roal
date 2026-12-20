@@ -188,7 +188,6 @@ fn render_placeholder(
 
 fn parse_param(text: &str) -> Result<Param, ProfileError> {
     let mut segments = Vec::new();
-    let mut literal = String::new();
     let mut rest = text;
     while let Some(open) = rest.find('{') {
         let Some(close) = rest[open..].find('}').map(|c| open + c) else {
@@ -197,16 +196,14 @@ fn parse_param(text: &str) -> Result<Param, ProfileError> {
         let name = &rest[open + 1..close];
         let placeholder = Placeholder::from_name(name)
             .ok_or_else(|| ProfileError::UnknownPlaceholder(format!("{{{name}}}")))?;
-        literal.push_str(&rest[..open]);
-        if !literal.is_empty() {
-            segments.push(Segment::Literal(std::mem::take(&mut literal)));
+        if open > 0 {
+            segments.push(Segment::Literal(rest[..open].to_owned()));
         }
         segments.push(Segment::Placeholder(placeholder));
         rest = &rest[close + 1..];
     }
-    literal.push_str(rest);
-    if !literal.is_empty() {
-        segments.push(Segment::Literal(literal));
+    if !rest.is_empty() {
+        segments.push(Segment::Literal(rest.to_owned()));
     }
     let optional = match segments.as_slice() {
         [
