@@ -336,6 +336,7 @@ pub(crate) struct Actor {
     stopping: Option<PendingStop>,
     shutdown_waiters: Vec<oneshot::Sender<Result<()>>>,
     shutting_down: bool,
+    /// Ends `run`, which answers the shutdown waiters once resources are released.
     finished: bool,
     rng: StdRng,
     port: u16,
@@ -758,7 +759,7 @@ impl Actor {
             for waiter in stopping.start_waiters {
                 let _ = waiter.send(Err(Error::EngineStopped));
             }
-            self.finish_shutdown();
+            self.finished = true;
             return;
         }
         for waiter in stopping.start_waiters {
@@ -774,13 +775,8 @@ impl Actor {
         if self.session.is_some() {
             self.begin_stop();
         } else {
-            self.finish_shutdown();
+            self.finished = true;
         }
-    }
-
-    /// Waiters are answered by `run`, once resources are released.
-    fn finish_shutdown(&mut self) {
-        self.finished = true;
     }
 
     fn update_config(&mut self, config: Config) -> Result<Config> {
