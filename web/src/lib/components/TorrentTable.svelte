@@ -13,6 +13,7 @@
   import { formatBytes, formatSpeed } from '../format';
   import { i18n, t, type MessageKey } from '../i18n/index.svelte';
   import { isApple } from '../platform';
+  import { load, save } from '../storage';
 
   interface Props {
     selection: Selection;
@@ -30,10 +31,10 @@
 
   function loadSort(): SortSpec {
     try {
-      const raw: unknown = JSON.parse(localStorage.getItem(SORT_STORAGE) ?? 'null');
+      const raw: unknown = JSON.parse(load(SORT_STORAGE) ?? 'null');
       if (isSortSpec(raw)) return raw;
     } catch {
-      // ignore
+      // Not JSON: the default.
     }
     return { key: 'name', dir: 'asc' };
   }
@@ -43,11 +44,7 @@
   function setSort(key: SortKey) {
     sort =
       sort.key === key ? { key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: DEFAULT_DIR[key] };
-    try {
-      localStorage.setItem(SORT_STORAGE, JSON.stringify(sort));
-    } catch {
-      // ignore
-    }
+    save(SORT_STORAGE, JSON.stringify(sort));
   }
 
   const columns: { key: SortKey; label: MessageKey; num?: boolean }[] = [

@@ -1,7 +1,6 @@
 import {
   ApiError,
   createTransport,
-  TOKEN_STORAGE_KEY,
   type AnnounceRecord,
   type Config,
   type ConnectionStatus,
@@ -10,6 +9,7 @@ import {
   type TransportKind,
 } from '../api';
 import { t, tn, type MessageKey } from '../i18n/index.svelte';
+import { load, save } from '../storage';
 import { initialState, reduce, type UiState } from './reducer';
 
 export type Phase = 'init' | 'auth' | 'app';
@@ -20,23 +20,7 @@ export interface Message {
 }
 
 const NOTICE_MS = 8000;
-
-function readToken(): string | null {
-  try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function writeToken(token: string | null): void {
-  try {
-    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    else localStorage.removeItem(TOKEN_STORAGE_KEY);
-  } catch {
-    // Private mode: the token lives for this page only.
-  }
-}
+const TOKEN_KEY = 'roal.token';
 
 /** Also strips `#token=` from the address bar. */
 function takeTokenFromHash(): string | null {
@@ -78,7 +62,7 @@ class AppStore {
 
   async init(): Promise<void> {
     const fromHash = takeTokenFromHash();
-    this.#token = readToken();
+    this.#token = load(TOKEN_KEY);
 
     const transport = await createTransport(() => this.#token);
     this.#transport = transport;
@@ -161,7 +145,7 @@ class AppStore {
       else this.authMessage = { key: 'auth.unreachable', detail: e.message };
       return false;
     }
-    writeToken(candidate);
+    save(TOKEN_KEY, candidate);
     this.authMessage = null;
     this.ui = initialState();
     this.phase = 'app';
@@ -173,7 +157,7 @@ class AppStore {
     this.#unsubscribe?.();
     this.#unsubscribe = null;
     this.#token = null;
-    writeToken(null);
+    save(TOKEN_KEY, null);
     this.ui = initialState();
     this.messages = [];
     this.notice = null;
