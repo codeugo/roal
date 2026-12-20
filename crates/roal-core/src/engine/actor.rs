@@ -268,7 +268,7 @@ impl Entry {
             uploaded: self.s.meter.uploaded(),
             seeders: self.s.seeders,
             leechers: self.s.leechers,
-            tracker: self.current_tracker().map(|u| u.host().to_connect_string()),
+            tracker: self.current_tracker().map(|u| u.host().to_string()),
             interval: self.s.interval,
             last_announce: self.s.last_announce.clone(),
             next_announce_at: self

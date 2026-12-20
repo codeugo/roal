@@ -280,7 +280,7 @@ impl Torrent {
             tracker: meta
                 .tracker_urls()
                 .find_map(|url| crate::url::TrackerUrl::parse(url).ok())
-                .map(|url| url.host().to_connect_string()),
+                .map(|url| url.host().to_string()),
             interval: None,
             last_announce: None,
             next_announce_at: None,
