@@ -74,7 +74,6 @@ export const zh: Dictionary<'other'> = {
   'log.event.started': '开始',
   'log.event.none': '常规',
   'log.event.stopped': '停止',
-  'log.event.completed': '完成',
   'log.success': '{seeders} 个做种者，{leechers} 个下载者，每 {interval}一次（{duration}）',
   'log.failure': '{error}（{duration}）',
   'log.empty': '暂无汇报。',

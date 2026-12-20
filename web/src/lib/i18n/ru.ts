@@ -78,7 +78,6 @@ export const ru: Dictionary<'one' | 'few' | 'many'> = {
   'log.event.started': 'Запуск',
   'log.event.none': 'Обычный',
   'log.event.stopped': 'Остановка',
-  'log.event.completed': 'Завершение',
   'log.success': 'Сиды: {seeders}, личи: {leechers}, интервал {interval} ({duration})',
   'log.failure': '{error} ({duration})',
   'log.empty': 'Анонсов пока нет.',

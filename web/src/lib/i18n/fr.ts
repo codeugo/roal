@@ -77,7 +77,6 @@ export const fr: Dictionary<'one' | 'other'> = {
   'log.event.started': 'Démarrage',
   'log.event.none': 'Régulière',
   'log.event.stopped': 'Arrêt',
-  'log.event.completed': 'Terminé',
   'log.success': '{seeders} seeders, {leechers} leechers, toutes les {interval} ({duration})',
   'log.failure': '{error} ({duration})',
   'log.empty': 'Aucune annonce pour l’instant.',

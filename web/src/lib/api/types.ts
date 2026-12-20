@@ -18,7 +18,7 @@ export interface ClientInfo {
   userAgent: string;
 }
 
-export type AnnounceEvent = 'started' | 'none' | 'stopped' | 'completed';
+export type AnnounceEvent = 'started' | 'none' | 'stopped';
 
 export interface LastAnnounce {
   at: string;

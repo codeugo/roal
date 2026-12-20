@@ -6,7 +6,6 @@ const EVENT_KEYS: Record<AnnounceEvent, MessageKey> = {
   started: 'log.event.started',
   none: 'log.event.none',
   stopped: 'log.event.stopped',
-  completed: 'log.event.completed',
 };
 
 export interface AnnounceRow {
