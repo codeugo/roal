@@ -30,6 +30,6 @@ tracing.workspace = true
 webpki-roots = "1.0.12"
 
 [dev-dependencies]
-rcgen = { version = "0.14.12", default-features = false, features = ["ring", "pem"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["ring"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util", "macros", "rt-multi-thread"] }
