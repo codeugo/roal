@@ -122,7 +122,7 @@ pub(crate) struct ServeArgs {
     #[arg(long)]
     pub(crate) paused: bool,
 
-    /// Address to listen on [default: 127.0.0.1:8080 with the UI, 127.0.0.1:<random> otherwise]
+    /// Address to listen on [default: 127.0.0.1:8080 with the UI, 127.0.0.1 on a random port otherwise]
     #[arg(long, value_name = "ADDR[:PORT]", value_parser = parse_bind)]
     pub(crate) bind: Option<SocketAddr>,
 
@@ -358,7 +358,7 @@ pub(crate) enum ClientsCommand {
         /// Profiles to export [default: all bundled profiles]
         #[arg(value_name = "NAME")]
         names: Vec<String>,
-        /// Target directory [default: <data-dir>/clients]
+        /// Target directory [default: the data directory's clients folder]
         #[arg(long, value_name = "DIR")]
         dir: Option<PathBuf>,
         /// Overwrite existing files
