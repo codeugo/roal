@@ -164,7 +164,7 @@ pub(crate) async fn require_token(
     request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
-    let verdict = state.auth().verify(client.ip(), bearer(request.headers()));
+    let verdict = state.auth.verify(client.ip(), bearer(request.headers()));
     if let Err(rejection) = verdict {
         rejection.delay().await;
         return Err(rejection.into());

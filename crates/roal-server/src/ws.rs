@@ -67,7 +67,7 @@ pub(crate) async fn events(
         )
         .into_response();
     }
-    if state.event_streams().available_permits() == 0 {
+    if state.event_streams.available_permits() == 0 {
         // Checked again after authentication, when a slot is actually taken.
         return too_many_streams();
     }
@@ -134,7 +134,7 @@ struct Session {
 
 impl Session {
     async fn run(mut self, client: SocketAddr, connection: ConnectionSlot) {
-        let mut shutdown = self.state.shutdown_signal();
+        let mut shutdown = self.state.shutdown.clone();
         let end = tokio::select! {
             end = self.serve(client, connection) => end,
             () = crate::server::stopping(&mut shutdown) => End::Close(close_code::AWAY, "server shutting down"),
@@ -151,7 +151,7 @@ impl Session {
             Ok(Err(end)) => return end,
             Err(_) => return End::Close(CLOSE_UNAUTHORIZED, "authentication timed out"),
         };
-        if let Err(rejection) = self.state.auth().verify(client.ip(), token.as_deref()) {
+        if let Err(rejection) = self.state.auth.verify(client.ip(), token.as_deref()) {
             rejection.delay().await;
             return match rejection {
                 Rejection::Unauthorized => End::Close(CLOSE_UNAUTHORIZED, "unauthorized"),
@@ -160,7 +160,7 @@ impl Session {
                 }
             };
         }
-        let Ok(_stream_slot) = self.state.event_streams().clone().try_acquire_owned() else {
+        let Ok(_stream_slot) = self.state.event_streams.clone().try_acquire_owned() else {
             return End::Close(close_code::AGAIN, "too many event streams are open");
         };
         drop(connection);
@@ -187,7 +187,7 @@ impl Session {
 
     async fn stream(&mut self) -> End {
         // Subscribe before taking the snapshot so that no event falls in between.
-        let mut events = self.state.engine().subscribe();
+        let mut events = self.state.engine.subscribe();
         if let Err(end) = self.send_snapshot().await {
             return end;
         }
@@ -231,7 +231,7 @@ impl Session {
     }
 
     async fn send_snapshot(&mut self) -> Result<(), End> {
-        let Ok(snapshot) = self.state.engine().snapshot().await else {
+        let Ok(snapshot) = self.state.engine.snapshot().await else {
             return Err(End::Close(close_code::AWAY, "engine stopped"));
         };
         let frame = ServerFrame::Snapshot {
