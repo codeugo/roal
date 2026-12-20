@@ -61,13 +61,10 @@ impl Painter {
     }
 }
 
-/// A closed pipe (`roal ... | head`) is not an error.
+/// A closed pipe is a `BrokenPipe` error, so that `roal status --watch | head` stops.
 pub(crate) fn print(text: &str) -> io::Result<()> {
     let mut out = io::stdout().lock();
-    match out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
-        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
-        other => other,
-    }
+    out.write_all(text.as_bytes()).and_then(|()| out.flush())
 }
 
 pub(crate) fn println(text: &str) -> io::Result<()> {
