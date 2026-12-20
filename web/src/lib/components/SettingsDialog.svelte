@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { app } from '../state/app.svelte';
   import { ApiError } from '../api';
   import { groupClients } from '../clients';
@@ -56,6 +57,7 @@
     errors = found;
     serverError = null;
     if (!config) {
+      await tick();
       dialog?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
       return;
     }
