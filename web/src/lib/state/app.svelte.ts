@@ -62,6 +62,7 @@ class AppStore {
 
   async init(): Promise<void> {
     const fromHash = takeTokenFromHash();
+    if (fromHash) save(TOKEN_KEY, fromHash);
     this.#token = load(TOKEN_KEY);
 
     const transport = await createTransport(() => this.#token);
@@ -75,17 +76,9 @@ class AppStore {
       if (token && this.kind === 'http') void this.signIn(token);
     });
 
-    if (transport.kind === 'http') {
-      if (fromHash && (await this.signIn(fromHash))) return;
-      // Only a link the server rejects leaves the stored token in place.
-      if (fromHash && this.authMessage?.key === 'auth.unreachable') {
-        this.#token = fromHash;
-        save(TOKEN_KEY, fromHash);
-      }
-      if (!this.#token) {
-        this.phase = 'auth';
-        return;
-      }
+    if (transport.kind === 'http' && !this.#token) {
+      this.phase = 'auth';
+      return;
     }
     this.phase = 'app';
     this.#connect();
