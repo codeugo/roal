@@ -232,15 +232,6 @@ export class MockTransport implements Transport {
   #activate(t: Torrent): void {
     t.active = true;
     this.#announce(t, 'started');
-    if (t.tracker?.startsWith('flaky')) {
-      t.consecutiveFailures = 2;
-      t.lastAnnounce = {
-        at: iso(Date.now()),
-        event: 'started',
-        ok: false,
-        error: 'Connection timed out after 30 s',
-      };
-    }
   }
 
   #deactivate(t: Torrent): void {
