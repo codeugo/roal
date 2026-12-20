@@ -182,20 +182,11 @@ pub(crate) fn archive(dir: &Path, path: &Path) -> Result<PathBuf> {
     let archive_dir = dir.join(ARCHIVE_DIR);
     files::create_private_dir_all(&archive_dir)
         .map_err(|e| Error::io(format!("cannot create {}", archive_dir.display()), e))?;
-    let name = path
-        .file_name()
+    let stem = path
+        .file_stem()
         .ok_or_else(|| Error::NotFound(path.display().to_string()))?;
-    let target = archive_dir.join(name);
-    match std::fs::rename(path, &target) {
-        Ok(()) => Ok(target),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            Err(Error::NotFound(path.display().to_string()))
-        }
-        Err(e) => Err(Error::io(
-            format!("cannot move {} to {}", path.display(), target.display()),
-            e,
-        )),
-    }
+    // Moved, not linked: the file leaves the torrents directory.
+    claim_free_name(&archive_dir, &stem.to_string_lossy(), path, false)
 }
 
 pub(crate) fn delete(path: &Path) -> Result<()> {
@@ -541,18 +532,25 @@ mod tests {
     }
 
     #[test]
-    fn archive_replaces_existing_files() {
+    fn archive_keeps_earlier_archives() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         std::fs::create_dir_all(root.join(ARCHIVE_DIR)).unwrap();
         std::fs::write(root.join(ARCHIVE_DIR).join("x.torrent"), b"old").unwrap();
         std::fs::write(root.join("x.torrent"), b"new").unwrap();
         let target = archive(root, &root.join("x.torrent")).unwrap();
+        assert_eq!(target, root.join(ARCHIVE_DIR).join("x (2).torrent"));
         assert_eq!(std::fs::read(target).unwrap(), b"new");
-        assert!(matches!(
-            archive(root, &root.join("x.torrent")),
-            Err(Error::NotFound(_))
-        ));
+        assert_eq!(
+            std::fs::read(root.join(ARCHIVE_DIR).join("x.torrent")).unwrap(),
+            b"old"
+        );
+        assert!(!root.join("x.torrent").exists());
+        assert!(archive(root, &root.join("x.torrent")).is_err());
+        assert_eq!(
+            std::fs::read_dir(root.join(ARCHIVE_DIR)).unwrap().count(),
+            2
+        );
     }
 
     #[test]
