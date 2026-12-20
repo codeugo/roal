@@ -284,8 +284,9 @@ async fn log_events(mut events: tokio::sync::broadcast::Receiver<Event>) {
                 torrents,
             } => {
                 tracing::trace!(speed = global_speed.get(), total_uploaded, "stats");
-                if tokio::time::Instant::now() >= next_summary {
-                    next_summary += SUMMARY_INTERVAL;
+                let now = tokio::time::Instant::now();
+                if now >= next_summary {
+                    next_summary = now + SUMMARY_INTERVAL;
                     tracing::info!(
                         speed = %output::speed(global_speed.get()),
                         uploaded = %output::bytes(total_uploaded),
