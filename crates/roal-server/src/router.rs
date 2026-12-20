@@ -334,8 +334,7 @@ fn parse_batch(files: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, ParsedTorre
 }
 
 fn torrent_hash(text: &str) -> Result<InfoHash, ApiError> {
-    text.to_ascii_lowercase()
-        .parse()
+    text.parse()
         .map_err(|_| ApiError::not_found(format!("unknown torrent {text}")))
 }
 
