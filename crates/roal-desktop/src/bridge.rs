@@ -290,8 +290,8 @@ async fn add(engine: &EngineHandle, paths: Vec<PathBuf>, sink: &Sink) {
     for path in paths {
         let file = torrents::display_name(&path);
         let outcome = match torrents::read_torrent_file(&path).await {
-            Ok((name, bytes)) => engine
-                .add_torrent(&name, bytes)
+            Ok(bytes) => engine
+                .add_torrent(&file, bytes)
                 .await
                 .map_err(|error| error.to_string()),
             Err(error) => Err(error.message(tr())),
