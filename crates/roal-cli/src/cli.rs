@@ -170,7 +170,7 @@ pub(crate) struct RunArgs {
     pub(crate) web: bool,
 
     /// Do not start the control endpoint (the instance then cannot be managed)
-    #[arg(long, conflicts_with_all = ["web", "bind", "allow_iframe", "allowed_hosts"])]
+    #[arg(long, conflicts_with_all = ["web", "paused", "bind", "allow_iframe", "allowed_hosts"])]
     pub(crate) no_control: bool,
 
     #[command(flatten)]
@@ -432,6 +432,7 @@ mod tests {
         assert_eq!(serve.peer_port, Some(51413));
         assert!(Cli::try_parse_from(["roal", "serve", "--peer-port", "0"]).is_err());
         assert!(Cli::try_parse_from(["roal", "serve", "--allowed-host", "a b"]).is_err());
+        assert!(Cli::try_parse_from(["roal", "run", "--no-control", "--paused"]).is_err());
         assert!(
             Cli::try_parse_from(["roal", "status", "--token", "x", "--token-file", "f"]).is_err()
         );
