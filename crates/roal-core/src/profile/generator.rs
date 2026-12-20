@@ -202,16 +202,15 @@ impl<T: Clone> Refresher<T> {
                 value
             }
             Refresh::TorrentPersistent => {
+                self.per_torrent.retain(|_, (_, last_access)| {
+                    now.duration_since(*last_access) < PERSISTENT_EVICTION
+                });
                 let entry = self
                     .per_torrent
                     .entry(info_hash)
                     .or_insert_with(|| (generate(), now));
                 entry.1 = now;
-                let value = entry.0.clone();
-                self.per_torrent.retain(|_, (_, last_access)| {
-                    now.duration_since(*last_access) < PERSISTENT_EVICTION
-                });
-                value
+                entry.0.clone()
             }
         }
     }
@@ -526,13 +525,7 @@ mod tests {
             ),
             k1
         );
-        // Eviction happens on any access, here another torrent's.
-        let _ = r.get(
-            hash(2),
-            AnnounceEvent::Started,
-            t0 + Duration::from_secs(4 * 60 * 60),
-            || next(&count),
-        );
+        // Unused for three hours: forgotten, also when this torrent is the one asking.
         assert_ne!(
             r.get(
                 hash(1),
