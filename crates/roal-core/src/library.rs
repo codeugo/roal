@@ -347,51 +347,38 @@ impl WatchTargets {
     }
 }
 
-pub(crate) struct Watcher {
-    _inner: notify::RecommendedWatcher,
-}
-
-impl std::fmt::Debug for Watcher {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Watcher")
-    }
-}
-
-impl Watcher {
-    /// May send a change several times; the receiver coalesces them.
-    pub(crate) fn start(
-        data_dir: &DataDir,
-        tx: mpsc::UnboundedSender<DirChange>,
-    ) -> notify::Result<Self> {
-        use notify::Watcher as _;
-        let targets = WatchTargets::new(data_dir);
-        let mut watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                let event = match event {
-                    Ok(event) if matches!(event.kind, notify::EventKind::Access(_)) => return,
-                    Ok(event) if !event.paths.is_empty() => event,
-                    // Errors and pathless events: reload everything, cheap and self-correcting.
-                    _ => {
-                        for change in [DirChange::Torrents, DirChange::Clients, DirChange::Config] {
-                            let _ = tx.send(change);
-                        }
-                        return;
-                    }
-                };
-                for change in event.paths.iter().filter_map(|path| targets.classify(path)) {
+/// May send a change several times; the receiver coalesces them.
+pub(crate) fn watch(
+    data_dir: &DataDir,
+    tx: mpsc::UnboundedSender<DirChange>,
+) -> notify::Result<notify::RecommendedWatcher> {
+    use notify::Watcher as _;
+    let targets = WatchTargets::new(data_dir);
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let event = match event {
+            Ok(event) if matches!(event.kind, notify::EventKind::Access(_)) => return,
+            Ok(event) if !event.paths.is_empty() => event,
+            // Errors and pathless events: reload everything, cheap and self-correcting.
+            _ => {
+                for change in [DirChange::Torrents, DirChange::Clients, DirChange::Config] {
                     let _ = tx.send(change);
                 }
-            })?;
-        // Not `config.json` itself: editors and `Config::save` replace it by renaming.
-        for dir in [
-            data_dir.torrents_dir(),
-            data_dir.clients_dir(),
-            data_dir.root().to_path_buf(),
-        ] {
-            watcher.watch(&dir, notify::RecursiveMode::NonRecursive)?;
+                return;
+            }
+        };
+        for change in event.paths.iter().filter_map(|path| targets.classify(path)) {
+            let _ = tx.send(change);
         }
-        Ok(Self { _inner: watcher })
+    })?;
+    // Not `config.json` itself: editors and `Config::save` replace it by renaming.
+    for dir in [
+        data_dir.torrents_dir(),
+        data_dir.clients_dir(),
+        data_dir.root().to_path_buf(),
+    ] {
+        watcher.watch(&dir, notify::RecursiveMode::NonRecursive)?;
     }
+    Ok(watcher)
 }
 
 #[cfg(test)]

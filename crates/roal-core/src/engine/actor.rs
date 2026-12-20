@@ -17,7 +17,7 @@ use crate::config::Config;
 use crate::data_dir::DataDir;
 use crate::error::{Error, Result};
 use crate::instance::InstanceFile;
-use crate::library::{self, DirChange, ScanCache, ScanOutcome, Watcher};
+use crate::library::{self, DirChange, ScanCache, ScanOutcome};
 use crate::lock::InstanceLock;
 use crate::metainfo::Metainfo;
 use crate::model::{
@@ -348,7 +348,7 @@ pub(crate) struct Actor {
     clients_rescan_at: Option<Instant>,
     config_reload_at: Option<Instant>,
     accept_task: JoinHandle<()>,
-    _watcher: Option<Watcher>,
+    _watcher: Option<notify::RecommendedWatcher>,
 }
 
 impl Actor {
@@ -1680,8 +1680,11 @@ fn prepare_stop(
     job
 }
 
-fn start_watcher(data_dir: &DataDir, tx: mpsc::UnboundedSender<DirChange>) -> Option<Watcher> {
-    match Watcher::start(data_dir, tx) {
+fn start_watcher(
+    data_dir: &DataDir,
+    tx: mpsc::UnboundedSender<DirChange>,
+) -> Option<notify::RecommendedWatcher> {
+    match library::watch(data_dir, tx) {
         Ok(watcher) => Some(watcher),
         Err(e) => {
             tracing::warn!(error = %e, "file system watching unavailable; relying on periodic rescans");
