@@ -165,8 +165,7 @@ impl DataDir {
         metainfo: &Metainfo,
         bytes: &[u8],
     ) -> Result<PathBuf> {
-        let name = library::sanitize_file_name(file_name, metainfo.name());
-        library::write_new(&self.torrents_dir(), &name, bytes)
+        library::write_new(&self.torrents_dir(), file_name, metainfo.name(), bytes)
     }
 
     /// The torrents paused by the user, from `state.json`.

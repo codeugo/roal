@@ -221,10 +221,12 @@ impl EngineHandle {
             )));
         }
         let dir = Arc::clone(&self.torrents_dir);
-        let name = library::sanitize_file_name(file_name, metainfo.name());
-        let path = tokio::task::spawn_blocking(move || library::write_new(&dir, &name, &bytes))
-            .await
-            .map_err(|e| Error::io("cannot write torrent", std::io::Error::other(e)))??;
+        let (file_name, fallback) = (file_name.to_owned(), metainfo.name().to_owned());
+        let path = tokio::task::spawn_blocking(move || {
+            library::write_new(&dir, &file_name, &fallback, &bytes)
+        })
+        .await
+        .map_err(|e| Error::io("cannot write torrent", std::io::Error::other(e)))??;
         let result = self
             .request(|reply| Command::Register {
                 path: path.clone(),

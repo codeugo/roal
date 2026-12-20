@@ -206,7 +206,7 @@ pub(crate) fn delete(path: &Path) -> Result<()> {
     }
 }
 
-pub(crate) fn sanitize_file_name(requested: &str, fallback: &str) -> String {
+fn sanitize_stem(requested: &str, fallback: &str) -> String {
     let last = requested.rsplit(['/', '\\']).next().unwrap_or_default();
     let clean = |s: &str| -> String {
         let mut kept: String = s
@@ -237,17 +237,23 @@ pub(crate) fn sanitize_file_name(requested: &str, fallback: &str) -> String {
         end -= 1;
     }
     stem.truncate(end);
-    format!("{stem}.torrent")
+    stem
 }
 
+/// Writes under a sanitized `file_name`, else `fallback`, numbered if taken.
 /// Safe against concurrent writers: a free name is claimed atomically, never replacing a file.
-pub(crate) fn write_new(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<PathBuf> {
+pub(crate) fn write_new(
+    dir: &Path,
+    file_name: &str,
+    fallback: &str,
+    bytes: &[u8],
+) -> Result<PathBuf> {
     files::create_private_dir_all(dir)
         .map_err(|e| Error::io(format!("cannot create {}", dir.display()), e))?;
-    let stem = file_name.strip_suffix(".torrent").unwrap_or(file_name);
+    let stem = sanitize_stem(file_name, fallback);
     let tmp = files::write_private_temp(dir, ".torrent.part", bytes)
         .map_err(|e| Error::io(format!("cannot write into {}", dir.display()), e))?;
-    let claimed = claim_free_name(dir, stem, &tmp, true);
+    let claimed = claim_free_name(dir, &stem, &tmp, true);
     // Gone once claimed through a rename; still there after a hard link or a failure.
     let _ = std::fs::remove_file(&tmp);
     claimed
@@ -567,8 +573,8 @@ mod tests {
     #[test]
     fn writes_unique_names() {
         let dir = tempfile::tempdir().unwrap();
-        let a = write_new(dir.path(), "x.torrent", b"1").unwrap();
-        let b = write_new(dir.path(), "x.torrent", b"2").unwrap();
+        let a = write_new(dir.path(), "x.torrent", "y", b"1").unwrap();
+        let b = write_new(dir.path(), "x.torrent", "y", b"2").unwrap();
         assert_eq!(a.file_name().unwrap(), "x.torrent");
         assert_eq!(b.file_name().unwrap(), "x (2).torrent");
         assert_eq!(std::fs::read(b).unwrap(), b"2");
@@ -630,19 +636,13 @@ mod tests {
 
     #[test]
     fn sanitizes_file_names() {
-        assert_eq!(sanitize_file_name("ubuntu.torrent", "x"), "ubuntu.torrent");
-        assert_eq!(
-            sanitize_file_name("../../etc/passwd", "x"),
-            "passwd.torrent"
-        );
-        assert_eq!(sanitize_file_name("C:\\a\\b:c?.TORRENT", "x"), "bc.torrent");
-        assert_eq!(sanitize_file_name("...", "My: Name"), "My Name.torrent");
-        assert_eq!(sanitize_file_name("", ""), "torrent.torrent");
-        assert_eq!(
-            sanitize_file_name(".torrent", "fallback"),
-            "fallback.torrent"
-        );
-        assert!(sanitize_file_name(&"é".repeat(300), "x").len() <= 210);
+        assert_eq!(sanitize_stem("ubuntu.torrent", "x"), "ubuntu");
+        assert_eq!(sanitize_stem("../../etc/passwd", "x"), "passwd");
+        assert_eq!(sanitize_stem("C:\\a\\b:c?.TORRENT", "x"), "bc");
+        assert_eq!(sanitize_stem("...", "My: Name"), "My Name");
+        assert_eq!(sanitize_stem("", ""), "torrent");
+        assert_eq!(sanitize_stem(".torrent", "fallback"), "fallback");
+        assert!(sanitize_stem(&"é".repeat(300), "x").len() <= 200);
     }
 
     #[test]
