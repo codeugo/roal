@@ -19,7 +19,7 @@ anstyle = "1.0.15"
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive", "env", "wrap_help"] }
 clap_complete = "4.6.12"
-futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+futures-util = { workspace = true, features = ["sink", "std"] }
 getrandom.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client", "http1"] }
@@ -34,7 +34,7 @@ tokio = { workspace = true, features = ["rt", "rt-multi-thread", "macros", "sign
 tokio-rustls.workspace = true
 tokio-tungstenite.workspace = true
 tracing.workspace = true
-tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "ansi", "json", "std", "registry"] }
+tracing-subscriber = { workspace = true, features = ["fmt", "ansi", "json", "std", "registry"] }
 unicode-width = "0.2.3"
 
 [dev-dependencies]

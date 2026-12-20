@@ -16,12 +16,14 @@ roal-core = { path = "crates/roal-core" }
 roal-server = { path = "crates/roal-server" }
 directories = "6.0.0"
 flate2 = "1.1.11"
+futures-util = { version = "0.3.34", default-features = false }
 getrandom = "0.4.4"
 http-body-util = "0.1.5"
 hyper = "1.13.1"
 hyper-util = { version = "0.1.21", features = ["tokio"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+subtle = "2.6.1"
 sys-locale = "0.3.2"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
@@ -29,6 +31,7 @@ tokio = "1.54.1"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "logging", "tls12"] }
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["handshake"] }
 tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

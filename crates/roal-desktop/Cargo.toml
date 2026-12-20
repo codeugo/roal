@@ -19,12 +19,12 @@ roal-core.workspace = true
 png = "0.18.1"
 serde.workspace = true
 serde_json.workspace = true
-subtle = "2.6.1"
+subtle.workspace = true
 sys-locale.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync", "time", "fs"] }
 tracing.workspace = true
 tracing-appender = "0.2.5"
-tracing-subscriber = { version = "0.3.23", features = ["fmt"] }
+tracing-subscriber = { workspace = true, features = ["fmt", "tracing-log"] }
 url = "2.5.9"
 wxdragon = { version = "0.9.25", default-features = false, features = ["appindicator"] }
 
