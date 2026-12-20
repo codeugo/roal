@@ -47,7 +47,7 @@ enum ServerFrame<'a> {
 pub(crate) async fn events(
     State(state): State<AppState>,
     ConnectInfo(client): ConnectInfo<SocketAddr>,
-    connection: Option<Extension<ConnectionSlot>>,
+    Extension(connection): Extension<ConnectionSlot>,
     headers: HeaderMap,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
@@ -71,7 +71,6 @@ pub(crate) async fn events(
         // Checked again after authentication, when a slot is actually taken.
         return too_many_streams();
     }
-    let connection = connection.map(|Extension(slot)| slot);
     upgrade
         .max_message_size(MAX_CLIENT_MESSAGE)
         .max_frame_size(MAX_CLIENT_MESSAGE)
@@ -134,7 +133,7 @@ struct Session {
 }
 
 impl Session {
-    async fn run(mut self, client: SocketAddr, connection: Option<ConnectionSlot>) {
+    async fn run(mut self, client: SocketAddr, connection: ConnectionSlot) {
         let mut shutdown = self.state.shutdown_signal();
         let end = tokio::select! {
             end = self.serve(client, connection) => end,
@@ -146,7 +145,7 @@ impl Session {
         tracing::debug!(%client, "event stream closed");
     }
 
-    async fn serve(&mut self, client: SocketAddr, connection: Option<ConnectionSlot>) -> End {
+    async fn serve(&mut self, client: SocketAddr, connection: ConnectionSlot) -> End {
         let token = match tokio::time::timeout(AUTH_TIMEOUT, self.read_auth()).await {
             Ok(Ok(token)) => token,
             Ok(Err(end)) => return end,
