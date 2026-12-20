@@ -127,13 +127,8 @@ impl Config {
         let mut json = serde_json::to_string_pretty(&document)
             .map_err(|e| Error::InvalidConfig(e.to_string()))?;
         json.push('\n');
-        write_atomically(path, json.as_bytes())
+        crate::files::write_atomically(path, json.as_bytes())
     }
-}
-
-pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
-    crate::files::write_private_atomically(path, bytes)
-        .map_err(|e| Error::io(format!("cannot write {}", path.display()), e))
 }
 
 #[cfg(test)]

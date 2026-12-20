@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::data_dir::DataDir;
-use crate::error::{Error, Result};
-use crate::files::write_private_atomically;
+use crate::error::Result;
+use crate::files::write_atomically;
 use crate::types::Timestamp;
 
 /// Contents of `<data-dir>/instance.json`.
@@ -52,8 +52,7 @@ impl InstanceFile {
         let path = data_dir.instance_file();
         let mut json = serde_json::to_vec_pretty(&info).expect("InstanceInfo serializes to JSON");
         json.push(b'\n');
-        write_private_atomically(&path, &json)
-            .map_err(|e| Error::io(format!("cannot write {}", path.display()), e))?;
+        write_atomically(&path, &json)?;
         Ok(Self { path, info })
     }
 

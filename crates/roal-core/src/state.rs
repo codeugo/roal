@@ -5,8 +5,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::config::write_atomically;
 use crate::error::{Error, Result};
+use crate::files::write_atomically;
 use crate::types::InfoHash;
 
 /// Not read yet: tells a later version which format it finds.
