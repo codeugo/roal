@@ -264,11 +264,7 @@ impl Entry {
             size: self.meta.size(),
             active: self.s.active,
             paused: self.paused,
-            speed: if self.s.active {
-                self.s.speed
-            } else {
-                BytesPerSecond::ZERO
-            },
+            speed: self.s.speed,
             uploaded: self.s.meter.uploaded(),
             seeders: self.s.seeders,
             leechers: self.s.leechers,
@@ -278,7 +274,6 @@ impl Entry {
             next_announce_at: self
                 .s
                 .next_announce
-                .filter(|_| self.s.active)
                 .map(|at| wall.saturating_add(at.saturating_duration_since(now))),
             consecutive_failures: self.s.failures,
         }
@@ -1406,7 +1401,7 @@ impl Actor {
             consider(Some(session.next_stats));
             consider(Some(session.next_speed_refresh));
             consider(session.next_ip_refresh);
-            for entry in self.torrents.values().filter(|e| e.s.active) {
+            for entry in self.torrents.values() {
                 consider(entry.s.next_announce);
             }
         }
@@ -1428,7 +1423,7 @@ impl Actor {
             let due: Vec<InfoHash> = self
                 .torrents
                 .iter()
-                .filter(|(_, e)| e.s.active && e.s.next_announce.is_some_and(|at| at <= now))
+                .filter(|(_, e)| e.s.next_announce.is_some_and(|at| at <= now))
                 .map(|(h, _)| *h)
                 .collect();
             let stats_due = session.next_stats <= now;
