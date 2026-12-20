@@ -48,7 +48,9 @@ pub(crate) enum Deferred {
     PickTorrents,
     ConfirmRemove(Vec<(InfoHash, String)>),
     Settings,
-    About,
+    About {
+        data_dir: String,
+    },
     AnnounceLog {
         info_hash: InfoHash,
         name: String,
@@ -291,15 +293,7 @@ fn run(work: Deferred) {
             }
         }
         Deferred::Settings => open_settings(&frame),
-        Deferred::About => {
-            let dir = CONTROLLER.with(|cell| {
-                cell.try_borrow()
-                    .ok()
-                    .and_then(|c| c.as_ref().map(|c| c.data_dir.root().display().to_string()))
-                    .unwrap_or_default()
-            });
-            modal(|| dialogs::about(&frame, &dir));
-        }
+        Deferred::About { data_dir } => modal(|| dialogs::about(&frame, &data_dir)),
         Deferred::AnnounceLog { info_hash, name } => open_announce_log(&frame, info_hash, &name),
         Deferred::ContextMenu {
             can_pause,
@@ -465,7 +459,11 @@ impl Controller {
             ids::ANNOUNCE_LOG => return self.announce_log(),
             ids::SELECT_ALL => self.window.select_all(),
             ids::SETTINGS => return vec![Deferred::Settings],
-            ids::ABOUT => return vec![Deferred::About],
+            ids::ABOUT => {
+                return vec![Deferred::About {
+                    data_dir: self.data_dir.root().display().to_string(),
+                }];
+            }
             ids::OPEN_DATA_DIR => return self.open_data_dir(),
             ids::CLOSE_WINDOW => return self.close_requested(),
             ids::TOGGLE_WINDOW => return self.toggle_window(),
