@@ -10,9 +10,11 @@ pub(crate) fn is_running(data_dir: &DataDir) -> bool {
     }
 }
 
-/// Holds the lock while removing, so no instance starts meanwhile.
+/// Holds the lock while removing, so no instance starts meanwhile; without a file, creates nothing.
 pub(crate) fn remove_stale(data_dir: &DataDir) {
-    if let Ok(_lock) = InstanceLock::try_acquire(data_dir) {
+    if data_dir.instance_file().exists()
+        && let Ok(_lock) = InstanceLock::try_acquire(data_dir)
+    {
         InstanceFile::remove_stale(data_dir);
     }
 }

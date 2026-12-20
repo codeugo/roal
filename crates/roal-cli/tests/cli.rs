@@ -104,6 +104,7 @@ fn config_get_set_and_validation() {
     let (code, stderr) = failure(&mut roal(data, &["config", "show"]));
     assert_eq!(code, 2);
     assert!(stderr.contains("roal init"), "{stderr}");
+    assert!(!data.join("instance.lock").exists(), "nothing created");
 
     stdout(&mut roal(data, &["init"]));
     let set = stdout(&mut roal(
