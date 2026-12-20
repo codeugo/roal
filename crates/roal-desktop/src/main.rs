@@ -11,7 +11,6 @@ mod clients;
 mod format;
 mod i18n;
 mod instance;
-mod lifecycle;
 mod logging;
 mod model;
 mod paths;

@@ -10,8 +10,12 @@ use roal_core::{DataDir, EngineHandle, EngineOptions, InfoHash};
 use tokio::sync::{broadcast::error::RecvError, mpsc};
 
 use crate::i18n::tr;
-use crate::lifecycle::{Lifecycle, SESSION_END_TIMEOUT, SHUTDOWN_TIMEOUT};
 use crate::torrents;
+
+const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Windows calls an app slower than about 5 s on `WM_ENDSESSION` a shutdown blocker.
+const SESSION_END_TIMEOUT: Duration = Duration::from_secs(4);
 
 #[derive(Debug)]
 pub(crate) enum Command {
@@ -91,7 +95,6 @@ impl Drop for Runtime {
 pub(crate) struct Bridge {
     engine: EngineHandle,
     commands: mpsc::UnboundedSender<Command>,
-    lifecycle: Arc<Lifecycle>,
 }
 
 impl Bridge {
@@ -101,25 +104,17 @@ impl Bridge {
         data_dir: DataDir,
         sink: Sink,
     ) -> Result<Self, roal_core::Error> {
-        let lifecycle = Arc::new(Lifecycle::default());
         let (commands, receiver) = mpsc::unbounded_channel();
-        let spawned = runtime.block_on(Duration::from_secs(60), {
-            let lifecycle = lifecycle.clone();
-            async move {
-                let engine = EngineHandle::spawn(data_dir, EngineOptions::default()).await?;
-                let events = engine.subscribe();
-                tokio::spawn(forward_events(engine.clone(), events, sink.clone()));
-                tokio::spawn(quit_on_signal(sink.clone()));
-                tokio::spawn(run_commands(engine.clone(), receiver, sink, lifecycle));
-                Ok::<_, roal_core::Error>(engine)
-            }
+        let spawned = runtime.block_on(Duration::from_secs(60), async move {
+            let engine = EngineHandle::spawn(data_dir, EngineOptions::default()).await?;
+            let events = engine.subscribe();
+            tokio::spawn(forward_events(engine.clone(), events, sink.clone()));
+            tokio::spawn(quit_on_signal(sink.clone()));
+            tokio::spawn(run_commands(engine.clone(), receiver, sink));
+            Ok::<_, roal_core::Error>(engine)
         });
         let engine = spawned.unwrap_or(Err(roal_core::Error::EngineStopped))?;
-        Ok(Self {
-            engine,
-            commands,
-            lifecycle,
-        })
+        Ok(Self { engine, commands })
     }
 
     pub(crate) fn send(&self, command: Command) {
@@ -132,31 +127,18 @@ impl Bridge {
         &self.engine
     }
 
-    #[cfg(test)]
-    fn phase(&self) -> crate::lifecycle::Phase {
-        self.lifecycle.phase()
-    }
-
-    /// Waits for a shutdown already in progress instead of starting one.
+    /// The engine joins it to a shutdown already in progress.
     pub(crate) fn shutdown_for_session_end(&self, runtime: &Runtime) {
         if runtime.is_stopped() {
             return;
         }
-        let lifecycle = self.lifecycle.clone();
-        let engine = self.engine.clone();
-        let wait = async move {
-            if lifecycle.begin_shutdown() {
-                tracing::info!("the session is ending: stopping the engine");
-                if let Err(error) = engine.shutdown().await {
-                    tracing::warn!(%error, "engine shutdown failed");
-                }
-                lifecycle.finish_shutdown();
-            } else {
-                lifecycle.shutdown_done().await;
+        tracing::info!("the session is ending: stopping the engine");
+        match runtime.block_on(SESSION_END_TIMEOUT, self.engine.clone().shutdown()) {
+            Some(Ok(())) => {}
+            Some(Err(error)) => tracing::warn!(%error, "engine shutdown failed"),
+            None => {
+                tracing::warn!(timeout = ?SESSION_END_TIMEOUT, "engine shutdown cut short by the session end");
             }
-        };
-        if runtime.block_on(SESSION_END_TIMEOUT, wait).is_none() {
-            tracing::warn!(timeout = ?SESSION_END_TIMEOUT, "engine shutdown cut short by the session end");
         }
         // End the runtime while its threads can still be joined.
         runtime.stop();
@@ -218,7 +200,6 @@ async fn run_commands(
     engine: EngineHandle,
     mut commands: mpsc::UnboundedReceiver<Command>,
     sink: Sink,
-    lifecycle: Arc<Lifecycle>,
 ) {
     while let Some(command) = commands.recv().await {
         match command {
@@ -259,16 +240,13 @@ async fn run_commands(
             Command::Pause(hashes) => set_paused(&engine, hashes, true, &sink).await,
             Command::Resume(hashes) => set_paused(&engine, hashes, false, &sink).await,
             Command::Shutdown => {
-                if lifecycle.begin_shutdown() {
-                    tracing::info!("shutting down");
-                    match tokio::time::timeout(SHUTDOWN_TIMEOUT, engine.clone().shutdown()).await {
-                        Ok(Ok(())) => tracing::info!("engine stopped"),
-                        Ok(Err(error)) => tracing::warn!(%error, "engine shutdown failed"),
-                        Err(_) => {
-                            tracing::warn!(timeout = ?SHUTDOWN_TIMEOUT, "engine shutdown timed out");
-                        }
+                tracing::info!("shutting down");
+                match tokio::time::timeout(SHUTDOWN_TIMEOUT, engine.clone().shutdown()).await {
+                    Ok(Ok(())) => tracing::info!("engine stopped"),
+                    Ok(Err(error)) => tracing::warn!(%error, "engine shutdown failed"),
+                    Err(_) => {
+                        tracing::warn!(timeout = ?SHUTDOWN_TIMEOUT, "engine shutdown timed out");
                     }
-                    lifecycle.finish_shutdown();
                 }
                 sink(Message::ShutdownComplete);
                 break;
@@ -328,7 +306,6 @@ async fn add(engine: &EngineHandle, paths: Vec<PathBuf>, sink: &Sink) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lifecycle::Phase;
     use std::sync::Mutex;
 
     #[derive(Default)]
@@ -371,10 +348,12 @@ mod tests {
             |m| matches!(m, Message::Failed { title, .. } if *title == tr().cannot_resume),
         );
 
-        assert_eq!(bridge.phase(), Phase::Running);
         bridge.send(Command::Shutdown);
         collector.wait("shutdown", |m| matches!(m, Message::ShutdownComplete));
-        assert_eq!(bridge.phase(), Phase::Done);
+        assert!(matches!(
+            runtime.block_on(Duration::from_secs(1), bridge.engine().snapshot()),
+            Some(Err(roal_core::Error::EngineStopped))
+        ));
         bridge.shutdown_for_session_end(&runtime);
     }
 
@@ -395,7 +374,6 @@ mod tests {
         let collector = Arc::new(Collector::default());
         let bridge = Bridge::start(&runtime, DataDir::new(dir.path()), collector.sink()).unwrap();
         bridge.shutdown_for_session_end(&runtime);
-        assert_eq!(bridge.phase(), Phase::Done);
         assert!(runtime.is_stopped());
         assert_eq!(runtime.block_on(Duration::from_secs(1), async { 1 }), None);
         bridge.shutdown_for_session_end(&runtime);
