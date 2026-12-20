@@ -9,7 +9,7 @@ use crate::settings::Theme;
 /// kB/s.
 pub(crate) const MAX_RATE: i32 = 1_000_000;
 pub(crate) const MAX_SEEDS: i32 = 10_000;
-pub(crate) const MIN_RATIO: f64 = 0.1;
+pub(crate) const MIN_RATIO: f64 = 0.0;
 pub(crate) const MAX_RATIO: f64 = 1000.0;
 /// Shown when the configuration has no ratio target.
 const DEFAULT_RATIO: f64 = 2.0;
@@ -151,7 +151,13 @@ mod tests {
         assert!(form.launch_at_login && form.seed_on_launch && !form.start_minimized);
         assert_eq!(form.language, Some(Lang::Ru));
         assert_eq!(form.theme, Theme::Dark);
-        assert_eq!(form.to_config(strings(Lang::En)), Ok(config));
+        assert_eq!(form.to_config(strings(Lang::En)), Ok(config.clone()));
+
+        for ratio in [0.0, 0.05] {
+            config.upload_ratio_target = ratio;
+            let form = Form::new(&config, false, false, false, None, Theme::System);
+            assert_eq!(form.to_config(strings(Lang::En)), Ok(config.clone()));
+        }
     }
 
     #[test]
