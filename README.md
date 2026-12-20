@@ -131,6 +131,6 @@ ROAL is licensed under the [Apache License 2.0](LICENSE).
 
 ROAL is an independent reimplementation inspired by
 [JOAL](https://github.com/anthonyraymond/joal) by Anthony Raymond and contributors, also under the
-Apache License 2.0. The client profiles in `resources/clients/` and the generator scripts in
+Apache License 2.0. The client profiles in `resources/clients/` and the generator script in
 `scripts/client-update-detector/` come from JOAL; see [NOTICE](NOTICE). Thanks to the JOAL
 project for years of work on client emulation.
