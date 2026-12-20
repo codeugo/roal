@@ -11,10 +11,7 @@ export default defineConfig(({ mode }) => {
     base: './',
     plugins: [svelte()],
     build: {
-      outDir: 'dist',
-      emptyOutDir: true,
       target: 'es2022',
-      sourcemap: false,
       assetsInlineLimit: 0,
     },
     server: { proxy },
