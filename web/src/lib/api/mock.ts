@@ -337,12 +337,12 @@ export class MockTransport implements Transport {
     }
 
     if (Math.random() < 0.025) {
-      const notices: [RoalEvent & { type: 'notice' }][] = [
-        [{ type: 'notice', level: 'info', message: 'Client profiles reloaded: 96 available' }],
-        [{ type: 'notice', level: 'warning', message: 'flaky-tracker.example.net is slow to respond' }],
+      const notices: RoalEvent[] = [
+        { type: 'notice', level: 'info', message: 'Client profiles reloaded: 96 available' },
+        { type: 'notice', level: 'warning', message: 'flaky-tracker.example.net is slow to respond' },
       ];
       const pick = notices[randInt(0, notices.length - 1)];
-      if (pick) this.#emit(pick[0]);
+      if (pick) this.#emit(pick);
     }
 
     this.#emit({
