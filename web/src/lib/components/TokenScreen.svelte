@@ -19,7 +19,7 @@
 </script>
 
 <main>
-  <form onsubmit={submit}>
+  <form novalidate onsubmit={submit}>
     <img src="./favicon.svg" width="32" height="32" alt="" />
     <label for="token">{t('auth.token')}</label>
     <div class="row">
