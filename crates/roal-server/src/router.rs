@@ -121,20 +121,19 @@ async fn api_layer(request: Request, next: Next) -> Response {
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
                    img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; \
                    form-action 'self'";
-const CSP_NO_FRAMES: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
-                             img-src 'self' data:; connect-src 'self'; object-src 'none'; \
-                             base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 struct SecurityHeaders(Vec<(HeaderName, HeaderValue)>);
 
 impl SecurityHeaders {
     fn new(allow_iframe: bool) -> Self {
-        let csp = if allow_iframe { CSP } else { CSP_NO_FRAMES };
+        let csp = if allow_iframe {
+            HeaderValue::from_static(CSP)
+        } else {
+            HeaderValue::try_from(format!("{CSP}; frame-ancestors 'none'"))
+                .expect("the policy is visible ASCII")
+        };
         let mut headers = vec![
-            (
-                header::CONTENT_SECURITY_POLICY,
-                HeaderValue::from_static(csp),
-            ),
+            (header::CONTENT_SECURITY_POLICY, csp),
             (
                 header::X_CONTENT_TYPE_OPTIONS,
                 HeaderValue::from_static("nosniff"),
@@ -373,14 +372,4 @@ async fn get_announces(
 ) -> Result<Json<Vec<AnnounceRecord>>, ApiError> {
     let log = state.engine.announce_log(torrent_hash(&info_hash)?).await?;
     Ok(Json(log))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn both_policies_are_the_same_but_for_frames() {
-        assert_eq!(CSP_NO_FRAMES, format!("{CSP}; frame-ancestors 'none'"));
-    }
 }
