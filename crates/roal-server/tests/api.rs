@@ -506,6 +506,10 @@ async fn upload_size_limit() {
     let reply = put_json(h.addr(), "/api/v1/config", &huge_config).await;
     assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(reply.error_code(), "payload_too_large");
+    assert_eq!(
+        reply.json()["error"]["message"],
+        "the request body exceeds the limit of 65536 bytes"
+    );
     h.stop().await;
 }
 

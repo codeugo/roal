@@ -203,11 +203,7 @@ async fn put_config(
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Json<Config>, ApiError> {
     let body = body.map_err(|rejection| match rejection.status() {
-        StatusCode::PAYLOAD_TOO_LARGE => ApiError::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            ErrorCode::PayloadTooLarge.as_str(),
-            rejection.body_text(),
-        ),
+        StatusCode::PAYLOAD_TOO_LARGE => ApiError::payload_too_large(MAX_BODY_BYTES),
         _ => ApiError::bad_request(rejection.body_text()),
     })?;
     let text = std::str::from_utf8(&body).map_err(|_| {
