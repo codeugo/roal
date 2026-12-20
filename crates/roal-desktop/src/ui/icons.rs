@@ -5,8 +5,7 @@ use wxdragon::prelude::*;
 use crate::model::Dot;
 
 // Generated from `assets/icon.svg` by `assets/export.mjs`.
-const APP_ICON_PNG: &[u8] = include_bytes!("../../icons/64x64.png");
-const TRAY_ICON_PNG: &[u8] = include_bytes!("../../icons/tray.png");
+const ICON_PNG: &[u8] = include_bytes!("../../icons/64x64.png");
 
 /// `currentColor` is replaced by the system text colour, to follow light and dark mode.
 pub(crate) mod glyph {
@@ -44,11 +43,11 @@ pub(crate) fn status_dot(dot: Dot, side: i32) -> Option<Bitmap> {
 }
 
 pub(crate) fn app_icon() -> Option<Bitmap> {
-    decode_png(APP_ICON_PNG)
+    decode_png(ICON_PNG)
 }
 
 pub(crate) fn tray_icon() -> BitmapBundle {
-    decode_png(TRAY_ICON_PNG).map_or_else(BitmapBundle::default, |bitmap| {
+    decode_png(ICON_PNG).map_or_else(BitmapBundle::default, |bitmap| {
         BitmapBundle::from_bitmap(&bitmap)
     })
 }
