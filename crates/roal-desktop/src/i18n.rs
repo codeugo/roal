@@ -278,10 +278,6 @@ impl Strings {
         }
     }
 
-    pub(crate) fn upload_speed(speed: &str) -> String {
-        format!("↑ {speed}")
-    }
-
     pub(crate) fn restart_required(&self, client: &str) -> String {
         match self.lang {
             Lang::En => format!("{client} (restart seeding to apply)"),
