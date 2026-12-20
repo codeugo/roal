@@ -105,12 +105,8 @@ impl Ctx {
         if let Some(client) = self.instance(connect).await? {
             return Ok(client);
         }
-        if instance::is_running(&self.data_dir) {
-            return Err(Failure::not_running(format!(
-                "ROAL is running on {} without a control endpoint (the desktop app, or `roal run --no-control`)",
-                self.data_dir.root().display()
-            ))
-            .hint(
+        if self.engine_without_control() {
+            return Err(self.no_control_endpoint().hint(
                 "control it from its own window or tray icon; `roal torrents add|remove` and `roal config` still work on this data directory and are applied live",
             )
             .into());
@@ -126,5 +122,13 @@ impl Ctx {
     /// Meaningful only once [`Ctx::instance`] returned `None`.
     pub(crate) fn engine_without_control(&self) -> bool {
         instance::is_running(&self.data_dir)
+    }
+
+    /// The error of a command that needs the control endpoint such an engine lacks.
+    pub(crate) fn no_control_endpoint(&self) -> Failure {
+        Failure::not_running(format!(
+            "ROAL is running on {} without a control endpoint (the desktop app, or `roal run --no-control`)",
+            self.data_dir.root().display()
+        ))
     }
 }

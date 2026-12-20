@@ -268,11 +268,7 @@ async fn set_paused(
 ) -> anyhow::Result<()> {
     let action = if paused { "pause" } else { "resume" };
     if instance.is_none() && ctx.engine_without_control() {
-        return Err(Failure::not_running(format!(
-            "ROAL is running on {} without a control endpoint (the desktop app, or `roal run --no-control`)",
-            ctx.data_dir.root().display()
-        ))
-        .hint(format!(
+        return Err(ctx.no_control_endpoint().hint(format!(
             "{action} them from the desktop app's window (right-click a torrent), or once that engine has stopped"
         ))
         .into());
