@@ -2043,6 +2043,7 @@ dependencies = [
  "roal-core",
  "serde",
  "serde_json",
+ "subtle",
  "sys-locale",
  "tempfile",
  "tokio",

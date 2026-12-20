@@ -19,6 +19,7 @@ roal-core.workspace = true
 png = "0.18.1"
 serde.workspace = true
 serde_json.workspace = true
+subtle = "2.6.1"
 sys-locale.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "macros", "signal", "sync", "time", "fs"] }
 tracing.workspace = true

@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq as _;
 
 const LOCK_FILE: &str = "desktop.lock";
 const ENDPOINT_FILE: &str = "desktop-endpoint.json";
@@ -193,7 +194,13 @@ impl Server {
             .read_until(b'\n', &mut line)?;
         let accepted = serde_json::from_slice::<Envelope>(&line)
             .ok()
-            .filter(|envelope| constant_time_eq(envelope.token.as_bytes(), self.token.as_bytes()));
+            .filter(|envelope| {
+                envelope
+                    .token
+                    .as_bytes()
+                    .ct_eq(self.token.as_bytes())
+                    .into()
+            });
         let request = accepted.map(|envelope| envelope.request);
         let (reply, request): (&[u8], _) = match request {
             None => (b"no\n", None),
@@ -220,10 +227,6 @@ fn random_token() -> io::Result<String> {
         let _ = write!(hex, "{b:02x}");
         hex
     }))
-}
-
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 #[cfg(test)]
@@ -336,8 +339,5 @@ mod tests {
         let a = random_token().unwrap();
         assert_eq!(a.len(), 64);
         assert_ne!(a, random_token().unwrap());
-        assert!(constant_time_eq(b"abc", b"abc"));
-        assert!(!constant_time_eq(b"abc", b"abd"));
-        assert!(!constant_time_eq(b"abc", b"ab"));
     }
 }
