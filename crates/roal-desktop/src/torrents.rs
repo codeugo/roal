@@ -1,7 +1,6 @@
 //! Reading `.torrent` files by path. Paths can come from other programs, so only small regular
 //! `.torrent` files on a local drive are read: no general file reader, no NTLM leak.
 
-use std::fmt;
 use std::path::Path;
 
 use roal_core::MAX_TORRENT_FILE_SIZE;
@@ -30,12 +29,6 @@ impl ReadError {
             Self::TooLarge => s.err_too_large.to_owned(),
             Self::Io(error) => format!("{}: {error}", s.err_read),
         }
-    }
-}
-
-impl fmt::Display for ReadError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message(crate::i18n::strings(crate::i18n::Lang::En)))
     }
 }
 
