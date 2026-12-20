@@ -88,6 +88,5 @@ jobs:
           if [ -n "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
             gh pr edit "$BRANCH" --body "$body"
           else
-            gh pr create --base "${{ github.event.repository.default_branch }}" --head "$BRANCH" \
-              --title "Add new qBittorrent client profiles" --body "$body"
+            gh pr create --head "$BRANCH" --title "Add new qBittorrent client profiles" --body "$body"
           fi
