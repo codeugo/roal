@@ -329,8 +329,16 @@ async fn rest_api_contract() {
     )
     .await;
     assert_eq!(mixed.error_code(), "invalid_torrent");
-    let not_multipart = put_json(addr, "/api/v1/torrents", &json!({})).await;
-    assert_eq!(not_multipart.status, StatusCode::METHOD_NOT_ALLOWED);
+    let not_multipart = send(
+        addr,
+        request(Method::POST, "/api/v1/torrents", Some(TOKEN))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Full::new(Bytes::from("{}")))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(not_multipart.status, StatusCode::BAD_REQUEST);
+    assert_eq!(not_multipart.error_code(), "invalid_torrent");
 
     let listed = get(addr, "/api/v1/torrents", Some(TOKEN)).await.json();
     let names: Vec<&str> = listed
