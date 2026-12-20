@@ -521,6 +521,7 @@ impl Controller {
                 Message::AddFailed(failures) => deferred.push(add_failures(&failures)),
                 Message::ShutdownComplete => deferred.push(Deferred::Exit),
                 Message::SecondLaunch(request) => self.second_launch(request),
+                Message::Quit => self.begin_quit(),
             }
             message = self.messages.try_recv().ok();
         }

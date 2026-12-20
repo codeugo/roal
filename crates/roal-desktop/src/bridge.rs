@@ -41,6 +41,8 @@ pub(crate) enum Message {
     AddFailed(Vec<(String, String)>),
     ShutdownComplete,
     SecondLaunch(crate::instance::Request),
+    /// SIGTERM or Ctrl-C.
+    Quit,
 }
 
 /// Called from runtime threads; marshals onto the UI thread.
@@ -107,6 +109,7 @@ impl Bridge {
                 let engine = EngineHandle::spawn(data_dir, EngineOptions::default()).await?;
                 let events = engine.subscribe();
                 tokio::spawn(forward_events(engine.clone(), events, sink.clone()));
+                tokio::spawn(quit_on_signal(sink.clone()));
                 tokio::spawn(run_commands(engine.clone(), receiver, sink, lifecycle));
                 Ok::<_, roal_core::Error>(engine)
             }
@@ -184,6 +187,30 @@ async fn send_snapshot(engine: &EngineHandle, sink: &Sink) {
     match engine.snapshot().await {
         Ok(snapshot) => sink(Message::Snapshot(Box::new(snapshot))),
         Err(error) => tracing::warn!(%error, "cannot take a snapshot: engine unavailable"),
+    }
+}
+
+/// A Linux logout or shutdown sends SIGTERM; Windows and macOS end the session through wx.
+async fn quit_on_signal(sink: Sink) {
+    #[cfg(unix)]
+    let received = {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut terminate) => tokio::select! {
+                _ = terminate.recv() => Ok(()),
+                result = tokio::signal::ctrl_c() => result,
+            },
+            Err(error) => Err(error),
+        }
+    };
+    #[cfg(not(unix))]
+    let received = tokio::signal::ctrl_c().await;
+    match received {
+        Ok(()) => {
+            tracing::info!("quit signal received");
+            sink(Message::Quit);
+        }
+        Err(error) => tracing::warn!(%error, "cannot listen for quit signals"),
     }
 }
 
