@@ -21,7 +21,8 @@ impl Ctx {
     pub(crate) fn new(data_dir: Option<PathBuf>, color: ColorMode) -> anyhow::Result<Self> {
         let root = match data_dir {
             Some(dir) => dir,
-            None => DataDir::default_location().ok_or_else(|| {
+            // Clap has read ROAL_DATA_DIR into `data_dir` already.
+            None => DataDir::builtin_default().ok_or_else(|| {
                 Failure::usage("cannot determine the configuration directory of this system")
                     .hint("pass --data-dir <DIR> or set ROAL_DATA_DIR")
             })?,
