@@ -10,8 +10,6 @@ export function backoffDelay(attempt: number, random: number = Math.random()): n
 
 export const CLOSE_UNAUTHORIZED = 4401;
 export const CLOSE_THROTTLED = 4429;
-/** The server's throttling window is 60 s. */
-export const THROTTLED_RETRY_MS = 30_000;
 
 /** Relative to the page: ROAL may be mounted under a sub-path. */
 function apiUrl(path: string): URL {
@@ -161,19 +159,19 @@ export class HttpTransport implements Transport {
       socket.onclose = (ev: CloseEvent) => {
         if (ws === socket) ws = null;
         if (closed) return;
-        if (ev.code === CLOSE_UNAUTHORIZED) {
+        // The right token is never throttled: 4429 means a wrong one too.
+        if (ev.code === CLOSE_UNAUTHORIZED || ev.code === CLOSE_THROTTLED) {
           closed = true;
           onStatus({ state: 'unauthorized' });
           return;
         }
-        // No point in retrying before the lockout ends.
-        schedule(ev.code === CLOSE_THROTTLED ? THROTTLED_RETRY_MS : 0);
+        schedule();
       };
     };
 
-    const schedule = (minDelay = 0) => {
+    const schedule = () => {
       attempt += 1;
-      const delay = Math.max(minDelay, backoffDelay(attempt));
+      const delay = backoffDelay(attempt);
       onStatus({ state: 'reconnecting', attempt, retryAt: Date.now() + delay });
       timer = setTimeout(connect, delay);
     };

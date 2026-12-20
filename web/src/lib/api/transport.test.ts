@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { backoffDelay, HttpTransport, THROTTLED_RETRY_MS } from './http';
+import { backoffDelay, HttpTransport } from './http';
 import { addEach, ApiError } from './transport';
 import type { ConnectionStatus } from './transport';
 import type { Torrent } from './types';
@@ -32,39 +32,18 @@ function stubBrowser() {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 describe('event stream', () => {
-  it('signs out on 4401', () => {
+  it.each([4401, 4429])('signs out on %i', (code) => {
     stubBrowser();
     const statuses: ConnectionStatus[] = [];
     new HttpTransport(() => 't').subscribe(
       () => {},
       (s) => statuses.push(s),
     );
-    FakeSocket.opened[0]!.onclose!({ code: 4401 });
+    FakeSocket.opened[0]!.onclose!({ code });
     expect(statuses.at(-1)).toEqual({ state: 'unauthorized' });
-  });
-
-  it('treats 4429 as "retry later", never as a sign-out', () => {
-    vi.useFakeTimers();
-    stubBrowser();
-    const statuses: ConnectionStatus[] = [];
-    const unsubscribe = new HttpTransport(() => 't').subscribe(
-      () => {},
-      (s) => statuses.push(s),
-    );
-    FakeSocket.opened[0]!.onclose!({ code: 4429 });
-    const last = statuses.at(-1)!;
-    expect(last.state).toBe('reconnecting');
-    expect(last.retryAt! - Date.now()).toBeGreaterThanOrEqual(THROTTLED_RETRY_MS);
-    expect(statuses.some((s) => s.state === 'unauthorized')).toBe(false);
-    vi.advanceTimersByTime(THROTTLED_RETRY_MS - 1);
-    expect(FakeSocket.opened).toHaveLength(1);
-    vi.advanceTimersByTime(1);
-    expect(FakeSocket.opened).toHaveLength(2);
-    unsubscribe();
   });
 });
 

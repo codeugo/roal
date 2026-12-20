@@ -10,7 +10,7 @@ import type {
 
 export type TransportKind = 'http' | 'mock';
 
-/** `unauthorized` (401 / close 4401) is final; a throttled close 4429 is a `reconnecting`. */
+/** `unauthorized` (401 / close 4401 or 4429) is final. */
 export type ConnectionState = 'connecting' | 'open' | 'reconnecting' | 'unauthorized' | 'closed';
 
 export interface ConnectionStatus {
@@ -43,7 +43,7 @@ export class ApiError extends Error {
     return this.code === 'unauthorized' || this.status === 401;
   }
 
-  /** Too many wrong tokens (429): not a reason to sign out, the right token is always accepted. */
+  /** Too many wrong tokens from this address (429). */
   get throttled(): boolean {
     return this.code === 'too_many_requests' || this.status === 429;
   }
