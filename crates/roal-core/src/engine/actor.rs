@@ -111,8 +111,8 @@ struct Lane {
     /// Closed without a value for a `stopped` task or a cancelled one.
     done: oneshot::Receiver<Outcome>,
     abort: AbortHandle,
-    /// `None` for a `stopped` task.
-    announce: Option<(AnnounceEvent, usize)>,
+    /// The tracker of a `started` task.
+    started: Option<usize>,
 }
 
 struct StopJob {
@@ -1115,7 +1115,7 @@ impl Actor {
                 id,
                 done: done_rx,
                 abort: task.abort_handle(),
-                announce: None,
+                started: None,
             },
         );
     }
@@ -1260,7 +1260,7 @@ impl Actor {
                 id,
                 done: done_rx,
                 abort: task.abort_handle(),
-                announce: Some((event, tracker)),
+                started: (event == AnnounceEvent::Started).then_some(tracker),
             },
         );
     }
@@ -1638,13 +1638,10 @@ fn prepare_stop(
     previous: Option<Lane>,
 ) -> StopJob {
     let started_on = entry.s.started_on;
-    let in_flight_start =
-        previous
-            .as_ref()
-            .and_then(|lane| lane.announce)
-            .and_then(|(event, tracker)| {
-                (event == AnnounceEvent::Started && Some(tracker) != started_on).then_some(tracker)
-            });
+    let in_flight_start = previous
+        .as_ref()
+        .and_then(|lane| lane.started)
+        .filter(|&tracker| Some(tracker) != started_on);
     let mut job = StopJob {
         previous,
         acknowledged: None,
