@@ -82,6 +82,7 @@ describe('validateProxy', () => {
     expect(validateProxy('http://proxy:3128')).toBeNull();
     expect(validateProxy('https://user:pass@proxy.example:443')).toBeNull();
     expect(validateProxy('socks5://127.0.0.1:1080')).toBeNull();
+    expect(validateProxy('socks5h://bob:hunt@proxy.example')).toBeNull();
     expect(validateProxy('ftp://proxy')).toBe('v.proxyScheme');
     expect(validateProxy('socks4://proxy')).toBe('v.proxyScheme');
     expect(validateProxy('not a url')).toBe('v.proxyInvalid');

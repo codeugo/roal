@@ -25,7 +25,7 @@ export type ValidationKey =
 
 export type ConfigErrors = Partial<Record<keyof ConfigForm, ValidationKey>>;
 
-export const PROXY_SCHEMES = ['http:', 'https:', 'socks5:'] as const;
+export const PROXY_SCHEMES = ['http:', 'https:', 'socks5:', 'socks5h:'] as const;
 
 export function toForm(config: Config): ConfigForm {
   const unlimited = config.uploadRatioTarget < 0;
