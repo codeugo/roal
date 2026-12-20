@@ -425,7 +425,12 @@ fn read_u32(bytes: &[u8], at: usize) -> u32 {
 }
 
 fn error_message(reply: &[u8]) -> TrackerError {
-    TrackerError::Failure(crate::text::clean_remote_bytes(&reply[8..]))
+    let reason = crate::text::clean_remote_bytes(&reply[8..]);
+    if reason.is_empty() {
+        TrackerError::Failure("unknown failure".into())
+    } else {
+        TrackerError::Failure(reason)
+    }
 }
 
 fn parse_connect(reply: &[u8]) -> Result<u64, TrackerError> {
@@ -493,6 +498,10 @@ mod tests {
         assert_eq!(
             parse_announce(&error),
             Err(TrackerError::Failure("bad torrent".into()))
+        );
+        assert_eq!(
+            parse_announce(&[0, 0, 0, 3, 1, 2, 3, 4]),
+            Err(TrackerError::Failure("unknown failure".into()))
         );
         let mut announce = vec![0, 0, 0, 1, 1, 2, 3, 4];
         for v in [1800_u32, 5, 9] {
