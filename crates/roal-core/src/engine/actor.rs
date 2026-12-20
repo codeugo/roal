@@ -451,7 +451,7 @@ impl Actor {
         Ok(())
     }
 
-    /// Also forgets pauses of torrents that left the directory meanwhile.
+    /// Also forgets pauses of torrents that left the directory meanwhile, if every file was read.
     fn load(&mut self, outcome: ScanOutcome) {
         for (name, reason) in &outcome.archived_invalid {
             tracing::warn!(file = %Escaped(name), reason = %Escaped(reason), "invalid torrent archived");
@@ -459,11 +459,12 @@ impl Actor {
         for found in outcome.torrents {
             self.insert(found.path, found.metainfo);
         }
-        if self
-            .state
-            .paused
-            .iter()
-            .any(|hash| !self.torrents.contains_key(hash))
+        if !outcome.skipped_unreadable
+            && self
+                .state
+                .paused
+                .iter()
+                .any(|hash| !self.torrents.contains_key(hash))
         {
             self.save_state();
         }

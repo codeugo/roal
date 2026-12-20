@@ -43,6 +43,8 @@ pub(crate) struct ScanOutcome {
     pub(crate) torrents: Vec<FoundTorrent>,
     /// `(file name, reason)`.
     pub(crate) archived_invalid: Vec<(String, String)>,
+    /// A new file could not be read: its torrent is unknown, not absent.
+    pub(crate) skipped_unreadable: bool,
 }
 
 /// A `.torrent` file of the torrents directory.
@@ -141,6 +143,7 @@ pub(crate) fn scan(
                 Err(e) => {
                     tracing::warn!(path = %path.display(), error = %e, "cannot read torrent file");
                     let Some(previous) = previous else {
+                        outcome.skipped_unreadable = true;
                         continue;
                     };
                     previous
@@ -496,6 +499,7 @@ mod tests {
         let (cache, outcome) = scan(dir.path(), ScanCache::default(), Duration::ZERO);
         let outcome = outcome.unwrap();
         assert!(outcome.torrents.is_empty());
+        assert!(outcome.skipped_unreadable);
         assert_eq!(outcome.archived_invalid.len(), 0);
         assert!(path.exists());
         assert!(list_torrents(dir.path()).unwrap()[0].metainfo.is_err());
