@@ -44,7 +44,6 @@ pub(crate) fn cells(record: &AnnounceRecord, lang: Lang, utc_offset: i64) -> [St
         AnnounceEvent::Started => s.event_started,
         AnnounceEvent::None => s.event_regular,
         AnnounceEvent::Stopped => s.event_stopped,
-        AnnounceEvent::Completed => s.event_completed,
     };
     let duration = format::milliseconds(record.duration_ms, lang);
     let result = match &record.outcome {
@@ -202,7 +201,6 @@ mod tests {
                 AnnounceEvent::Started,
                 AnnounceEvent::None,
                 AnnounceEvent::Stopped,
-                AnnounceEvent::Completed,
             ]
             .into_iter()
             .map(|event| cells(&record(event, outcome.clone()), lang, 0)[1].clone())

@@ -98,8 +98,6 @@ pub enum AnnounceEvent {
     None,
     /// Last announce of a tracker session.
     Stopped,
-    /// Download finished; never sent by ROAL.
-    Completed,
 }
 
 impl AnnounceEvent {
@@ -109,14 +107,12 @@ impl AnnounceEvent {
             Self::Started => "started",
             Self::None => "",
             Self::Stopped => "stopped",
-            Self::Completed => "completed",
         }
     }
 
     pub(crate) const fn udp_code(self) -> u32 {
         match self {
             Self::None => 0,
-            Self::Completed => 1,
             Self::Started => 2,
             Self::Stopped => 3,
         }
@@ -560,7 +556,6 @@ mod tests {
             (AnnounceEvent::Started, "started", "started"),
             (AnnounceEvent::None, "none", ""),
             (AnnounceEvent::Stopped, "stopped", "stopped"),
-            (AnnounceEvent::Completed, "completed", "completed"),
         ] {
             assert_eq!(serde_json::to_value(event).unwrap(), json_name);
             assert_eq!(event.wire_name(), wire);

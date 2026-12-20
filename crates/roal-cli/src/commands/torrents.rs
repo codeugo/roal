@@ -106,7 +106,6 @@ fn announce_table(log: &[AnnounceRecord], painter: Painter, width: Option<usize>
             AnnounceEvent::Started => "started",
             AnnounceEvent::None => "regular",
             AnnounceEvent::Stopped => "stopped",
-            AnnounceEvent::Completed => "completed",
         };
         let result = match &record.outcome {
             AnnounceOutcome::Success {
