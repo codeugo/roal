@@ -664,6 +664,12 @@ fn live_instance_is_managed_through_its_control_endpoint() {
     ));
     assert_eq!(code, 1);
     assert!(stderr.contains("token"), "{stderr}");
+    let (code, stderr) = failure(&mut roal(
+        dir.path(),
+        &["status", "--watch", "--url", url, "--token", "wrong"],
+    ));
+    assert_eq!(code, 1);
+    assert!(stderr.contains("check the token"), "{stderr}");
 
     let graceful = instance.stop(&data);
     if graceful {

@@ -2,6 +2,7 @@ use std::io::IsTerminal as _;
 use std::time::Duration;
 
 use futures_util::StreamExt as _;
+use hyper::StatusCode;
 use roal_core::Escaped;
 use roal_core::Timestamp;
 use roal_core::model::{Event, Snapshot, Torrent};
@@ -9,6 +10,7 @@ use serde::Deserialize;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::cli::StatusArgs;
+use crate::client::ClientError;
 use crate::context::Ctx;
 use crate::error::Failure;
 use crate::output::{self, Align, Cell, Painter, Table, style};
@@ -57,14 +59,13 @@ pub(crate) async fn run(ctx: &Ctx, args: StatusArgs) -> anyhow::Result<()> {
                 let text = match message {
                     Some(Ok(Message::Text(text))) => text,
                     Some(Ok(Message::Close(frame))) => {
-                        let code = frame.map(|f| u16::from(f.code));
-                        if code == Some(roal_server::CLOSE_UNAUTHORIZED) {
-                            return Err(Failure::usage("the instance rejected the token").into());
-                        }
-                        if code == Some(roal_server::CLOSE_THROTTLED) {
-                            return Err(Failure::usage("the instance rejected the token (too many wrong tokens from this address; retry in a minute)").into());
-                        }
-                        return Err(Failure::not_running("the instance closed the event stream").into());
+                        // As the HTTP API answers, so that the exit status and hint are the same.
+                        let status = match frame.map(|f| u16::from(f.code)) {
+                            Some(roal_server::CLOSE_UNAUTHORIZED) => StatusCode::UNAUTHORIZED,
+                            Some(roal_server::CLOSE_THROTTLED) => StatusCode::TOO_MANY_REQUESTS,
+                            _ => return Err(Failure::not_running("the instance closed the event stream").into()),
+                        };
+                        return Err(ClientError::Api { status, message: "the instance rejected the token".to_owned() }.into());
                     }
                     Some(Ok(_)) => continue,
                     Some(Err(error)) => {
