@@ -52,11 +52,4 @@ describe('groupClients', () => {
     expect(groups[1]!.clients.map((c) => c.version)).toEqual(['5.0.0', '4.10.0', '4.6.7']);
     expect(groups[3]!.clients.map((c) => c.build)).toEqual(['44090', '43916']);
   });
-
-  it('filters by query on label and file name', () => {
-    expect(groupClients(files, 'qbit 5').length).toBe(0);
-    expect(groupClients(files, 'qbittorrent 5')[0]!.clients).toHaveLength(1);
-    expect(groupClients(files, '44090')[0]!.clients[0]!.file).toBe('utorrent-3.5.0_44090.client');
-    expect(groupClients(files, 'µtorrent')).toHaveLength(1);
-  });
 });

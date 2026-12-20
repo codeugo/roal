@@ -58,12 +58,10 @@ export function compareVersions(a: string | null, b: string | null): number {
 }
 
 /** Families alphabetical, newest version first within a family. */
-export function groupClients(files: readonly string[], query = ''): ClientGroup[] {
-  const q = query.trim().toLowerCase();
+export function groupClients(files: readonly string[]): ClientGroup[] {
   const groups = new Map<string, ClientGroup>();
   for (const file of files) {
     const profile = parseClient(file);
-    if (q && !`${profile.label} ${profile.file}`.toLowerCase().includes(q)) continue;
     let group = groups.get(profile.family);
     if (!group) {
       group = { family: profile.family, label: profile.familyLabel, clients: [] };
