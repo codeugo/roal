@@ -2,7 +2,7 @@ use std::net::Ipv6Addr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU16, Ordering};
 
-use tokio::sync::broadcast::error::TryRecvError;
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use super::*;
 use crate::metainfo::testing::torrent_bytes;
@@ -1082,6 +1082,17 @@ async fn shutdown_waits_for_the_stopped_of_a_torrent_paused_just_before() {
     h.handle.pause_torrent(hash).await.unwrap();
     h.handle.clone().shutdown().await.unwrap();
     assert_eq!(h.tracker.landed(hash), [Started, Stopped]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn subscribers_see_the_end_of_the_engine() {
+    let mut h = Harness::new(&[], |_| {}, Box::new(|_| ok(3, 3, 1800))).await;
+    h.handle.clone().shutdown().await.unwrap();
+    assert!(matches!(h.events.recv().await, Err(RecvError::Closed)));
+    assert!(matches!(
+        h.handle.subscribe().recv().await,
+        Err(RecvError::Closed)
+    ));
 }
 
 /// `2001:4860::<lookup number>`.
