@@ -34,8 +34,8 @@ struct Shared {
     engine: EngineHandle,
     auth: Authenticator,
     shutdown: watch::Receiver<bool>,
-    /// Held by every WebSocket session: shutdown waits for all clones to drop.
-    drain: mpsc::Sender<()>,
+    /// Shutdown waits until every connection and session has dropped this state.
+    _drain: mpsc::Sender<()>,
     event_streams: Arc<Semaphore>,
     upload_limit: usize,
 }
@@ -53,10 +53,6 @@ impl AppState {
         self.0.shutdown.clone()
     }
 
-    pub(crate) fn drain_guard(&self) -> mpsc::Sender<()> {
-        self.0.drain.clone()
-    }
-
     pub(crate) fn event_streams(&self) -> &Arc<Semaphore> {
         &self.0.event_streams
     }
@@ -72,7 +68,7 @@ pub(crate) fn build(
         engine,
         auth: Authenticator::new(config.token.clone()),
         shutdown,
-        drain,
+        _drain: drain,
         event_streams: Arc::new(Semaphore::new(config.max_event_streams)),
         upload_limit: config.max_upload_bytes,
     }));

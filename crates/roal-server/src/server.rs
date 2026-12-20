@@ -52,7 +52,7 @@ impl Server {
         })?;
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let (drain_tx, drain_rx) = mpsc::channel(1);
-        let app = router::build(&config, engine, shutdown_rx.clone(), drain_tx.clone());
+        let app = router::build(&config, engine, shutdown_rx.clone(), drain_tx);
         let accept = Acceptor {
             listener,
             app,
@@ -60,7 +60,6 @@ impl Server {
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             per_client: Arc::new(PerClient::new(config.max_connections_per_ip)),
             shutdown: shutdown_rx,
-            drain: drain_tx,
         };
         let task = tokio::spawn(accept.run());
         tracing::debug!(%local_addr, "HTTP server listening");
@@ -117,7 +116,6 @@ struct Acceptor {
     connections: Arc<Semaphore>,
     per_client: Arc<PerClient>,
     shutdown: watch::Receiver<bool>,
-    drain: mpsc::Sender<()>,
 }
 
 #[derive(Debug)]
@@ -242,12 +240,11 @@ impl Acceptor {
 
             let app = self.app.clone();
             let hosts = Arc::clone(&self.hosts);
-            let request_slot = slot.clone();
             let service = hyper::service::service_fn(move |request| {
                 dispatch(
                     app.clone(),
                     Arc::clone(&hosts),
-                    request_slot.clone(),
+                    slot.clone(),
                     remote,
                     request,
                 )
@@ -256,10 +253,7 @@ impl Acceptor {
                 .serve_connection(TokioIo::new(stream), service)
                 .with_upgrades();
             let mut shutdown = self.shutdown.clone();
-            let drain = self.drain.clone();
             tokio::spawn(async move {
-                let _slot = slot;
-                let _drain = drain;
                 tokio::pin!(connection);
                 let result = tokio::select! {
                     result = connection.as_mut() => result,

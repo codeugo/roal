@@ -75,10 +75,7 @@ pub(crate) async fn events(
     upgrade
         .max_message_size(MAX_CLIENT_MESSAGE)
         .max_frame_size(MAX_CLIENT_MESSAGE)
-        .on_upgrade(move |socket| async move {
-            let _drain = state.drain_guard();
-            Session { socket, state }.run(client, connection).await;
-        })
+        .on_upgrade(move |socket| Session { socket, state }.run(client, connection))
 }
 
 fn too_many_streams() -> Response {
