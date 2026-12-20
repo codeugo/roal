@@ -312,6 +312,10 @@ fn resolve_all<'a>(
 }
 
 fn resolve<'a>(torrents: &'a [Torrent], target: &str) -> anyhow::Result<&'a Torrent> {
+    // It would be a prefix of every name.
+    if target.is_empty() {
+        return Err(Failure::usage("an empty name or info hash selects no torrent").into());
+    }
     let needle = target.to_lowercase();
     if let Some(exact) = torrents.iter().find(|t| t.info_hash.to_string() == needle) {
         return Ok(exact);
@@ -412,6 +416,7 @@ mod tests {
         let ambiguous = resolve(&torrents, "ubuntu").unwrap_err().to_string();
         assert!(ambiguous.contains("matches 2 torrents"), "{ambiguous}");
         assert!(resolve(&torrents, "fedora").is_err());
+        assert!(resolve(&torrents[..1], "").is_err());
     }
 
     #[test]
