@@ -563,12 +563,7 @@ impl Actor {
                 let _ = reply.send(self.register(path, metainfo));
             }
             Command::Remove(info_hash, reply) => {
-                let result = if self.torrents.contains_key(&info_hash) {
-                    self.remove(info_hash, RemovalReason::Deleted, Instant::now())
-                } else {
-                    Err(Error::NotFound(format!("torrent {info_hash}")))
-                };
-                let _ = reply.send(result);
+                let _ = reply.send(self.remove(info_hash, RemovalReason::Deleted, Instant::now()));
             }
             Command::SetPaused {
                 info_hash,
@@ -920,7 +915,7 @@ impl Actor {
     /// No `stopped` after `TooManyFailures`; user removals delete the file, others archive it.
     fn remove(&mut self, hash: InfoHash, reason: RemovalReason, now: Instant) -> Result<()> {
         let Some(entry) = self.torrents.remove(&hash) else {
-            return Ok(());
+            return Err(Error::NotFound(format!("torrent {hash}")));
         };
         let was_active = entry.s.active;
         if was_active
