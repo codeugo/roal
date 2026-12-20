@@ -42,6 +42,7 @@ jobs:
       prerelease: ${{ steps.version.outputs.prerelease }}
       publish: ${{ steps.version.outputs.publish }}
     steps:
+      # Credentials kept: git ls-remote below queries origin.
       - uses: actions/checkout@v7
       - id: version
         name: Resolve the version
@@ -103,6 +104,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -156,6 +159,8 @@ jobs:
       WXWIDGETS_DIR: ${{ github.workspace }}/.wx/src
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:
@@ -411,6 +416,8 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository_owner }}/roal
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:
