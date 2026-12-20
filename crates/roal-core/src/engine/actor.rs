@@ -35,7 +35,6 @@ use crate::url::{Scheme, TrackerUrl};
 const MAX_ANNOUNCE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// Doubled per failure; torrents with a known interval retry after it (JOAL).
 const RETRY_BASE_DELAY: Duration = Duration::from_secs(5);
-const MAX_RETRY_DELAY: Duration = Duration::from_secs(60 * 60);
 /// JOAL: 5.
 const MAX_CONSECUTIVE_FAILURES: u32 = 5;
 const MAX_CONCURRENT_ANNOUNCES: usize = 16;
@@ -1385,9 +1384,7 @@ impl Actor {
                 }
                 let delay = match entry.s.interval {
                     Some(seconds) => announce_interval(seconds, min_interval),
-                    None => RETRY_BASE_DELAY
-                        .saturating_mul(1 << (entry.s.failures - 1).min(16))
-                        .min(MAX_RETRY_DELAY),
+                    None => RETRY_BASE_DELAY * (1 << (entry.s.failures - 1)),
                 };
                 entry.s.next_announce = Some(now + delay);
                 let torrent = entry.dto(now, wall);
