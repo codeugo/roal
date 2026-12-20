@@ -62,11 +62,6 @@ impl Authenticator {
         }
     }
 
-    /// Does not count a failure.
-    pub(crate) fn is_valid(&self, presented: Option<&str>) -> bool {
-        presented.is_some_and(|token| self.token.matches(token.as_bytes()))
-    }
-
     pub(crate) fn verify(&self, client: IpAddr, presented: Option<&str>) -> Result<(), Rejection> {
         self.verify_at(client, presented, Instant::now())
     }

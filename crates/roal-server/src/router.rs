@@ -32,7 +32,7 @@ pub(crate) struct AppState(Arc<Shared>);
 
 struct Shared {
     engine: EngineHandle,
-    auth: Arc<Authenticator>,
+    auth: Authenticator,
     shutdown: watch::Receiver<bool>,
     /// Held by every WebSocket session: shutdown waits for all clones to drop.
     drain: mpsc::Sender<()>,
@@ -65,13 +65,12 @@ impl AppState {
 pub(crate) fn build(
     config: &ServerConfig,
     engine: EngineHandle,
-    auth: Arc<Authenticator>,
     shutdown: watch::Receiver<bool>,
     drain: mpsc::Sender<()>,
 ) -> Router {
     let state = AppState(Arc::new(Shared {
         engine,
-        auth,
+        auth: Authenticator::new(config.token.clone()),
         shutdown,
         drain,
         event_streams: Arc::new(Semaphore::new(config.max_event_streams)),
