@@ -38,13 +38,9 @@ export const DEFAULT_DIR: Record<SortKey, SortDir> = {
 };
 
 export function isSortSpec(value: unknown): value is SortSpec {
-  const v = value as SortSpec | null;
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    Object.hasOwn(DEFAULT_DIR, v.key) &&
-    (v.dir === 'asc' || v.dir === 'desc')
-  );
+  if (typeof value !== 'object' || value === null) return false;
+  const { key, dir } = value as { key?: unknown; dir?: unknown };
+  return typeof key === 'string' && Object.hasOwn(DEFAULT_DIR, key) && (dir === 'asc' || dir === 'desc');
 }
 
 function nullsLast(a: number | null, b: number | null, dir: number): number {

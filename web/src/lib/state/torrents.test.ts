@@ -113,6 +113,7 @@ describe('isSortSpec', () => {
   it('validates stored sort settings', () => {
     expect(isSortSpec({ key: 'speed', dir: 'desc' })).toBe(true);
     expect(isSortSpec({ key: 'ratio', dir: 'desc' })).toBe(false);
+    expect(isSortSpec({ key: 'speed', dir: 'up' })).toBe(false);
     expect(isSortSpec({ key: 'toString', dir: 'asc' })).toBe(false);
     expect(isSortSpec(null)).toBe(false);
   });
