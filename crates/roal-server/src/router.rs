@@ -293,7 +293,7 @@ async fn add_torrents(
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
                 ErrorCode::Conflict.as_str(),
-                format!("{name}: torrent {info_hash} is already present"),
+                format!("{}: torrent {info_hash} is already present", Escaped(name)),
             ));
         }
     }

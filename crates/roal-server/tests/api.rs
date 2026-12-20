@@ -305,9 +305,17 @@ async fn rest_api_contract() {
     assert_eq!(batch.status, StatusCode::CREATED);
     assert_eq!(batch.json().as_array().unwrap().len(), 2);
 
-    let duplicate = upload(addr, &[("again.torrent", &first)]).await;
+    let duplicate = upload(addr, &[("again\u{202e}.torrent", &first)]).await;
     assert_eq!(duplicate.status, StatusCode::CONFLICT);
     assert_eq!(duplicate.error_code(), "conflict");
+    let message = duplicate.json()["error"]["message"].clone();
+    assert!(
+        message
+            .as_str()
+            .unwrap()
+            .starts_with(r"again\u{202e}.torrent: "),
+        "{message}"
+    );
 
     let garbage = upload(addr, &[("bad.torrent", b"not bencode")]).await;
     assert_eq!(garbage.status, StatusCode::BAD_REQUEST);
