@@ -63,15 +63,11 @@ fn not_modified(headers: &HeaderMap, etag: &str) -> bool {
         .any(|tag| tag.trim() == "*" || bare(tag) == ours)
 }
 
-fn bare_not_found() -> Response {
-    StatusCode::NOT_FOUND.into_response()
-}
-
 pub(crate) fn serve(method: &Method, uri: &Uri, headers: &HeaderMap) -> Response {
     let path = uri.path().trim_start_matches('/');
     let path = if path.is_empty() { "index.html" } else { path };
     let Some(asset) = find(path) else {
-        return bare_not_found();
+        return StatusCode::NOT_FOUND.into_response();
     };
     if method != Method::GET && method != Method::HEAD {
         return (

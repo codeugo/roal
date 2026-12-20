@@ -8,6 +8,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, Response, StatusCode, header};
+use axum::response::IntoResponse as _;
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use roal_core::EngineHandle;
@@ -279,7 +280,7 @@ async fn dispatch(
     let mut request = request.map(Body::new);
     if !hosts.allows(authority(&request)) {
         tracing::debug!(%remote, "request for a host that is not allowed");
-        return Ok(bare_not_found());
+        return Ok(StatusCode::NOT_FOUND.into_response());
     }
     request.extensions_mut().insert(ConnectInfo(remote));
     request.extensions_mut().insert(slot);
@@ -291,12 +292,6 @@ fn authority<B>(request: &Request<B>) -> Option<&str> {
         Some(authority) => Some(authority.as_str()),
         None => request.headers().get(header::HOST)?.to_str().ok(),
     }
-}
-
-fn bare_not_found() -> Response<Body> {
-    let mut response = Response::new(Body::empty());
-    *response.status_mut() = StatusCode::NOT_FOUND;
-    response
 }
 
 #[cfg(test)]
