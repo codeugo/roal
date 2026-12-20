@@ -115,10 +115,11 @@ impl Authenticator {
         }
         entry.count += 1;
         if entry.count == MAX_FAILURES {
+            let remaining = WINDOW.saturating_sub(now.saturating_duration_since(entry.since));
             tracing::warn!(
                 client = %key,
                 "too many failed authentication attempts: further wrong tokens from this client are refused for {}s",
-                WINDOW.as_secs()
+                remaining.as_secs().max(1)
             );
         } else {
             tracing::debug!(client = %key, "authentication failed");
