@@ -65,7 +65,7 @@ impl Config {
         }
         let ratio = self.upload_ratio_target;
         if !ratio.is_finite() || (ratio < 0.0 && (ratio - -1.0).abs() > f64::EPSILON) {
-            return invalid("uploadRatioTarget must be greater than 0 (or equal to -1)");
+            return invalid("uploadRatioTarget must be 0 or more (or equal to -1)");
         }
         self.proxy_url()?;
         Ok(())
