@@ -154,6 +154,8 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
       CLI_TARGETS: ${{ matrix.cli-targets }}
+      # No dependency on the Visual C++ runtime DLLs.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
       # Outside target/, which rust-cache only partly keeps: wxWidgets has a cache of its own.
       WX_ROOT: ${{ github.workspace }}/.wx
       WXWIDGETS_DIR: ${{ github.workspace }}/.wx/src
@@ -197,9 +199,6 @@ jobs:
           tool: cargo-zigbuild
 
       - name: Build the CLI
-        env:
-          # No dependency on the Visual C++ runtime DLLs.
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
         run: |
           args=()
           for target in $CLI_TARGETS; do
@@ -295,8 +294,6 @@ jobs:
 
       - name: Build the desktop app
         env:
-          # Same as the CLI, so dependency builds are shared.
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
           # Matches minimum-system-version in crates/roal-desktop/Cargo.toml.
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
