@@ -8,8 +8,8 @@ export function backoffDelay(attempt: number, random: number = Math.random()): n
   return Math.round(base * (0.8 + random * 0.4));
 }
 
-export const CLOSE_UNAUTHORIZED = 4401;
-export const CLOSE_THROTTLED = 4429;
+const CLOSE_UNAUTHORIZED = 4401;
+const CLOSE_THROTTLED = 4429;
 
 /** Relative to the page: ROAL may be mounted under a sub-path. */
 function apiUrl(path: string): URL {
