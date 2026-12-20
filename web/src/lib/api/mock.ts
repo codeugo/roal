@@ -304,6 +304,7 @@ export class MockTransport implements Transport {
       this.#emit({ type: 'torrentUpdated', torrent: structuredClone(t) });
     }
     this.#seeding = false;
+    this.#restartRequired = false;
     this.#emit({ type: 'seedingStopped' });
   }
 
@@ -388,7 +389,7 @@ export class MockTransport implements Transport {
       config.maxUploadRate !== this.#config.maxUploadRate;
     this.#config = { ...config };
     if (ratesChanged) this.#drawBudget();
-    this.#restartRequired = restart || (this.#restartRequired && this.#seeding);
+    this.#restartRequired ||= restart;
     this.#emit({ type: 'configChanged', config: { ...config }, restartRequired: this.#restartRequired });
     if (this.#seeding) this.#fillSlots(true);
     return { ...config };

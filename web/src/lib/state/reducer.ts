@@ -156,6 +156,7 @@ export function reduce(s: UiState, msg: StreamMessage, now: number): UiState {
         ...s,
         seeding: false,
         client: null,
+        restartRequired: false,
         totalFloor: totalUploadedAt(s, now),
         totalSampledAt: now,
         torrents,

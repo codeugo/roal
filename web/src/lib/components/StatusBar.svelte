@@ -23,7 +23,7 @@
 
 <footer class="statusbar" aria-label={t('bar.label')}>
   <span class="item message" role="status">{message}</span>
-  {#if ui.restartRequired && ui.seeding}
+  {#if ui.restartRequired}
     <span class="item restart" title={t('bar.restart')}>{t('bar.restart')}</span>
   {/if}
   {#if app.kind === 'mock'}
