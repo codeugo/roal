@@ -88,7 +88,14 @@ impl ApiClient {
             .trim_start_matches('[')
             .trim_end_matches(']')
             .to_owned();
-        let port = authority.port_u16().unwrap_or(if tls { 443 } else { 80 });
+        // `port()` is None for an invalid port too: past the userinfo, anything after the host is one.
+        let has_port = authority.as_str().rsplit('@').next() != Some(authority.host());
+        let port = match authority.port() {
+            Some(port) => port.as_u16(),
+            None if has_port => return Err(invalid("the port must be a number up to 65535")),
+            None if tls => 443,
+            None => 80,
+        };
         // The path is the sub-path a reverse proxy may mount ROAL under.
         let mut base_path = uri.path().to_owned();
         for suffix in ["/api/v1/", "/api/v1"] {
@@ -386,6 +393,9 @@ mod tests {
         assert_eq!((c.port, c.base_path.as_str()), (443, "/"));
         assert!(c.tls.is_some());
         assert!(ApiClient::new("ftp://x", token()).is_err());
+        assert!(ApiClient::new("http://127.0.0.1:99999/", token()).is_err());
+        assert!(ApiClient::new("http://[::1]:x/", token()).is_err());
+        assert_eq!(ApiClient::new("http://[::1]/", token()).unwrap().port, 80);
         assert!(ApiClient::new("not a url", token()).is_err());
     }
 
