@@ -63,7 +63,7 @@ class AppStore {
   async init(): Promise<void> {
     const fromHash = takeTokenFromHash();
     if (fromHash) save(TOKEN_KEY, fromHash);
-    this.#token = load(TOKEN_KEY);
+    this.#token = fromHash ?? load(TOKEN_KEY);
 
     const transport = await createTransport(() => this.#token);
     this.#transport = transport;
