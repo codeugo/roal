@@ -79,13 +79,7 @@ function userAgentOf(file: string): string {
 }
 
 function hex40(seed: number): string {
-  let h = '';
-  let x = seed * 2654435761;
-  while (h.length < 40) {
-    x = (x * 1103515245 + 12345) >>> 0;
-    h += x.toString(16).padStart(8, '0');
-  }
-  return h.slice(0, 40);
+  return seed.toString(16).padStart(40, '0');
 }
 
 const rand = (min: number, max: number) => min + Math.random() * (max - min);
