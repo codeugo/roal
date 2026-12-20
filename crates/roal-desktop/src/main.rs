@@ -60,6 +60,10 @@ fn main() -> ExitCode {
                     return ExitCode::SUCCESS;
                 }
                 Ok(instance::Acquired::Primary(server)) => Some(server),
+                Err(error) if args.quit => {
+                    tracing::error!(%error, "--quit: cannot reach a running instance");
+                    return ExitCode::FAILURE;
+                }
                 Err(error) => {
                     tracing::warn!(%error, "single-instance setup failed; continuing alone");
                     None
