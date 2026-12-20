@@ -5,7 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
+use crate::error::Result;
 use crate::files::write_atomically;
 use crate::types::InfoHash;
 
@@ -48,8 +48,7 @@ impl State {
     pub(crate) fn save(&self, path: &Path) -> Result<()> {
         let mut state = self.clone();
         state.extra.insert("version".to_owned(), VERSION.into());
-        let mut json = serde_json::to_string_pretty(&state)
-            .map_err(|e| Error::io("cannot serialize the engine state", e.into()))?;
+        let mut json = serde_json::to_string_pretty(&state).expect("State serializes");
         json.push('\n');
         write_atomically(path, json.as_bytes())
     }

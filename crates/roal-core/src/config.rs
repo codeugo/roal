@@ -101,6 +101,10 @@ impl Config {
     }
 
     /// Validates and atomically writes a configuration file, keeping unknown keys.
+    ///
+    /// # Panics
+    ///
+    /// Never: [`Config`] always serializes to a JSON object.
     pub fn save(&self, path: &Path) -> Result<()> {
         self.validate()?;
         let lost = |error: &dyn std::fmt::Display| {
@@ -117,15 +121,12 @@ impl Config {
             Err(e) => lost(&e),
         };
         let serde_json::Value::Object(known) =
-            serde_json::to_value(self).map_err(|e| Error::InvalidConfig(e.to_string()))?
+            serde_json::to_value(self).expect("Config serializes")
         else {
-            return Err(Error::InvalidConfig(
-                "configuration must serialize to an object".into(),
-            ));
+            unreachable!("a struct serializes to an object");
         };
         document.extend(known);
-        let mut json = serde_json::to_string_pretty(&document)
-            .map_err(|e| Error::InvalidConfig(e.to_string()))?;
+        let mut json = serde_json::to_string_pretty(&document).expect("a JSON map serializes");
         json.push('\n');
         crate::files::write_atomically(path, json.as_bytes())
     }
