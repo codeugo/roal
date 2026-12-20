@@ -27,17 +27,21 @@ fn torrent(name: &str, size: u64) -> Vec<u8> {
     out
 }
 
+/// Read by `roal`: a developer's own settings must not leak into the tests.
+const ENV_VARS: [&str; 8] = [
+    "ROAL_DATA_DIR",
+    "ROAL_TOKEN",
+    "ROAL_URL",
+    "ROAL_LOG",
+    "ROAL_LOG_FORMAT",
+    "ROAL_TOKEN_FILE",
+    "ROAL_ALLOWED_HOSTS",
+    "ROAL_PEER_PORT",
+];
+
 fn roal(dir: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("roal"));
-    for var in [
-        "ROAL_DATA_DIR",
-        "ROAL_TOKEN",
-        "ROAL_URL",
-        "ROAL_LOG",
-        "ROAL_TOKEN_FILE",
-        "ROAL_ALLOWED_HOSTS",
-        "ROAL_PEER_PORT",
-    ] {
+    for var in ENV_VARS {
         cmd.env_remove(var);
     }
     cmd.arg("--data-dir")
@@ -466,15 +470,7 @@ impl Instance {
     fn start(data: &Path, extra: &[&str]) -> Self {
         let log = std::fs::File::create(data.with_extension("log")).unwrap();
         let mut cmd = std::process::Command::new(assert_cmd::cargo::cargo_bin!("roal"));
-        for var in [
-            "ROAL_DATA_DIR",
-            "ROAL_TOKEN",
-            "ROAL_URL",
-            "ROAL_LOG",
-            "ROAL_TOKEN_FILE",
-            "ROAL_ALLOWED_HOSTS",
-            "ROAL_PEER_PORT",
-        ] {
+        for var in ENV_VARS {
             cmd.env_remove(var);
         }
         let child = cmd
