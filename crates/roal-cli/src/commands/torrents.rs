@@ -2,8 +2,8 @@ use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
+use roal_core::Escaped;
 use roal_core::MAX_TORRENT_FILE_SIZE;
-use roal_core::escape;
 use roal_core::model::{AnnounceEvent, AnnounceOutcome, AnnounceRecord, Torrent};
 use roal_core::{DataDir, InfoHash, Metainfo, Timestamp};
 
@@ -117,13 +117,13 @@ fn announce_table(log: &[AnnounceRecord], painter: Painter, width: Option<usize>
                 output::duration(u64::from(*interval))
             )),
             AnnounceOutcome::Failure { error } => {
-                Cell::styled(escape(error).into_owned(), style::BAD)
+                Cell::styled(Escaped(error).to_string(), style::BAD)
             }
         };
         table.push(vec![
             Cell::new(record.at.to_string()),
             Cell::new(event),
-            Cell::new(escape(&record.tracker).into_owned()),
+            Cell::new(Escaped(&record.tracker).to_string()),
             result,
             Cell::new(output::bytes(record.uploaded)),
             Cell::new(format!("{} ms", record.duration_ms)),
@@ -159,7 +159,7 @@ async fn list(ctx: &Ctx, instance: Option<&ApiClient>) -> anyhow::Result<Vec<Tor
                     torrents.push(torrent);
                 }
             }
-            Err(error) => tracing::warn!("{}: {error}", escape(&local.path.display().to_string())),
+            Err(error) => tracing::warn!("{}: {error}", Escaped(&local.path.display().to_string())),
         }
     }
     torrents.sort_by(|a, b| a.name.cmp(&b.name));
@@ -172,7 +172,8 @@ async fn add(ctx: &Ctx, instance: Option<&ApiClient>, files: &[PathBuf]) -> anyh
         match add_one(ctx, instance, path).await {
             Ok(torrent) => output::println(&format!(
                 "Added {} ({}, {})",
-                ctx.out.paint(&escape(&torrent.name), style::BOLD),
+                ctx.out
+                    .paint(&Escaped(&torrent.name).to_string(), style::BOLD),
                 output::bytes(torrent.size),
                 torrent.info_hash
             ))?,
@@ -243,7 +244,8 @@ async fn remove(ctx: &Ctx, instance: Option<&ApiClient>, targets: &[String]) -> 
         }
         output::println(&format!(
             "Removed {}",
-            ctx.out.paint(&escape(&torrent.name), style::BOLD)
+            ctx.out
+                .paint(&Escaped(&torrent.name).to_string(), style::BOLD)
         ))?;
     }
     Ok(())
@@ -283,7 +285,8 @@ async fn set_paused(
     for torrent in chosen {
         output::println(&format!(
             "{done} {}",
-            ctx.out.paint(&escape(&torrent.name), style::BOLD)
+            ctx.out
+                .paint(&Escaped(&torrent.name).to_string(), style::BOLD)
         ))?;
     }
     Ok(())
@@ -335,7 +338,7 @@ fn resolve<'a>(torrents: &'a [Torrent], target: &str) -> anyhow::Result<&'a Torr
         many => {
             let names: Vec<String> = many
                 .iter()
-                .map(|t| format!("{} ({})", escape(&t.name), &t.info_hash.to_string()[..10]))
+                .map(|t| format!("{} ({})", Escaped(&t.name), &t.info_hash.to_string()[..10]))
                 .collect();
             Err(Failure::usage(format!(
                 "`{target}` matches {} torrents: {}",

@@ -29,6 +29,6 @@ pub use instance::{InstanceFile, InstanceInfo};
 pub use lock::InstanceLock;
 pub use metainfo::{MAX_TORRENT_FILE_SIZE, Metainfo, ParsedTorrent};
 pub use profile::{HeaderEnvironment, bundled_profiles, is_valid_client_name};
-pub use text::{Escaped, escape};
+pub use text::Escaped;
 pub use tracker::tls_connector;
 pub use types::{BytesPerSecond, InfoHash, Timestamp};

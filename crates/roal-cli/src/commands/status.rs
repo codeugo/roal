@@ -2,8 +2,8 @@ use std::io::IsTerminal as _;
 use std::time::Duration;
 
 use futures_util::StreamExt as _;
+use roal_core::Escaped;
 use roal_core::Timestamp;
-use roal_core::escape;
 use roal_core::model::{Event, Snapshot, Torrent};
 use serde::Deserialize;
 use tokio_tungstenite::tungstenite::Message;
@@ -81,7 +81,7 @@ pub(crate) async fn run(ctx: &Ctx, args: StatusArgs) -> anyhow::Result<()> {
                     Ok(Frame::Event(event)) => {
                         let Some(snapshot) = state.as_mut() else { continue };
                         if let Event::Notice { level, message } = &event {
-                            let line = format!("{} {level:?}: {}", time_of_day(Timestamp::now()), escape(message));
+                            let line = format!("{} {level:?}: {}", time_of_day(Timestamp::now()), Escaped(message));
                             if interactive {
                                 notices.push(line);
                                 if notices.len() > 5 {
@@ -237,10 +237,14 @@ pub(crate) fn render(
         paint("stopped", style::WARN.bold())
     };
     let client = match &snapshot.client {
-        Some(client) => format!("{} ({})", escape(&client.file), escape(&client.user_agent)),
+        Some(client) => format!(
+            "{} ({})",
+            Escaped(&client.file),
+            Escaped(&client.user_agent)
+        ),
         None => format!(
             "{} {}",
-            escape(&config.client),
+            Escaped(&config.client),
             paint("(not running)", style::DIM)
         ),
     };
@@ -324,7 +328,7 @@ pub(crate) fn torrent_table(
             .map_or_else(|| "-".to_owned(), |at| output::relative(at, now));
         let hash = torrent.info_hash.to_string();
         table.push(vec![
-            Cell::new(escape(&torrent.name).into_owned()),
+            Cell::new(Escaped(&torrent.name).to_string()),
             Cell::new(output::bytes(torrent.size)),
             Cell::styled(state, state_style),
             Cell::new(if torrent.active {
