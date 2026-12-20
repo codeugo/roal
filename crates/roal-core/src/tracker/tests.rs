@@ -490,11 +490,30 @@ async fn udp_timeout_after_max_attempts() {
         AnnounceEvent::Started,
         0,
     );
+    let client = TrackerClient::new(s).unwrap();
+    // Never connected: the announce was not sent.
     assert_eq!(
-        TrackerClient::new(s).unwrap().announce(req).await,
-        Err(TrackerError::Timeout)
+        client.announce(req.clone()).await,
+        Err(TrackerError::Connect("timed out".into()))
     );
-    drop(socket);
+
+    let server = tokio::spawn(async move {
+        let mut buf = [0_u8; 2048];
+        loop {
+            // Windows reports replies to the first part's closed socket as errors.
+            let Ok((_, from)) = socket.recv_from(&mut buf).await else {
+                continue;
+            };
+            if buf[8..12] == [0, 0, 0, 0] {
+                let mut reply = vec![0, 0, 0, 0];
+                reply.extend_from_slice(&buf[12..16]);
+                reply.extend_from_slice(&0xDEAD_BEEF_u64.to_be_bytes());
+                socket.send_to(&reply, from).await.unwrap();
+            }
+        }
+    });
+    assert_eq!(client.announce(req).await, Err(TrackerError::Timeout));
+    server.abort();
 }
 
 #[tokio::test]

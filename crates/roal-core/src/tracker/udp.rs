@@ -341,7 +341,10 @@ async fn announce_to_any(
             }
             Err(error) => {
                 tracing::debug!(tracker = %request.url, %addr, %error, "UDP tracker address failed");
-                last = error;
+                // Kept if an earlier address may have received the announce.
+                if !last.may_have_reached() {
+                    last = error;
+                }
             }
         }
     }
@@ -356,6 +359,7 @@ async fn announce_to(
     addr: SocketAddr,
 ) -> Result<AnnounceResponse, TrackerError> {
     let link = Link::open(endpoint, addr).await?;
+    let mut announced = false;
     for attempt in 0..settings.max_attempts.max(1) {
         let timeout = settings.base_timeout.saturating_mul(1 << attempt.min(8));
         let connection_id = if let Some(id) = cache.get(addr, Instant::now()) {
@@ -368,6 +372,7 @@ async fn announce_to(
             cache.put(addr, id, Instant::now());
             id
         };
+        announced = true;
         let reply = link
             .exchange(timeout, |out, transaction_id| {
                 encode_announce(out, connection_id, transaction_id, request);
@@ -383,7 +388,11 @@ async fn announce_to(
         tracing::debug!(tracker = %request.url, %addr, attempt, "UDP announce timed out");
     }
     cache.forget(addr);
-    Err(TrackerError::Timeout)
+    if announced {
+        Err(TrackerError::Timeout)
+    } else {
+        Err(TrackerError::Connect("timed out".into()))
+    }
 }
 
 /// Ignores stray datagrams; `None` on timeout.

@@ -133,7 +133,7 @@ impl Connector {
     ) -> Result<T, TrackerError> {
         tokio::time::timeout(self.connect_timeout, future)
             .await
-            .map_err(|_| TrackerError::Timeout)?
+            .map_err(|_| TrackerError::Connect("timed out".into()))?
     }
 }
 
