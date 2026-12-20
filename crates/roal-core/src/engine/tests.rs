@@ -401,6 +401,22 @@ async fn ratio_target_archives_and_replaces() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn ratio_target_is_checked_after_a_started_too() {
+    let mut h = Harness::new(
+        &[("done", 1_000_000, TRACKER)],
+        |c| c.upload_ratio_target = 0.0,
+        Box::new(|_| ok(10, 5, 1800)),
+    )
+    .await;
+    h.handle.start().await.unwrap();
+    settle().await;
+    assert_eq!(
+        removed(&h.drain()),
+        [(h.hashes[0], RemovalReason::RatioReached)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn swarm_without_leechers_is_dropped_unless_kept() {
     let mut h = Harness::new(
         &[("lonely", 1000, TRACKER)],

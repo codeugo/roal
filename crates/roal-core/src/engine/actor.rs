@@ -1352,8 +1352,7 @@ impl Actor {
                     self.remove_logged(meta.info_hash, RemovalReason::NoLeechers, now);
                     return;
                 }
-                if meta.event == AnnounceEvent::None
-                    && let Some(target) = ratio_target
+                if let Some(target) = ratio_target
                     && ratio_reached(meta.uploaded, entry.meta.size(), target)
                 {
                     self.remove_logged(meta.info_hash, RemovalReason::RatioReached, now);
