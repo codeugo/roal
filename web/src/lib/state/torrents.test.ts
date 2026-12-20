@@ -56,13 +56,23 @@ describe('torrentStatus', () => {
 const names = (l: TorrentEntry[]) => l.map((t) => t.name);
 
 describe('sortTorrents', () => {
-  it('sorts by status: failing, seeding (fastest first), queued', () => {
+  it('sorts by status: seeding (fastest first), failing, queued', () => {
     expect(names(sortTorrents(list, { key: 'status', dir: 'asc' }, true))).toEqual([
-      'c-failing',
       'd-active',
       'b-active',
+      'c-failing',
       'a-queued',
     ]);
+  });
+
+  it('sorts by peers: seeders, then leechers', () => {
+    const peers = [
+      entry('a', { seeders: 5, leechers: 1 }),
+      entry('b', { seeders: 5, leechers: 9 }),
+      entry('c', { seeders: 7, leechers: 0 }),
+    ];
+    expect(names(sortTorrents(peers, { key: 'peers', dir: 'desc' }, true))).toEqual(['c', 'b', 'a']);
+    expect(names(sortTorrents(peers, { key: 'peers', dir: 'asc' }, true))).toEqual(['a', 'b', 'c']);
   });
 
   it('sorts by name naturally, both directions', () => {
@@ -89,7 +99,7 @@ describe('sortTorrents', () => {
     const desc = names(sortTorrents(list, { key: 'peers', dir: 'desc' }, true));
     expect(asc.slice(-2).sort()).toEqual(['a-queued', 'c-failing']);
     expect(desc.slice(-2).sort()).toEqual(['a-queued', 'c-failing']);
-    expect(desc[0]).toBe('d-active');
+    expect(desc[0]).toBe('b-active');
     expect(names(sortTorrents(list, { key: 'speed', dir: 'asc' }, true)).at(-1)).toBe('a-queued');
   });
 
