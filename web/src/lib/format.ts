@@ -28,12 +28,12 @@ const TIME_UNITS: Record<Locale, readonly [string, string, string, string]> = {
 
 const numberFormats = new Map<string, Intl.NumberFormat>();
 
-function nf(locale: Locale, fractionDigits: number, trim = false): Intl.NumberFormat {
-  const key = `${locale}:${fractionDigits}:${trim}`;
+function nf(locale: Locale, fractionDigits: number): Intl.NumberFormat {
+  const key = `${locale}:${fractionDigits}`;
   let fmt = numberFormats.get(key);
   if (!fmt) {
     fmt = new Intl.NumberFormat(locale, {
-      minimumFractionDigits: trim ? 0 : fractionDigits,
+      minimumFractionDigits: fractionDigits,
       maximumFractionDigits: fractionDigits,
     });
     numberFormats.set(key, fmt);
@@ -48,7 +48,7 @@ function digitsFor(value: number): number {
   return 0;
 }
 
-function scaled(value: number, base: number, units: readonly string[], locale: Locale, trim = false): string {
+function scaled(value: number, base: number, units: readonly string[], locale: Locale): string {
   if (!Number.isFinite(value) || value <= 0) return `0 ${units[0]}`;
   let unit = 0;
   let v = value;
@@ -62,16 +62,15 @@ function scaled(value: number, base: number, units: readonly string[], locale: L
     unit += 1;
   }
   const digits = unit === 0 ? 0 : digitsFor(v);
-  return `${nf(locale, digits, trim).format(v)} ${units[unit]}`;
+  return `${nf(locale, digits).format(v)} ${units[unit]}`;
 }
 
 export function formatBytes(bytes: number, locale: Locale = 'en'): string {
   return scaled(bytes, 1024, IEC[locale], locale);
 }
 
-/** `trim` drops trailing fraction zeros, for configured values. */
-export function formatSpeed(bytesPerSecond: number, locale: Locale = 'en', trim = false): string {
-  return scaled(bytesPerSecond, 1000, SI_SPEED[locale], locale, trim);
+export function formatSpeed(bytesPerSecond: number, locale: Locale = 'en'): string {
+  return scaled(bytesPerSecond, 1000, SI_SPEED[locale], locale);
 }
 
 export function formatInterval(seconds: number, locale: Locale = 'en'): string {
