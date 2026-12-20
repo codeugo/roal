@@ -120,7 +120,10 @@ fn start(
     // Windows: wx's default closes the window, which hides to the tray and so blocks the logoff.
     wx.on_query_end_session(|event| event.skip(false));
     wx.on_end_session(|_| app::session_ending());
-    app::with_controller(|controller| controller.start(args));
+    app::dispatch(|controller| {
+        controller.start(args);
+        Vec::new()
+    });
     Ok(())
 }
 

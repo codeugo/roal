@@ -251,7 +251,7 @@ fn is_terminating() -> bool {
 }
 
 /// Ignores re-entrant events, raised by what the controller itself does to the widgets.
-fn dispatch(f: impl FnOnce(&mut Controller) -> Vec<Deferred>) {
+pub(crate) fn dispatch(f: impl FnOnce(&mut Controller) -> Vec<Deferred>) {
     let deferred = CONTROLLER.with(|cell| {
         let mut guard = cell.try_borrow_mut().ok()?;
         guard.as_mut().map(f)
@@ -825,16 +825,6 @@ impl Controller {
         }
         self.refresh_chrome();
     }
-}
-
-pub(crate) fn with_controller(f: impl FnOnce(&mut Controller)) {
-    CONTROLLER.with(|cell| {
-        if let Ok(mut guard) = cell.try_borrow_mut()
-            && let Some(controller) = guard.as_mut()
-        {
-            f(controller);
-        }
-    });
 }
 
 fn add_failures(failures: &[(String, String)]) -> Deferred {
