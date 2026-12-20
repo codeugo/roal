@@ -17,13 +17,14 @@
 
   interface Props {
     selection: Selection;
+    selected: TorrentEntry[];
     dropping: boolean;
     onRemove: () => void;
     onSetPaused: (paused: boolean) => void;
     onShowLog: () => void;
   }
 
-  let { selection = $bindable(), dropping, onRemove, onSetPaused, onShowLog }: Props = $props();
+  let { selection = $bindable(), selected, dropping, onRemove, onSetPaused, onShowLog }: Props = $props();
 
   const SORT_STORAGE = 'roal.sort';
   const VIRTUALIZE_ABOVE = 200;
@@ -214,10 +215,9 @@
   let menu = $state<HTMLDivElement>();
   let menuX = $state(0);
   let menuY = $state(0);
-  const selectedRows = $derived(ui.torrents.filter((r) => selection.selected.has(r.infoHash)));
-  const canPause = $derived(selectedRows.some((r) => !r.paused));
-  const canResume = $derived(selectedRows.some((r) => r.paused));
-  const canShowLog = $derived(selectedRows.length === 1);
+  const canPause = $derived(selected.some((r) => !r.paused));
+  const canResume = $derived(selected.some((r) => r.paused));
+  const canShowLog = $derived(selected.length === 1);
 
   function showMenu(x: number, y: number) {
     if (!menu) return;

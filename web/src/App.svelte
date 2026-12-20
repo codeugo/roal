@@ -144,6 +144,7 @@
 
     <TorrentTable
       bind:selection
+      {selected}
       {dropping}
       onRemove={askRemove}
       onSetPaused={setPaused}
