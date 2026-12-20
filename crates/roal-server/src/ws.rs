@@ -10,7 +10,7 @@ use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use roal_core::ErrorCode;
-use roal_core::model::{Event, Snapshot};
+use roal_core::model::Snapshot;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -200,7 +200,7 @@ impl Session {
                 },
                 event = events.recv() => match event {
                     Ok(event) => {
-                        if let Err(end) = self.send_event(&event).await {
+                        if let Err(end) = self.send_json(&event).await {
                             return end;
                         }
                     }
@@ -235,10 +235,6 @@ impl Session {
             snapshot: &snapshot,
         };
         self.send_json(&frame).await
-    }
-
-    async fn send_event(&mut self, event: &Event) -> Result<(), End> {
-        self.send_json(event).await
     }
 
     async fn send_json(&mut self, value: &impl Serialize) -> Result<(), End> {
