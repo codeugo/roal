@@ -122,10 +122,13 @@ fn apply(snapshot: &mut Snapshot, event: Event) {
         Event::SeedingStarted { client } => {
             snapshot.seeding = true;
             snapshot.client = Some(client);
+            // A new session applies pending client / proxy changes.
+            snapshot.restart_required = false;
         }
         Event::SeedingStopped => {
             snapshot.seeding = false;
             snapshot.client = None;
+            snapshot.restart_required = false;
             snapshot.global_speed = roal_core::BytesPerSecond::ZERO;
             for torrent in &mut snapshot.torrents {
                 torrent.active = false;
@@ -389,6 +392,7 @@ mod tests {
     #[test]
     fn events_update_the_snapshot() {
         let mut s = snapshot();
+        s.restart_required = true;
         apply(
             &mut s,
             Event::SeedingStarted {
@@ -398,7 +402,7 @@ mod tests {
                 },
             },
         );
-        assert!(s.seeding);
+        assert!(s.seeding && !s.restart_required);
         let mut a = torrent("a", 1);
         a.active = true;
         apply(&mut s, Event::TorrentAdded { torrent: a });
@@ -431,8 +435,9 @@ mod tests {
             },
         );
         assert_eq!(s.torrents.len(), 1);
+        s.restart_required = true;
         apply(&mut s, Event::SeedingStopped);
-        assert!(!s.seeding && s.client.is_none());
+        assert!(!s.seeding && s.client.is_none() && !s.restart_required);
     }
 
     #[test]
