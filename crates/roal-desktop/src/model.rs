@@ -130,12 +130,7 @@ impl Row {
             .last_announce
             .as_ref()
             .filter(|announce| !announce.ok)
-            .map(|announce| {
-                announce
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "announce failed".to_owned())
-            });
+            .and_then(|announce| announce.error.clone());
         Self {
             info_hash: torrent.info_hash,
             sort_name: torrent.name.to_lowercase(),
