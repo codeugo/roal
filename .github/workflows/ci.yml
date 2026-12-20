@@ -23,7 +23,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
-  # Bump together with the other workflows.
+  # Bump together with release.yml and the Dockerfile's node image.
   NODE_VERSION: "24"
   ACTIONLINT_VERSION: "1.7.12"
 

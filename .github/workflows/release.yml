@@ -25,6 +25,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Bump together with ci.yml and the Dockerfile's node image.
   NODE_VERSION: "24"
   # For cargo-zigbuild; a version in its CI matrix (incl. ring on aarch64).
   ZIG_VERSION: "0.17.0"
