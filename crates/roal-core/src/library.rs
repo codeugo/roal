@@ -388,17 +388,13 @@ impl Watcher {
                     let _ = tx.send(change);
                 }
             })?;
-        watcher.watch(
-            &data_dir.torrents_dir(),
-            notify::RecursiveMode::NonRecursive,
-        )?;
-        let clients_dir = data_dir.clients_dir();
-        if clients_dir.is_dir() {
-            watcher.watch(&clients_dir, notify::RecursiveMode::NonRecursive)?;
-        }
         // Not `config.json` itself: editors and `Config::save` replace it by renaming.
-        if data_dir.root().is_dir() {
-            watcher.watch(data_dir.root(), notify::RecursiveMode::NonRecursive)?;
+        for dir in [
+            data_dir.torrents_dir(),
+            data_dir.clients_dir(),
+            data_dir.root().to_path_buf(),
+        ] {
+            watcher.watch(&dir, notify::RecursiveMode::NonRecursive)?;
         }
         Ok(Self { _inner: watcher })
     }
