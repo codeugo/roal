@@ -199,7 +199,8 @@ mod tests {
             assert!(message.contains(&data_dir.config_file().display().to_string()));
         }
         let other = engine_failure_message(&data_dir, &roal_core::Error::EngineStopped, Lang::En);
-        assert!(other.contains("Data folder: conf"), "{other}");
+        let line = format!("Data folder: {}", data_dir.root().display());
+        assert!(other.contains(&line), "{other}");
     }
 
     #[test]

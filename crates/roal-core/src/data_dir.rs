@@ -28,18 +28,17 @@ pub struct DataDir {
 }
 
 impl DataDir {
-    /// A data directory rooted at `root`; nothing is touched on disk.
+    /// A data directory rooted at `root`, made absolute; nothing is touched on disk.
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        let root = root.into();
+        Self {
+            root: std::path::absolute(&root).unwrap_or(root),
+        }
     }
 
     /// `ROAL_DATA_DIR` if set, else [`DataDir::builtin_default`].
     pub fn default_location() -> Option<PathBuf> {
-        resolve_default_location(
-            std::env::var_os(DATA_DIR_ENV),
-            std::env::current_dir().ok().as_deref(),
-            Self::builtin_default,
-        )
+        resolve_default_location(std::env::var_os(DATA_DIR_ENV), Self::builtin_default)
     }
 
     /// The portable data directory if any, else the platform one.
@@ -204,19 +203,12 @@ fn portable_root_of(exe: &Path) -> Option<PathBuf> {
 
 fn resolve_default_location(
     from_env: Option<OsString>,
-    cwd: Option<&Path>,
     builtin: impl FnOnce() -> Option<PathBuf>,
 ) -> Option<PathBuf> {
-    match from_env.filter(|value| !value.is_empty()) {
-        Some(dir) => {
-            let dir = PathBuf::from(dir);
-            Some(match cwd {
-                Some(cwd) if dir.is_relative() => cwd.join(dir),
-                _ => dir,
-            })
-        }
-        None => builtin(),
-    }
+    from_env
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .or_else(builtin)
 }
 
 #[cfg(test)]
@@ -251,26 +243,25 @@ mod tests {
 
     #[test]
     fn default_location_prefers_the_environment() {
-        let cwd = std::env::temp_dir();
         let platform = || Some(PathBuf::from("platform"));
         assert_eq!(
-            resolve_default_location(None, Some(&cwd), platform),
+            resolve_default_location(None, platform),
             Some(PathBuf::from("platform"))
         );
         assert_eq!(
-            resolve_default_location(Some(OsString::new()), Some(&cwd), platform),
+            resolve_default_location(Some(OsString::new()), platform),
             Some(PathBuf::from("platform")),
             "an empty variable is ignored"
         );
         assert_eq!(
-            resolve_default_location(Some("conf".into()), Some(&cwd), platform),
-            Some(cwd.join("conf"))
+            resolve_default_location(Some("conf".into()), platform),
+            Some(PathBuf::from("conf"))
         );
+        assert_eq!(resolve_default_location(None, || None), None);
         assert_eq!(
-            resolve_default_location(Some(cwd.clone().into_os_string()), None, || None),
-            Some(cwd.clone())
+            DataDir::new("conf").root(),
+            std::env::current_dir().unwrap().join("conf")
         );
-        assert_eq!(resolve_default_location(None, Some(&cwd), || None), None);
 
         let platform = DataDir::platform_default();
         if let Some(platform) = platform {
