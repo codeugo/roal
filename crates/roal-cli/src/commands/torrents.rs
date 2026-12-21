@@ -172,7 +172,7 @@ async fn add(ctx: &Ctx, instance: Option<&ApiClient>, files: &[PathBuf]) -> anyh
     let mut kind = Kind::Usage;
     for path in files {
         match add_one(ctx, instance, path).await {
-            Ok(torrent) => output::println(&format!(
+            Ok(torrent) => output::println_progress(&format!(
                 "Added {} ({}, {})",
                 ctx.out
                     .paint(&Escaped(&torrent.name).to_string(), style::BOLD),
@@ -250,7 +250,7 @@ async fn remove(ctx: &Ctx, instance: Option<&ApiClient>, targets: &[String]) -> 
         } else {
             delete_offline(&ctx.data_dir, torrent)?;
         }
-        output::println(&format!(
+        output::println_progress(&format!(
             "Removed {}",
             ctx.out
                 .paint(&Escaped(&torrent.name).to_string(), style::BOLD)

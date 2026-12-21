@@ -256,6 +256,43 @@ fn torrents_offline() {
 }
 
 #[test]
+fn a_closed_output_pipe_leaves_no_torrent_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let paths = ["one", "two"].map(|name| {
+        let path = dir.path().join(format!("{name}.torrent"));
+        std::fs::write(&path, torrent(name, 1000)).unwrap();
+        path
+    });
+    let unread = |args: &[&str]| {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let mut cmd = std::process::Command::new(assert_cmd::cargo::cargo_bin!("roal"));
+        for var in ENV_VARS {
+            cmd.env_remove(var);
+        }
+        let status = cmd
+            .arg("--data-dir")
+            .arg(&data)
+            .args(args)
+            .stdout(writer)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    };
+    let count = || {
+        let list = json(&mut roal(&data, &["torrents", "list", "--json"]));
+        list.as_array().unwrap().len()
+    };
+
+    let [one, two] = paths.each_ref().map(|path| path.to_str().unwrap());
+    unread(&["torrents", "add", one, two]);
+    assert_eq!(count(), 2);
+    unread(&["torrents", "remove", "one", "two"]);
+    assert_eq!(count(), 0);
+}
+
+#[test]
 fn clients_list_show_export() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();

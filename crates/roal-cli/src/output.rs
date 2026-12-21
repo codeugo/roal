@@ -74,6 +74,14 @@ pub(crate) fn println(text: &str) -> io::Result<()> {
     print(&line)
 }
 
+/// [`println`] between two changes: a closed pipe must not leave the rest undone.
+pub(crate) fn println_progress(text: &str) -> io::Result<()> {
+    match println(text) {
+        Err(e) if e.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        other => other,
+    }
+}
+
 pub(crate) fn eprintln(text: &str) {
     let mut err = io::stderr().lock();
     let _ = writeln!(err, "{text}");
