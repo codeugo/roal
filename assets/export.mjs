@@ -107,12 +107,14 @@ function write(path, bytes) {
 // Icon PNGs: [output, size in px].
 for (const [out, size] of [
   ['assets/icon.png', 1024],
-  // Desktop app: window, About box and tray (64), packaging (cargo-packager, deb, rpm,
-  // AppImage: 32, 128, 256).
+  // Desktop app: window and About box (64), tray (64), packaging (cargo-packager, deb, rpm,
+  // AppImage: 32, 128, 256, 512).
   ['crates/roal-desktop/icons/32x32.png', 32],
   ['crates/roal-desktop/icons/64x64.png', 64],
   ['crates/roal-desktop/icons/128x128.png', 128],
   ['crates/roal-desktop/icons/128x128@2x.png', 256],
+  ['crates/roal-desktop/icons/icon.png', 512],
+  ['crates/roal-desktop/icons/tray.png', 64],
 ]) {
   write(out, render(iconSvg, size));
 }

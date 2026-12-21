@@ -61,11 +61,11 @@ Drawn on a 64×64 grid:
   the icon alone.
 - **Backgrounds:** `logo-light.svg` on white or light grey, `logo-dark.svg` on dark backgrounds.
   The icon itself is the same everywhere. Don't recolour it, outline it, or put it on a busy photo.
-- **Desktop app:** `export.mjs` writes `crates/roal-desktop/icons/`: `64x64.png` (window, About
-  box and tray icon), embedded in the binary by `src/ui/icons.rs`; `icon.ico` (16–256 px,
-  embedded in the Windows executable by `build.rs` and used by the installers); `icon.icns`
-  (macOS app bundle, with the icon on Apple's 824/1024 grid); `32x32.png`, `128x128.png` and
-  `128x128@2x.png` (cargo-packager, `.deb`, `.rpm`, AppImage).
+- **Desktop app:** `export.mjs` writes `crates/roal-desktop/icons/`: `64x64.png` (window and About
+  box) and `tray.png` (tray icon), both embedded in the binary by `src/ui/icons.rs`; `icon.ico`
+  (16–256 px, embedded in the Windows executable by `build.rs` and used by the installers);
+  `icon.icns` (macOS app bundle, with the icon on Apple's 824/1024 grid); `32x32.png`,
+  `128x128.png`, `128x128@2x.png` and `icon.png` (cargo-packager, `.deb`, `.rpm`, AppImage).
 - **Favicon:** `web/public/favicon.svg` is a copy of `icon.svg`
   (`<link rel="icon" href="./favicon.svg" type="image/svg+xml">`).
 - **README header:** `<img src="assets/banner-readme.png" alt="ROAL: reports simulated upload to BitTorrent trackers" width="100%">`.
