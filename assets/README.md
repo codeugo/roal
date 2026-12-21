@@ -11,8 +11,8 @@ are generated from them by `export.mjs`.
 | File | Size | Use |
 | --- | --- | --- |
 | `icon.svg` / `icon.png` | viewBox 64×64 / 1024×1024 | The icon. Source of the desktop app icons (`crates/roal-desktop/icons/`) and of the web favicon (`web/public/favicon.svg`). |
-| `logo-light.svg` | viewBox 236×64 | Icon + "ROAL" lettering for **light** backgrounds (lettering `#17181C`). |
-| `logo-dark.svg` | viewBox 236×64 | Same lockup for **dark** backgrounds (lettering `#FFFFFF`). |
+| `logo-light.svg` | viewBox 239×64 | Icon + "ROAL" lettering for **light** backgrounds (lettering `#17181C`). |
+| `logo-dark.svg` | viewBox 239×64 | Same lockup for **dark** backgrounds (lettering `#FFFFFF`). |
 | `banner.svg` / `banner.png` | 1280×640 | GitHub social preview (Settings → Social preview). |
 | `banner-readme.svg` / `banner-readme.png` | 1280×340 (PNG at 2×) | Shorter banner for the top of the README, with transparent rounded corners. |
 | `export.mjs` | — | Regenerates every derived file (instructions at the top of the file). |
@@ -47,13 +47,11 @@ Drawn on a 64×64 grid:
 ## Banners, lettering and text
 
 - The banners show an upload curve made of the icon's chevrons, the top of each column in rust.
-- The "ROAL" lettering in the logos and banners is drawn with round-ended strokes (7 units wide),
-  not set in a font: nothing has to be installed to render it.
-- The banner line is live text in **Segoe UI** (falling back to Helvetica Neue, then Arial):
-  "Simulated upload for BitTorrent trackers". Because it is text, `export.mjs` rasterises the
-  banners with a Chromium-based browser (through `playwright-core`), which uses the machine's
-  installed fonts: export them on Windows for the reference rendering. The icon has no text and is
-  rasterised with resvg.
+- The lettering is set in [Outfit](https://fonts.google.com/specimen/Outfit) (SIL Open Font
+  License): SemiBold for "ROAL", with -0.0145 em of letter spacing, Regular for the banner line,
+  "Simulated upload for BitTorrent trackers".
+- It is stored as outlines, not as live text: nothing has to be installed, and it renders the same
+  everywhere. To change the words, set them in Outfit again and convert them to outlines.
 
 ## Usage notes
 
