@@ -1,7 +1,6 @@
 //! Reading `.torrent` files by path. Paths can come from other programs, so only small regular
 //! `.torrent` files on a local drive are read: no general file reader, no NTLM leak.
 
-use std::fmt;
 use std::path::Path;
 
 use roal_core::MAX_TORRENT_FILE_SIZE;
@@ -33,14 +32,7 @@ impl ReadError {
     }
 }
 
-impl fmt::Display for ReadError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.message(crate::i18n::strings(crate::i18n::Lang::En)))
-    }
-}
-
-/// The file name and the content.
-pub(crate) async fn read_torrent_file(path: &Path) -> Result<(String, Vec<u8>), ReadError> {
+pub(crate) async fn read_torrent_file(path: &Path) -> Result<Vec<u8>, ReadError> {
     if !is_torrent_file_name(path) {
         return Err(ReadError::NotTorrent);
     }
@@ -60,14 +52,9 @@ pub(crate) async fn read_torrent_file(path: &Path) -> Result<(String, Vec<u8>), 
     if metadata.len() > limit {
         return Err(ReadError::TooLarge);
     }
-    let bytes = tokio::fs::read(path)
+    tokio::fs::read(path)
         .await
-        .map_err(|error| ReadError::Io(error.to_string()))?;
-    let name = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    Ok((name, bytes))
+        .map_err(|error| ReadError::Io(error.to_string()))
 }
 
 /// Anything but an absolute drive path: opening a network path on Windows sends NTLM credentials.
@@ -164,8 +151,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Ubuntu.Torrent");
         std::fs::write(&path, b"d4:infod4:name1:aee").unwrap();
-        let (name, bytes) = read_torrent_file(&path).await.unwrap();
-        assert_eq!(name, "Ubuntu.Torrent");
+        let bytes = read_torrent_file(&path).await.unwrap();
         assert_eq!(bytes, b"d4:infod4:name1:aee");
     }
 

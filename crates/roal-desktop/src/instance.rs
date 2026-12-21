@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq as _;
 
 const LOCK_FILE: &str = "desktop.lock";
 const ENDPOINT_FILE: &str = "desktop-endpoint.json";
@@ -59,7 +60,7 @@ pub(crate) struct Server {
     listener: TcpListener,
     token: String,
     endpoint_file: PathBuf,
-    _lock: File,
+    lock: File,
 }
 
 /// Becomes the instance, or forwards `request` to the running one unless it is quitting.
@@ -118,7 +119,7 @@ fn serve_from(dir: &Path, lock: File) -> io::Result<Server> {
         listener,
         token,
         endpoint_file,
-        _lock: lock,
+        lock,
     })
 }
 
@@ -166,7 +167,7 @@ fn try_forward(dir: &Path, request: &Request) -> io::Result<Reply> {
 impl Server {
     /// Calls `on_request` from a background thread; once `quitting` is set, requests are refused.
     pub(crate) fn serve(
-        self,
+        self: Arc<Self>,
         quitting: Arc<AtomicBool>,
         on_request: impl Fn(Request) + Send + 'static,
     ) -> io::Result<()> {
@@ -184,6 +185,13 @@ impl Server {
             .map(drop)
     }
 
+    /// Lets the next launch become the instance while this process still runs.
+    pub(crate) fn release(&self) {
+        if let Err(error) = self.lock.unlock() {
+            tracing::warn!(%error, "cannot release the single-instance lock");
+        }
+    }
+
     fn handle(&self, stream: &TcpStream, quitting: &AtomicBool) -> io::Result<Option<Request>> {
         stream.set_read_timeout(Some(IO_TIMEOUT))?;
         stream.set_write_timeout(Some(IO_TIMEOUT))?;
@@ -193,7 +201,13 @@ impl Server {
             .read_until(b'\n', &mut line)?;
         let accepted = serde_json::from_slice::<Envelope>(&line)
             .ok()
-            .filter(|envelope| constant_time_eq(envelope.token.as_bytes(), self.token.as_bytes()));
+            .filter(|envelope| {
+                envelope
+                    .token
+                    .as_bytes()
+                    .ct_eq(self.token.as_bytes())
+                    .into()
+            });
         let request = accepted.map(|envelope| envelope.request);
         let (reply, request): (&[u8], _) = match request {
             None => (b"no\n", None),
@@ -222,10 +236,6 @@ fn random_token() -> io::Result<String> {
     }))
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && a.iter().zip(b).fold(0, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -246,7 +256,8 @@ mod tests {
         };
         let (tx, rx) = mpsc::channel();
         let quitting = Arc::new(AtomicBool::new(false));
-        server
+        let server = Arc::new(server);
+        Arc::clone(&server)
             .serve(Arc::clone(&quitting), move |request| {
                 tx.send(request).unwrap();
             })
@@ -269,6 +280,12 @@ mod tests {
             Reply::Quitting
         );
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+
+        server.release();
+        assert!(matches!(
+            acquire(dir.path(), &request("again")).unwrap(),
+            Acquired::Primary(_)
+        ));
     }
 
     #[test]
@@ -304,7 +321,7 @@ mod tests {
         };
         let port = server.listener.local_addr().unwrap().port();
         let (tx, rx) = mpsc::channel();
-        server
+        Arc::new(server)
             .serve(Arc::default(), move |request| tx.send(request).unwrap())
             .unwrap();
 
@@ -336,8 +353,5 @@ mod tests {
         let a = random_token().unwrap();
         assert_eq!(a.len(), 64);
         assert_ne!(a, random_token().unwrap());
-        assert!(constant_time_eq(b"abc", b"abc"));
-        assert!(!constant_time_eq(b"abc", b"abd"));
-        assert!(!constant_time_eq(b"abc", b"ab"));
     }
 }

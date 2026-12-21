@@ -1,7 +1,6 @@
 //! The announce log dialog of a torrent, refreshed every second.
 
 use std::cell::RefCell;
-use std::rc::Rc;
 
 use roal_core::Timestamp;
 use roal_core::model::AnnounceRecord;
@@ -62,7 +61,7 @@ pub(crate) fn show(
     dialog.centre();
 
     let shown: RefCell<Option<Vec<AnnounceRecord>>> = RefCell::new(None);
-    let refresh = Rc::new(move || {
+    let refresh = move || {
         let Some(log) = fetch() else {
             return;
         };
@@ -70,11 +69,10 @@ pub(crate) fn show(
             fill(list, &log);
             *shown.borrow_mut() = Some(log);
         }
-    });
+    };
     refresh();
     let timer = Timer::new(&dialog);
-    let tick = Rc::clone(&refresh);
-    timer.on_tick(move |_| tick());
+    timer.on_tick(move |_| refresh());
     timer.start(REFRESH_MS, false);
 
     dialog.show_modal();

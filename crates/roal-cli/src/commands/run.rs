@@ -1,5 +1,4 @@
 use std::net::{Ipv4Addr, SocketAddr};
-use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::Context as _;
@@ -66,6 +65,11 @@ pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
     if args.serve.paused {
         tracing::info!("seeding is paused: start it from the UI or with `roal start`");
     } else if let Err(error) = engine.start().await {
+        if args.no_control {
+            // Nothing could start it later.
+            let _ = engine.shutdown().await;
+            return Err(anyhow::Error::new(error).context("cannot start seeding"));
+        }
         // Keep running: the configuration can be fixed live.
         tracing::error!("cannot start seeding: {error}");
     }
@@ -79,8 +83,7 @@ pub(crate) async fn run(ctx: &Ctx, args: RunArgs) -> anyhow::Result<()> {
         // The event stream only ends with the engine.
         _ = &mut logger => true,
     };
-    let instance_path = server.is_some().then(|| data.instance_file());
-    tokio::spawn(force_exit_on_second_signal(instance_path));
+    tokio::spawn(force_exit_on_second_signal());
 
     if let Some(server) = server {
         server.shutdown().await;
@@ -235,12 +238,10 @@ fn banner(ctx: &Ctx, server: &Server, token: &SecretToken, stored: bool, exposed
     output::eprintln(&lines.join("\n"));
 }
 
-async fn force_exit_on_second_signal(instance_file: Option<PathBuf>) {
+/// The `instance.json` left behind is stale once the lock is gone, as after a crash.
+async fn force_exit_on_second_signal() {
     signals::terminate().await;
     tracing::warn!("forced exit");
-    if let Some(path) = instance_file {
-        let _ = std::fs::remove_file(path);
-    }
     std::process::exit(130);
 }
 
@@ -284,8 +285,9 @@ async fn log_events(mut events: tokio::sync::broadcast::Receiver<Event>) {
                 torrents,
             } => {
                 tracing::trace!(speed = global_speed.get(), total_uploaded, "stats");
-                if tokio::time::Instant::now() >= next_summary {
-                    next_summary += SUMMARY_INTERVAL;
+                let now = tokio::time::Instant::now();
+                if now >= next_summary {
+                    next_summary = now + SUMMARY_INTERVAL;
                     tracing::info!(
                         speed = %output::speed(global_speed.get()),
                         uploaded = %output::bytes(total_uploaded),

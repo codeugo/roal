@@ -44,7 +44,6 @@ pub(crate) fn cells(record: &AnnounceRecord, lang: Lang, utc_offset: i64) -> [St
         AnnounceEvent::Started => s.event_started,
         AnnounceEvent::None => s.event_regular,
         AnnounceEvent::Stopped => s.event_stopped,
-        AnnounceEvent::Completed => s.event_completed,
     };
     let duration = format::milliseconds(record.duration_ms, lang);
     let result = match &record.outcome {
@@ -53,8 +52,8 @@ pub(crate) fn cells(record: &AnnounceRecord, lang: Lang, utc_offset: i64) -> [St
             seeders,
             leechers,
         } => s.announce_success(
-            *seeders,
-            *leechers,
+            &format::count(*seeders),
+            &format::count(*leechers),
             &format::interval(*interval, lang),
             &duration,
         ),
@@ -111,9 +110,21 @@ mod tests {
             AnnounceEvent::None,
             AnnounceOutcome::Success {
                 interval: 1800,
-                seeders: 12,
-                leechers: 3,
+                seeders: Some(12),
+                leechers: Some(3),
             },
+        );
+        let unknown = record(
+            AnnounceEvent::None,
+            AnnounceOutcome::Success {
+                interval: 1800,
+                seeders: None,
+                leechers: None,
+            },
+        );
+        assert_eq!(
+            cells(&unknown, Lang::En, 0)[3],
+            "– seeders, – leechers, every 30 min (84 ms)"
         );
         assert_eq!(
             cells(&success, Lang::En, 3600),
@@ -202,7 +213,6 @@ mod tests {
                 AnnounceEvent::Started,
                 AnnounceEvent::None,
                 AnnounceEvent::Stopped,
-                AnnounceEvent::Completed,
             ]
             .into_iter()
             .map(|event| cells(&record(event, outcome.clone()), lang, 0)[1].clone())

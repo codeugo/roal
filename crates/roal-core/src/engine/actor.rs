@@ -17,7 +17,7 @@ use crate::config::Config;
 use crate::data_dir::DataDir;
 use crate::error::{Error, Result};
 use crate::instance::InstanceFile;
-use crate::library::{self, DirChange, ScanCache, ScanOutcome, Watcher};
+use crate::library::{self, DirChange, ScanCache, ScanOutcome};
 use crate::lock::InstanceLock;
 use crate::metainfo::Metainfo;
 use crate::model::{
@@ -35,7 +35,6 @@ use crate::url::{Scheme, TrackerUrl};
 const MAX_ANNOUNCE_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 /// Doubled per failure; torrents with a known interval retry after it (JOAL).
 const RETRY_BASE_DELAY: Duration = Duration::from_secs(5);
-const MAX_RETRY_DELAY: Duration = Duration::from_secs(60 * 60);
 /// JOAL: 5.
 const MAX_CONSECUTIVE_FAILURES: u32 = 5;
 const MAX_CONCURRENT_ANNOUNCES: usize = 16;
@@ -112,8 +111,8 @@ struct Lane {
     /// Closed without a value for a `stopped` task or a cancelled one.
     done: oneshot::Receiver<Outcome>,
     abort: AbortHandle,
-    /// `None` for a `stopped` task.
-    announce: Option<(AnnounceEvent, usize)>,
+    /// The tracker of a `started` task.
+    started: Option<usize>,
 }
 
 struct StopJob {
@@ -265,21 +264,16 @@ impl Entry {
             size: self.meta.size(),
             active: self.s.active,
             paused: self.paused,
-            speed: if self.s.active {
-                self.s.speed
-            } else {
-                BytesPerSecond::ZERO
-            },
+            speed: self.s.speed,
             uploaded: self.s.meter.uploaded(),
             seeders: self.s.seeders,
             leechers: self.s.leechers,
-            tracker: self.current_tracker().map(|u| u.host().to_connect_string()),
+            tracker: self.current_tracker().map(|u| u.host().to_string()),
             interval: self.s.interval,
             last_announce: self.s.last_announce.clone(),
             next_announce_at: self
                 .s
                 .next_announce
-                .filter(|_| self.s.active)
                 .map(|at| wall.saturating_add(at.saturating_duration_since(now))),
             consecutive_failures: self.s.failures,
         }
@@ -342,6 +336,7 @@ pub(crate) struct Actor {
     stopping: Option<PendingStop>,
     shutdown_waiters: Vec<oneshot::Sender<Result<()>>>,
     shutting_down: bool,
+    /// Ends `run`, which answers the shutdown waiters once resources are released.
     finished: bool,
     rng: StdRng,
     port: u16,
@@ -353,7 +348,7 @@ pub(crate) struct Actor {
     clients_rescan_at: Option<Instant>,
     config_reload_at: Option<Instant>,
     accept_task: JoinHandle<()>,
-    _watcher: Option<Watcher>,
+    _watcher: Option<notify::RecommendedWatcher>,
 }
 
 impl Actor {
@@ -391,8 +386,7 @@ impl Actor {
         let mut rng = options
             .rng_seed
             .map_or_else(rand::make_rng::<StdRng>, StdRng::seed_from_u64);
-        let saved_port = state.peer_port.filter(|_| options.listen_port.is_none());
-        let peer = net::bind_peer_port(options.listen_port, saved_port, &mut rng).await?;
+        let peer = net::bind_peer_port(options.listen_port, state.peer_port, &mut rng).await?;
         let port = peer.port;
         tracing::info!(port, udp = peer.udp_v4.is_some(), "peer port bound");
         let mut state = state;
@@ -458,7 +452,7 @@ impl Actor {
         Ok(())
     }
 
-    /// Also forgets pauses of torrents that left the directory meanwhile.
+    /// Also forgets pauses of torrents that left the directory meanwhile, if every file was read.
     fn load(&mut self, outcome: ScanOutcome) {
         for (name, reason) in &outcome.archived_invalid {
             tracing::warn!(file = %Escaped(name), reason = %Escaped(reason), "invalid torrent archived");
@@ -466,11 +460,12 @@ impl Actor {
         for found in outcome.torrents {
             self.insert(found.path, found.metainfo);
         }
-        if self
-            .state
-            .paused
-            .iter()
-            .any(|hash| !self.torrents.contains_key(hash))
+        if !outcome.skipped_unreadable
+            && self
+                .state
+                .paused
+                .iter()
+                .any(|hash| !self.torrents.contains_key(hash))
         {
             self.save_state();
         }
@@ -569,12 +564,7 @@ impl Actor {
                 let _ = reply.send(self.register(path, metainfo));
             }
             Command::Remove(info_hash, reply) => {
-                let result = if self.torrents.contains_key(&info_hash) {
-                    self.remove(info_hash, RemovalReason::Deleted, Instant::now())
-                } else {
-                    Err(Error::NotFound(format!("torrent {info_hash}")))
-                };
-                let _ = reply.send(result);
+                let _ = reply.send(self.remove(info_hash, RemovalReason::Deleted, Instant::now()));
             }
             Command::SetPaused {
                 info_hash,
@@ -769,7 +759,7 @@ impl Actor {
             for waiter in stopping.start_waiters {
                 let _ = waiter.send(Err(Error::EngineStopped));
             }
-            self.finish_shutdown();
+            self.finished = true;
             return;
         }
         for waiter in stopping.start_waiters {
@@ -785,13 +775,8 @@ impl Actor {
         if self.session.is_some() {
             self.begin_stop();
         } else {
-            self.finish_shutdown();
+            self.finished = true;
         }
-    }
-
-    /// Waiters are answered by `run`, once resources are released.
-    fn finish_shutdown(&mut self) {
-        self.finished = true;
     }
 
     fn update_config(&mut self, config: Config) -> Result<Config> {
@@ -926,7 +911,7 @@ impl Actor {
     /// No `stopped` after `TooManyFailures`; user removals delete the file, others archive it.
     fn remove(&mut self, hash: InfoHash, reason: RemovalReason, now: Instant) -> Result<()> {
         let Some(entry) = self.torrents.remove(&hash) else {
-            return Ok(());
+            return Err(Error::NotFound(format!("torrent {hash}")));
         };
         let was_active = entry.s.active;
         if was_active
@@ -1126,7 +1111,7 @@ impl Actor {
                 id,
                 done: done_rx,
                 abort: task.abort_handle(),
-                announce: None,
+                started: None,
             },
         );
     }
@@ -1271,7 +1256,7 @@ impl Actor {
                 id,
                 done: done_rx,
                 abort: task.abort_handle(),
-                announce: Some((event, tracker)),
+                started: (event == AnnounceEvent::Started).then_some(tracker),
             },
         );
     }
@@ -1284,7 +1269,7 @@ impl Actor {
             tracing::info!(
                 torrent = %Escaped(entry.meta.name()),
                 event = ?meta.event,
-                uploaded = meta.uploaded,
+                uploaded = exchange.uploaded,
                 seeders = response.complete,
                 leechers = response.incomplete,
                 interval = response.interval,
@@ -1352,10 +1337,8 @@ impl Actor {
                 }
                 entry.s.reported = meta.uploaded;
                 // JOAL: we are one of the seeders.
-                let seeders = response.complete.saturating_sub(1);
-                let leechers = response.incomplete;
-                entry.s.seeders = Some(seeders);
-                entry.s.leechers = Some(leechers);
+                entry.s.seeders = response.complete.map(|c| c.saturating_sub(1));
+                entry.s.leechers = response.incomplete;
                 entry.s.interval = Some(response.interval);
                 let seconds = response.interval.max(response.min_interval.unwrap_or(0));
                 entry.s.next_announce = Some(now + announce_interval(seconds, min_interval));
@@ -1366,8 +1349,7 @@ impl Actor {
                     self.remove_logged(meta.info_hash, RemovalReason::NoLeechers, now);
                     return;
                 }
-                if meta.event == AnnounceEvent::None
-                    && let Some(target) = ratio_target
+                if let Some(target) = ratio_target
                     && ratio_reached(meta.uploaded, entry.meta.size(), target)
                 {
                     self.remove_logged(meta.info_hash, RemovalReason::RatioReached, now);
@@ -1387,9 +1369,7 @@ impl Actor {
                 }
                 let delay = match entry.s.interval {
                     Some(seconds) => announce_interval(seconds, min_interval),
-                    None => RETRY_BASE_DELAY
-                        .saturating_mul(1 << (entry.s.failures - 1).min(16))
-                        .min(MAX_RETRY_DELAY),
+                    None => RETRY_BASE_DELAY * (1 << (entry.s.failures - 1)),
                 };
                 entry.s.next_announce = Some(now + delay);
                 let torrent = entry.dto(now, wall);
@@ -1411,7 +1391,7 @@ impl Actor {
             consider(Some(session.next_stats));
             consider(Some(session.next_speed_refresh));
             consider(session.next_ip_refresh);
-            for entry in self.torrents.values().filter(|e| e.s.active) {
+            for entry in self.torrents.values() {
                 consider(entry.s.next_announce);
             }
         }
@@ -1433,7 +1413,7 @@ impl Actor {
             let due: Vec<InfoHash> = self
                 .torrents
                 .iter()
-                .filter(|(_, e)| e.s.active && e.s.next_announce.is_some_and(|at| at <= now))
+                .filter(|(_, e)| e.s.next_announce.is_some_and(|at| at <= now))
                 .map(|(h, _)| *h)
                 .collect();
             let stats_due = session.next_stats <= now;
@@ -1653,13 +1633,10 @@ fn prepare_stop(
     previous: Option<Lane>,
 ) -> StopJob {
     let started_on = entry.s.started_on;
-    let in_flight_start =
-        previous
-            .as_ref()
-            .and_then(|lane| lane.announce)
-            .and_then(|(event, tracker)| {
-                (event == AnnounceEvent::Started && Some(tracker) != started_on).then_some(tracker)
-            });
+    let in_flight_start = previous
+        .as_ref()
+        .and_then(|lane| lane.started)
+        .filter(|&tracker| Some(tracker) != started_on);
     let mut job = StopJob {
         previous,
         acknowledged: None,
@@ -1703,8 +1680,11 @@ fn prepare_stop(
     job
 }
 
-fn start_watcher(data_dir: &DataDir, tx: mpsc::UnboundedSender<DirChange>) -> Option<Watcher> {
-    match Watcher::start(data_dir, tx) {
+fn start_watcher(
+    data_dir: &DataDir,
+    tx: mpsc::UnboundedSender<DirChange>,
+) -> Option<notify::RecommendedWatcher> {
+    match library::watch(data_dir, tx) {
         Ok(watcher) => Some(watcher),
         Err(e) => {
             tracing::warn!(error = %e, "file system watching unavailable; relying on periodic rescans");

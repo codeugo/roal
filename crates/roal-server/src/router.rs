@@ -27,57 +27,32 @@ use crate::{ui, ws};
 const MAX_BODY_BYTES: usize = 64 * 1024;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
-#[derive(Clone)]
-pub(crate) struct AppState(Arc<Shared>);
+pub(crate) type AppState = Arc<Shared>;
 
-struct Shared {
-    engine: EngineHandle,
-    auth: Arc<Authenticator>,
-    shutdown: watch::Receiver<bool>,
-    /// Held by every WebSocket session: shutdown waits for all clones to drop.
-    drain: mpsc::Sender<()>,
-    event_streams: Arc<Semaphore>,
+pub(crate) struct Shared {
+    pub(crate) engine: EngineHandle,
+    pub(crate) auth: Authenticator,
+    pub(crate) shutdown: watch::Receiver<bool>,
+    /// Shutdown waits until every connection and session has dropped this state.
+    _drain: mpsc::Sender<()>,
+    pub(crate) event_streams: Arc<Semaphore>,
     upload_limit: usize,
-}
-
-impl AppState {
-    pub(crate) fn engine(&self) -> &EngineHandle {
-        &self.0.engine
-    }
-
-    pub(crate) fn auth(&self) -> &Authenticator {
-        &self.0.auth
-    }
-
-    pub(crate) fn shutdown_signal(&self) -> watch::Receiver<bool> {
-        self.0.shutdown.clone()
-    }
-
-    pub(crate) fn drain_guard(&self) -> mpsc::Sender<()> {
-        self.0.drain.clone()
-    }
-
-    pub(crate) fn event_streams(&self) -> &Arc<Semaphore> {
-        &self.0.event_streams
-    }
 }
 
 pub(crate) fn build(
     config: &ServerConfig,
     engine: EngineHandle,
-    auth: Arc<Authenticator>,
     shutdown: watch::Receiver<bool>,
     drain: mpsc::Sender<()>,
 ) -> Router {
-    let state = AppState(Arc::new(Shared {
+    let state = Arc::new(Shared {
         engine,
-        auth,
+        auth: Authenticator::new(config.token.clone()),
         shutdown,
-        drain,
+        _drain: drain,
         event_streams: Arc::new(Semaphore::new(config.max_event_streams)),
         upload_limit: config.max_upload_bytes,
-    }));
-    let upload_limit = config.max_upload_bytes;
+    });
 
     let api = Router::new()
         .route("/state", get(get_state))
@@ -89,7 +64,7 @@ pub(crate) fn build(
             "/torrents",
             get(get_torrents)
                 .post(add_torrents)
-                .layer(DefaultBodyLimit::max(upload_limit)),
+                .layer(DefaultBodyLimit::max(config.max_upload_bytes)),
         )
         .route("/torrents/{info_hash}", delete(remove_torrent))
         .route("/torrents/{info_hash}/pause", post(pause_torrent))
@@ -146,20 +121,19 @@ async fn api_layer(request: Request, next: Next) -> Response {
 const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
                    img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; \
                    form-action 'self'";
-const CSP_NO_FRAMES: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
-                             img-src 'self' data:; connect-src 'self'; object-src 'none'; \
-                             base-uri 'self'; form-action 'self'; frame-ancestors 'none'";
 
 struct SecurityHeaders(Vec<(HeaderName, HeaderValue)>);
 
 impl SecurityHeaders {
     fn new(allow_iframe: bool) -> Self {
-        let csp = if allow_iframe { CSP } else { CSP_NO_FRAMES };
+        let csp = if allow_iframe {
+            HeaderValue::from_static(CSP)
+        } else {
+            HeaderValue::try_from(format!("{CSP}; frame-ancestors 'none'"))
+                .expect("the policy is visible ASCII")
+        };
         let mut headers = vec![
-            (
-                header::CONTENT_SECURITY_POLICY,
-                HeaderValue::from_static(csp),
-            ),
+            (header::CONTENT_SECURITY_POLICY, csp),
             (
                 header::X_CONTENT_TYPE_OPTIONS,
                 HeaderValue::from_static("nosniff"),
@@ -206,21 +180,21 @@ async fn api_not_found() -> ApiError {
 }
 
 async fn get_state(State(state): State<AppState>) -> Result<Json<Snapshot>, ApiError> {
-    Ok(Json(state.engine().snapshot().await?))
+    Ok(Json(state.engine.snapshot().await?))
 }
 
 async fn start_seeding(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
-    state.engine().start().await?;
+    state.engine.start().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn stop_seeding(State(state): State<AppState>) -> Result<StatusCode, ApiError> {
-    state.engine().stop().await?;
+    state.engine.stop().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 async fn get_config(State(state): State<AppState>) -> Result<Json<Config>, ApiError> {
-    Ok(Json(state.engine().snapshot().await?.config))
+    Ok(Json(state.engine.snapshot().await?.config))
 }
 
 async fn put_config(
@@ -228,11 +202,7 @@ async fn put_config(
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Json<Config>, ApiError> {
     let body = body.map_err(|rejection| match rejection.status() {
-        StatusCode::PAYLOAD_TOO_LARGE => ApiError::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            ErrorCode::PayloadTooLarge.as_str(),
-            rejection.body_text(),
-        ),
+        StatusCode::PAYLOAD_TOO_LARGE => ApiError::payload_too_large(MAX_BODY_BYTES),
         _ => ApiError::bad_request(rejection.body_text()),
     })?;
     let text = std::str::from_utf8(&body).map_err(|_| {
@@ -243,15 +213,15 @@ async fn put_config(
         )
     })?;
     let config = Config::from_json(text)?;
-    Ok(Json(state.engine().update_config(config).await?))
+    Ok(Json(state.engine.update_config(config).await?))
 }
 
 async fn get_clients(State(state): State<AppState>) -> Result<Json<Vec<String>>, ApiError> {
-    Ok(Json(state.engine().snapshot().await?.available_clients))
+    Ok(Json(state.engine.snapshot().await?.available_clients))
 }
 
 async fn get_torrents(State(state): State<AppState>) -> Result<Json<Vec<Torrent>>, ApiError> {
-    Ok(Json(state.engine().snapshot().await?.torrents))
+    Ok(Json(state.engine.snapshot().await?.torrents))
 }
 
 /// All-or-nothing, except a concurrent addition after validation can still fail it half-way.
@@ -259,7 +229,6 @@ async fn add_torrents(
     State(state): State<AppState>,
     multipart: Result<Multipart, MultipartRejection>,
 ) -> Result<(StatusCode, Json<Vec<Torrent>>), ApiError> {
-    let limit = state.0.upload_limit;
     let mut multipart = multipart.map_err(|rejection| {
         ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -272,7 +241,7 @@ async fn add_torrents(
     })?;
     let multipart_error = |error: axum::extract::multipart::MultipartError| {
         if error.status() == StatusCode::PAYLOAD_TOO_LARGE {
-            ApiError::payload_too_large(limit)
+            ApiError::payload_too_large(state.upload_limit)
         } else {
             ApiError::new(
                 StatusCode::BAD_REQUEST,
@@ -315,18 +284,18 @@ async fn add_torrents(
         })??;
     for (name, torrent) in &parsed {
         let info_hash = torrent.metainfo().info_hash();
-        if state.engine().contains(info_hash).await? {
+        if state.engine.contains(info_hash).await? {
             return Err(ApiError::new(
                 StatusCode::CONFLICT,
                 ErrorCode::Conflict.as_str(),
-                format!("{name}: torrent {info_hash} is already present"),
+                format!("{}: torrent {info_hash} is already present", Escaped(name)),
             ));
         }
     }
 
     let mut added = Vec::with_capacity(parsed.len());
     for (name, torrent) in parsed {
-        added.push(state.engine().add_parsed_torrent(&name, torrent).await?);
+        added.push(state.engine.add_parsed_torrent(&name, torrent).await?);
     }
     Ok((StatusCode::CREATED, Json(added)))
 }
@@ -360,8 +329,7 @@ fn parse_batch(files: Vec<(String, Vec<u8>)>) -> Result<Vec<(String, ParsedTorre
 }
 
 fn torrent_hash(text: &str) -> Result<InfoHash, ApiError> {
-    text.to_ascii_lowercase()
-        .parse()
+    text.parse()
         .map_err(|_| ApiError::not_found(format!("unknown torrent {text}")))
 }
 
@@ -370,7 +338,7 @@ async fn remove_torrent(
     Path(info_hash): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     state
-        .engine()
+        .engine
         .remove_torrent(torrent_hash(&info_hash)?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -381,7 +349,7 @@ async fn pause_torrent(
     Path(info_hash): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     state
-        .engine()
+        .engine
         .pause_torrent(torrent_hash(&info_hash)?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -392,7 +360,7 @@ async fn resume_torrent(
     Path(info_hash): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     state
-        .engine()
+        .engine
         .resume_torrent(torrent_hash(&info_hash)?)
         .await?;
     Ok(StatusCode::NO_CONTENT)
@@ -402,19 +370,6 @@ async fn get_announces(
     State(state): State<AppState>,
     Path(info_hash): Path<String>,
 ) -> Result<Json<Vec<AnnounceRecord>>, ApiError> {
-    let log = state
-        .engine()
-        .announce_log(torrent_hash(&info_hash)?)
-        .await?;
+    let log = state.engine.announce_log(torrent_hash(&info_hash)?).await?;
     Ok(Json(log))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn both_policies_are_the_same_but_for_frames() {
-        assert_eq!(CSP_NO_FRAMES, format!("{CSP}; frame-ancestors 'none'"));
-    }
 }

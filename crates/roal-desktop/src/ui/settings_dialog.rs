@@ -88,7 +88,7 @@ pub(crate) fn show(
     form: &Form,
     available_clients: &[String],
     apply: impl Fn(&Form) -> Result<(), (String, String)> + 'static,
-) -> bool {
+) {
     let s = tr();
     let dialog = Dialog::builder(parent, s.settings_title).build();
     let gap = dialog.from_dip_int(GAP);
@@ -106,7 +106,7 @@ pub(crate) fn show(
     else {
         tracing::error!("cannot create the settings dialog");
         dialog.destroy();
-        return false;
+        return;
     };
 
     let buttons = StdDialogButtonSizerBuilder::new().build();
@@ -148,9 +148,8 @@ pub(crate) fn show(
         }
     });
 
-    let applied = dialog.show_modal() == ID_OK;
+    dialog.show_modal();
     dialog.destroy();
-    applied
 }
 
 fn seeding_group(

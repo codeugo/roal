@@ -60,6 +60,12 @@ pub fn write_private_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     })
 }
 
+/// [`write_private_atomically`] with the path in the error.
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> crate::Result<()> {
+    write_private_atomically(path, bytes)
+        .map_err(|e| crate::Error::io(format!("cannot write {}", path.display()), e))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

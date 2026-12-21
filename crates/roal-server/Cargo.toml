@@ -6,7 +6,6 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
-build = "build.rs"
 
 [lints]
 workspace = true
@@ -20,7 +19,7 @@ hyper-util.workspace = true
 roal-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-subtle = "2.6.1"
+subtle.workspace = true
 thiserror.workspace = true
 tokio = { workspace = true, features = ["rt", "net", "time", "sync", "macros"] }
 tower = { version = "0.5.3", default-features = false, features = ["util"] }
@@ -30,7 +29,7 @@ tracing.workspace = true
 flate2.workspace = true
 
 [dev-dependencies]
-futures-util = "0.3.34"
+futures-util = { workspace = true, features = ["sink"] }
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client", "http1"] }
 tempfile.workspace = true

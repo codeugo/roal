@@ -25,6 +25,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Bump together with ci.yml and the Dockerfile's node image.
   NODE_VERSION: "24"
   # For cargo-zigbuild; a version in its CI matrix (incl. ring on aarch64).
   ZIG_VERSION: "0.17.0"
@@ -42,6 +43,7 @@ jobs:
       prerelease: ${{ steps.version.outputs.prerelease }}
       publish: ${{ steps.version.outputs.publish }}
     steps:
+      # Credentials kept: git ls-remote below queries origin.
       - uses: actions/checkout@v7
       - id: version
         name: Resolve the version
@@ -79,10 +81,6 @@ jobs:
               publish=true
             fi
           fi
-          web_version=$(python3 -c 'import json; print(json.load(open("web/package.json"))["version"])')
-          if [ "$web_version" != "$version" ]; then
-            echo "::warning::web/package.json is at $web_version, the workspace at $version."
-          fi
           prerelease=false
           case "$version" in *-*) prerelease=true ;; esac
           {
@@ -103,6 +101,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -151,11 +151,15 @@ jobs:
       VERSION: ${{ needs.prepare.outputs.version }}
       PRERELEASE: ${{ needs.prepare.outputs.prerelease }}
       CLI_TARGETS: ${{ matrix.cli-targets }}
+      # No dependency on the Visual C++ runtime DLLs.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
       # Outside target/, which rust-cache only partly keeps: wxWidgets has a cache of its own.
       WX_ROOT: ${{ github.workspace }}/.wx
       WXWIDGETS_DIR: ${{ github.workspace }}/.wx/src
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:
@@ -192,9 +196,6 @@ jobs:
           tool: cargo-zigbuild
 
       - name: Build the CLI
-        env:
-          # No dependency on the Visual C++ runtime DLLs.
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
         run: |
           args=()
           for target in $CLI_TARGETS; do
@@ -290,8 +291,6 @@ jobs:
 
       - name: Build the desktop app
         env:
-          # Same as the CLI, so dependency builds are shared.
-          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
           # Matches minimum-system-version in crates/roal-desktop/Cargo.toml.
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: |
@@ -329,7 +328,9 @@ jobs:
               cargo generate-rpm -p crates/roal-desktop --target x86_64-unknown-linux-gnu
               # The .deb's dependencies must resolve on the distribution it is built on.
               sudo apt-get install -y --no-install-recommends ./target/packages/*.deb
-              dpkg -L roal-desktop | grep -E '^/usr/(bin/roal-desktop|share/applications/roal-desktop\.desktop)$'
+              files=$(dpkg -L roal-desktop)
+              grep -Fx /usr/bin/roal-desktop <<< "$files"
+              grep -Fx /usr/share/applications/roal-desktop.desktop <<< "$files"
               ;;
             macOS) package universal-apple-darwin app,dmg ;;
             Windows)
@@ -411,6 +412,8 @@ jobs:
       IMAGE: ghcr.io/${{ github.repository_owner }}/roal
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/download-artifact@v8
         with:

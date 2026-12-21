@@ -11,7 +11,6 @@ mod clients;
 mod format;
 mod i18n;
 mod instance;
-mod lifecycle;
 mod logging;
 mod model;
 mod paths;
@@ -61,6 +60,10 @@ fn main() -> ExitCode {
                     return ExitCode::SUCCESS;
                 }
                 Ok(instance::Acquired::Primary(server)) => Some(server),
+                Err(error) if args.quit => {
+                    tracing::error!(%error, "--quit: cannot reach a running instance");
+                    return ExitCode::FAILURE;
+                }
                 Err(error) => {
                     tracing::warn!(%error, "single-instance setup failed; continuing alone");
                     None
@@ -75,6 +78,5 @@ fn main() -> ExitCode {
     }
 
     // Start-up failures exit with status 1 from inside.
-    ui::run(args, data, server);
-    ExitCode::SUCCESS
+    ui::run(args, data, server)
 }

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { app } from '../state/app.svelte';
   import { torrentUploadedAt, type TorrentEntry } from '../state/reducer';
   import {
@@ -13,16 +14,18 @@
   import { formatBytes, formatSpeed } from '../format';
   import { i18n, t, type MessageKey } from '../i18n/index.svelte';
   import { isApple } from '../platform';
+  import { load, save } from '../storage';
 
   interface Props {
     selection: Selection;
+    selected: TorrentEntry[];
     dropping: boolean;
     onRemove: () => void;
     onSetPaused: (paused: boolean) => void;
     onShowLog: () => void;
   }
 
-  let { selection = $bindable(), dropping, onRemove, onSetPaused, onShowLog }: Props = $props();
+  let { selection = $bindable(), selected, dropping, onRemove, onSetPaused, onShowLog }: Props = $props();
 
   const SORT_STORAGE = 'roal.sort';
   const VIRTUALIZE_ABOVE = 200;
@@ -30,10 +33,10 @@
 
   function loadSort(): SortSpec {
     try {
-      const raw: unknown = JSON.parse(localStorage.getItem(SORT_STORAGE) ?? 'null');
+      const raw: unknown = JSON.parse(load(SORT_STORAGE) ?? 'null');
       if (isSortSpec(raw)) return raw;
     } catch {
-      // ignore
+      // Not JSON: the default.
     }
     return { key: 'name', dir: 'asc' };
   }
@@ -43,11 +46,7 @@
   function setSort(key: SortKey) {
     sort =
       sort.key === key ? { key, dir: sort.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: DEFAULT_DIR[key] };
-    try {
-      localStorage.setItem(SORT_STORAGE, JSON.stringify(sort));
-    } catch {
-      // ignore
-    }
+    save(SORT_STORAGE, JSON.stringify(sort));
   }
 
   const columns: { key: SortKey; label: MessageKey; num?: boolean }[] = [
@@ -206,7 +205,7 @@
     }
     e.preventDefault();
     // Like native lists: with nothing selected, the first arrow press selects the focused row.
-    if (selection.selected.size === 0 && at >= 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+    if (!mod && selection.selected.size === 0 && at >= 0 && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
       target = at;
     }
     const clamped = Math.max(0, Math.min(n - 1, target));
@@ -217,15 +216,15 @@
   let menu = $state<HTMLDivElement>();
   let menuX = $state(0);
   let menuY = $state(0);
-  const selectedRows = $derived(ui.torrents.filter((r) => selection.selected.has(r.infoHash)));
-  const canPause = $derived(selectedRows.some((r) => !r.paused));
-  const canResume = $derived(selectedRows.some((r) => r.paused));
-  const canShowLog = $derived(selectedRows.length === 1);
+  const canPause = $derived(selected.some((r) => !r.paused));
+  const canResume = $derived(selected.some((r) => r.paused));
+  const canShowLog = $derived(selected.length === 1);
 
-  function showMenu(x: number, y: number) {
+  async function showMenu(x: number, y: number) {
     if (!menu) return;
     menuX = x;
     menuY = y;
+    await tick();
     menu.showPopover();
     const r = menu.getBoundingClientRect();
     if (r.right > window.innerWidth) menuX = Math.max(0, window.innerWidth - r.width - 2);
@@ -241,14 +240,14 @@
     if (!selection.selected.has(hash)) selection = clickRow(selection, order, hash);
     else selection = { ...selection, cursor: hash };
     table?.focus({ preventScroll: true });
-    showMenu(e.clientX, e.clientY);
+    void showMenu(e.clientX, e.clientY);
   }
 
   function openMenuAtCursor() {
     if (selection.selected.size === 0) return;
     const el = selection.cursor ? document.getElementById(rowId(selection.cursor)) : null;
     const r = (el ?? table)?.getBoundingClientRect();
-    if (r) showMenu(r.left + 24, r.bottom);
+    if (r) void showMenu(r.left + 24, r.bottom);
   }
 
   function onMenuToggle(e: Event) {

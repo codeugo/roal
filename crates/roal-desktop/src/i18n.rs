@@ -2,6 +2,8 @@
 
 use std::sync::OnceLock;
 
+use roal_core::{DataDir, InstanceInfo};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Lang {
     #[default]
@@ -204,6 +206,7 @@ pub(crate) struct Strings {
     pub(crate) cannot_save_settings: &'static str,
     pub(crate) no_data_dir: &'static str,
     pub(crate) about_description: &'static str,
+    pub(crate) about_title: &'static str,
     pub(crate) log_col_time: &'static str,
     pub(crate) log_col_event: &'static str,
     pub(crate) log_col_tracker: &'static str,
@@ -211,7 +214,6 @@ pub(crate) struct Strings {
     pub(crate) event_started: &'static str,
     pub(crate) event_regular: &'static str,
     pub(crate) event_stopped: &'static str,
-    pub(crate) event_completed: &'static str,
     pub(crate) close: &'static str,
     pub(crate) settings_title: &'static str,
     pub(crate) group_seeding: &'static str,
@@ -239,6 +241,7 @@ pub(crate) struct Strings {
     pub(crate) restart_hint: &'static str,
     pub(crate) invalid_settings_title: &'static str,
     pub(crate) launch_at_login_failed: &'static str,
+    pub(crate) launch_at_login_unavailable: &'static str,
     pub(crate) err_min_above_max: &'static str,
     pub(crate) err_proxy: &'static str,
     pub(crate) engine_not_responding: &'static str,
@@ -273,10 +276,6 @@ impl Strings {
             Lang::Ru => format!("Сеанс: {amount}"),
             Lang::Zh => format!("本次会话：{amount}"),
         }
-    }
-
-    pub(crate) fn upload_speed(speed: &str) -> String {
-        format!("↑ {speed}")
     }
 
     pub(crate) fn restart_required(&self, client: &str) -> String {
@@ -377,8 +376,8 @@ impl Strings {
     /// Spanish and Russian name the counts (`Сиды: 12`) rather than inflect a noun after them.
     pub(crate) fn announce_success(
         &self,
-        seeders: u32,
-        leechers: u32,
+        seeders: &str,
+        leechers: &str,
         interval: &str,
         duration: &str,
     ) -> String {
@@ -406,6 +405,124 @@ impl Strings {
             Lang::En | Lang::Es | Lang::Fr | Lang::Ru => format!("{error} ({duration})"),
             Lang::Zh => format!("{error}（{duration}）"),
         }
+    }
+
+    /// Another engine holds the data directory; never shows the token of its `instance.json`.
+    pub(crate) fn already_running(&self, data_dir: &DataDir) -> String {
+        let owner = InstanceInfo::read(data_dir).map(|info| (info.pid, info.url, info.web_ui));
+        let dir = data_dir.root().display();
+        match self.lang {
+            Lang::En => {
+                let who = match owner {
+                    Some((pid, url, true)) => format!(
+                        "It is used by a ROAL daemon (`roal serve`, process {pid}), whose web UI is at {url}"
+                    ),
+                    Some((pid, url, false)) => format!(
+                        "It is used by a ROAL daemon (`roal run`, process {pid}, control endpoint {url})."
+                    ),
+                    None => "It is used by a ROAL daemon (`roal run` or `roal serve`) or a container sharing this directory.".to_owned(),
+                };
+                format!(
+                    "ROAL is already running on this data folder:\n\n{dir}\n\n{who}\n\nOnly one ROAL may announce from a data folder at a time. Stop the other one first (Ctrl-C in its terminal, or stop its service), or start the desktop app with --data-dir <another folder>."
+                )
+            }
+            Lang::Es => {
+                let who = match owner {
+                    Some((pid, url, true)) => format!(
+                        "La usa un demonio de ROAL (`roal serve`, proceso {pid}), cuya interfaz web está en {url}"
+                    ),
+                    Some((pid, url, false)) => format!(
+                        "La usa un demonio de ROAL (`roal run`, proceso {pid}, punto de control {url})."
+                    ),
+                    None => "La usa un demonio de ROAL (`roal run` o `roal serve`) o un contenedor que comparte esta carpeta.".to_owned(),
+                };
+                format!(
+                    "ROAL ya se está ejecutando con esta carpeta de datos:\n\n{dir}\n\n{who}\n\nSolo un ROAL puede anunciar desde una carpeta de datos a la vez. Primero hay que detener el otro (Ctrl-C en su terminal, o deteniendo su servicio) o iniciar la aplicación de escritorio con --data-dir <otra carpeta>."
+                )
+            }
+            Lang::Fr => {
+                let who = match owner {
+                    Some((pid, url, true)) => format!(
+                        "Il est utilisé par un démon ROAL (`roal serve`, processus {pid}), dont l’interface web est à l’adresse {url}"
+                    ),
+                    Some((pid, url, false)) => format!(
+                        "Il est utilisé par un démon ROAL (`roal run`, processus {pid}, point de contrôle {url})."
+                    ),
+                    None => "Il est utilisé par un démon ROAL (`roal run` ou `roal serve`) ou par un conteneur qui partage ce dossier.".to_owned(),
+                };
+                format!(
+                    "ROAL est déjà en cours d’exécution sur ce dossier de données :\n\n{dir}\n\n{who}\n\nUn seul ROAL peut annoncer depuis un dossier de données à la fois. Arrêtez d’abord l’autre (Ctrl-C dans son terminal, ou arrêtez son service), ou lancez l’application avec --data-dir <un autre dossier>."
+                )
+            }
+            Lang::Ru => {
+                let who = match owner {
+                    Some((pid, url, true)) => format!(
+                        "Её использует демон ROAL (`roal serve`, процесс {pid}), веб-интерфейс которого доступен по адресу {url}"
+                    ),
+                    Some((pid, url, false)) => format!(
+                        "Её использует демон ROAL (`roal run`, процесс {pid}, точка управления {url})."
+                    ),
+                    None => "Её использует демон ROAL (`roal run` или `roal serve`) или контейнер, которому доступна эта папка.".to_owned(),
+                };
+                format!(
+                    "ROAL уже работает с этой папкой данных:\n\n{dir}\n\n{who}\n\nАнонсировать из одной папки данных может только один экземпляр ROAL. Сначала остановите другой (Ctrl-C в его терминале или остановкой его службы) или запустите приложение с параметром --data-dir <другая папка>."
+                )
+            }
+            Lang::Zh => {
+                let who = match owner {
+                    Some((pid, url, true)) => format!(
+                        "它正被 ROAL 守护进程（`roal serve`，进程 {pid}）使用，其 Web 界面位于 {url}"
+                    ),
+                    Some((pid, url, false)) => {
+                        format!("它正被 ROAL 守护进程（`roal run`，进程 {pid}，控制端点 {url}）使用。")
+                    }
+                    None => {
+                        "它正被 ROAL 守护进程（`roal run` 或 `roal serve`）或共享此文件夹的容器使用。"
+                            .to_owned()
+                    }
+                };
+                format!(
+                    "ROAL 已在此数据文件夹上运行：\n\n{dir}\n\n{who}\n\n同一时间只能有一个 ROAL 从同一数据文件夹发送汇报。请先停止另一个（在其终端中按 Ctrl-C，或停止其服务），或使用 --data-dir <另一个文件夹> 启动桌面应用。"
+                )
+            }
+        }
+    }
+
+    pub(crate) fn engine_failure(&self, data_dir: &DataDir, error: &roal_core::Error) -> String {
+        let config_error = matches!(
+            error,
+            roal_core::Error::InvalidConfig(_)
+                | roal_core::Error::ClientNotFound { .. }
+                | roal_core::Error::InvalidProfile { .. }
+        );
+        let config = data_dir.config_file();
+        let config = config.display();
+        let intro = match self.lang {
+            Lang::En => "The ROAL engine could not start:",
+            Lang::Es => "El motor de ROAL no se pudo iniciar:",
+            Lang::Fr => "Le moteur de ROAL n’a pas pu démarrer :",
+            Lang::Ru => "Не удалось запустить движок ROAL:",
+            Lang::Zh => "ROAL 引擎无法启动：",
+        };
+        let advice = match (self.lang, config_error) {
+            (_, false) => self.data_dir_line(&data_dir.root().display().to_string()),
+            (Lang::En, true) => format!(
+                "Fix or delete {config} (a default one is created when it is missing), then start ROAL again."
+            ),
+            (Lang::Es, true) => format!(
+                "Hay que corregir o eliminar {config} (si falta, se crea uno predeterminado) y volver a iniciar ROAL."
+            ),
+            (Lang::Fr, true) => format!(
+                "Corrigez ou supprimez {config} (un fichier par défaut est créé s’il manque), puis relancez ROAL."
+            ),
+            (Lang::Ru, true) => format!(
+                "Исправьте или удалите {config} (если его нет, создаётся файл по умолчанию), затем снова запустите ROAL."
+            ),
+            (Lang::Zh, true) => {
+                format!("请修复或删除 {config}（缺失时会创建默认文件），然后重新启动 ROAL。")
+            }
+        };
+        format!("{intro}\n\n{error}\n\n{advice}")
     }
 }
 
@@ -456,8 +573,8 @@ const EN: Strings = Strings {
     remove_button: "Remove",
     cancel: "Cancel",
     still_running_title: "ROAL is still running",
-    still_running_tray: "Seeding continues in the background. Use the ROAL icon in the notification area to reopen the window or to quit.",
-    still_running_menu_bar: "Seeding continues in the background. Use the ROAL icon in the menu bar to reopen the window or to quit.",
+    still_running_tray: "Use the ROAL icon in the notification area to reopen the window or to quit.",
+    still_running_menu_bar: "Use the ROAL icon in the menu bar to reopen the window or to quit.",
     error_title: "ROAL",
     cannot_start_title: "ROAL could not start",
     already_running_title: "ROAL is already running",
@@ -470,6 +587,7 @@ const EN: Strings = Strings {
     cannot_save_settings: "Could not save the settings",
     no_data_dir: "Cannot determine the data folder of this system: start ROAL with --data-dir <folder> or set ROAL_DATA_DIR.",
     about_description: "Reports simulated upload to BitTorrent trackers.",
+    about_title: "About ROAL",
     log_col_time: "Time",
     log_col_event: "Event",
     log_col_tracker: "Tracker",
@@ -477,7 +595,6 @@ const EN: Strings = Strings {
     event_started: "Started",
     event_regular: "Regular",
     event_stopped: "Stopped",
-    event_completed: "Completed",
     close: "Close",
     settings_title: "Settings",
     group_seeding: "Seeding",
@@ -505,6 +622,7 @@ const EN: Strings = Strings {
     restart_hint: "Language and theme apply the next time ROAL starts",
     invalid_settings_title: "Invalid settings",
     launch_at_login_failed: "Could not change the launch at sign-in setting",
+    launch_at_login_unavailable: "Launch at sign-in is not available on this system.",
     err_min_above_max: "The maximum upload rate must be greater than or equal to the minimum upload rate.",
     err_proxy: "The proxy must be an http://, https:// or socks5:// URL.",
     engine_not_responding: "The engine is not responding.",
@@ -566,8 +684,8 @@ const ES: Strings = Strings {
     remove_button: "Eliminar",
     cancel: "Cancelar",
     still_running_title: "ROAL sigue en ejecución",
-    still_running_tray: "La siembra continúa en segundo plano. El icono de ROAL del área de notificación permite volver a abrir la ventana o salir.",
-    still_running_menu_bar: "La siembra continúa en segundo plano. El icono de ROAL de la barra de menús permite volver a abrir la ventana o salir.",
+    still_running_tray: "El icono de ROAL del área de notificación permite volver a abrir la ventana o salir.",
+    still_running_menu_bar: "El icono de ROAL de la barra de menús permite volver a abrir la ventana o salir.",
     error_title: "ROAL",
     cannot_start_title: "ROAL no se pudo iniciar",
     already_running_title: "ROAL ya está en ejecución",
@@ -580,6 +698,7 @@ const ES: Strings = Strings {
     cannot_save_settings: "No se pudo guardar la configuración",
     no_data_dir: "No se puede determinar la carpeta de datos de este sistema: hay que iniciar ROAL con --data-dir <carpeta> o definir ROAL_DATA_DIR.",
     about_description: "Comunica una subida simulada a los rastreadores BitTorrent.",
+    about_title: "Acerca de ROAL",
     log_col_time: "Hora",
     log_col_event: "Evento",
     log_col_tracker: "Rastreador",
@@ -587,7 +706,6 @@ const ES: Strings = Strings {
     event_started: "Inicio",
     event_regular: "Periódico",
     event_stopped: "Detención",
-    event_completed: "Completado",
     close: "Cerrar",
     settings_title: "Configuración",
     group_seeding: "Siembra",
@@ -615,6 +733,7 @@ const ES: Strings = Strings {
     restart_hint: "El idioma y el tema se aplican la próxima vez que se abra ROAL",
     invalid_settings_title: "Configuración no válida",
     launch_at_login_failed: "No se pudo cambiar la apertura al iniciar sesión",
+    launch_at_login_unavailable: "La apertura al iniciar sesión no está disponible en este sistema.",
     err_min_above_max: "La velocidad de subida máxima debe ser mayor o igual que la mínima.",
     err_proxy: "El proxy debe ser una URL http://, https:// o socks5://.",
     engine_not_responding: "El motor no responde.",
@@ -676,8 +795,8 @@ const FR: Strings = Strings {
     remove_button: "Retirer",
     cancel: "Annuler",
     still_running_title: "ROAL fonctionne toujours",
-    still_running_tray: "Le partage continue en arrière-plan. Utilisez l’icône de ROAL dans la zone de notification pour rouvrir la fenêtre ou quitter.",
-    still_running_menu_bar: "Le partage continue en arrière-plan. Utilisez l’icône de ROAL dans la barre des menus pour rouvrir la fenêtre ou quitter.",
+    still_running_tray: "Utilisez l’icône de ROAL dans la zone de notification pour rouvrir la fenêtre ou quitter.",
+    still_running_menu_bar: "Utilisez l’icône de ROAL dans la barre des menus pour rouvrir la fenêtre ou quitter.",
     error_title: "ROAL",
     cannot_start_title: "ROAL n’a pas pu démarrer",
     already_running_title: "ROAL est déjà en cours d’exécution",
@@ -690,6 +809,7 @@ const FR: Strings = Strings {
     cannot_save_settings: "Impossible d’enregistrer les paramètres",
     no_data_dir: "Impossible de déterminer le dossier de données de ce système : lancez ROAL avec --data-dir <dossier> ou définissez ROAL_DATA_DIR.",
     about_description: "Signale un envoi simulé aux trackers BitTorrent.",
+    about_title: "À propos de ROAL",
     log_col_time: "Heure",
     log_col_event: "Événement",
     log_col_tracker: "Tracker",
@@ -697,7 +817,6 @@ const FR: Strings = Strings {
     event_started: "Démarrage",
     event_regular: "Régulière",
     event_stopped: "Arrêt",
-    event_completed: "Terminé",
     close: "Fermer",
     settings_title: "Paramètres",
     group_seeding: "Partage",
@@ -725,6 +844,7 @@ const FR: Strings = Strings {
     restart_hint: "La langue et le thème s’appliquent au prochain lancement de ROAL",
     invalid_settings_title: "Paramètres invalides",
     launch_at_login_failed: "Impossible de modifier le lancement à l’ouverture de session",
+    launch_at_login_unavailable: "Le lancement à l’ouverture de session n’est pas disponible sur ce système.",
     err_min_above_max: "Le débit d’envoi maximal doit être supérieur ou égal au débit minimal.",
     err_proxy: "Le proxy doit être une URL http://, https:// ou socks5://.",
     engine_not_responding: "Le moteur ne répond pas.",
@@ -786,8 +906,8 @@ const RU: Strings = Strings {
     remove_button: "Удалить",
     cancel: "Отмена",
     still_running_title: "ROAL продолжает работать",
-    still_running_tray: "Раздача продолжается в фоновом режиме. Чтобы снова открыть окно или выйти, воспользуйтесь значком ROAL в области уведомлений.",
-    still_running_menu_bar: "Раздача продолжается в фоновом режиме. Чтобы снова открыть окно или выйти, воспользуйтесь значком ROAL в строке меню.",
+    still_running_tray: "Чтобы снова открыть окно или выйти, воспользуйтесь значком ROAL в области уведомлений.",
+    still_running_menu_bar: "Чтобы снова открыть окно или выйти, воспользуйтесь значком ROAL в строке меню.",
     error_title: "ROAL",
     cannot_start_title: "Не удалось запустить ROAL",
     already_running_title: "ROAL уже запущен",
@@ -800,6 +920,7 @@ const RU: Strings = Strings {
     cannot_save_settings: "Не удалось сохранить настройки",
     no_data_dir: "Не удаётся определить папку данных в этой системе: запустите ROAL с параметром --data-dir <папка> или задайте переменную ROAL_DATA_DIR.",
     about_description: "Сообщает трекерам BitTorrent об имитируемой отдаче.",
+    about_title: "О программе ROAL",
     log_col_time: "Время",
     log_col_event: "Событие",
     log_col_tracker: "Трекер",
@@ -807,7 +928,6 @@ const RU: Strings = Strings {
     event_started: "Запуск",
     event_regular: "Обычный",
     event_stopped: "Остановка",
-    event_completed: "Завершение",
     close: "Закрыть",
     settings_title: "Настройки",
     group_seeding: "Раздача",
@@ -835,6 +955,7 @@ const RU: Strings = Strings {
     restart_hint: "Язык и тема применяются при следующем запуске ROAL",
     invalid_settings_title: "Недопустимые настройки",
     launch_at_login_failed: "Не удалось изменить запуск при входе в систему",
+    launch_at_login_unavailable: "Запуск при входе в систему здесь не поддерживается.",
     err_min_above_max: "Максимальная скорость отдачи должна быть не меньше минимальной.",
     err_proxy: "Прокси должен быть задан URL-адресом http://, https:// или socks5://.",
     engine_not_responding: "Движок не отвечает.",
@@ -896,8 +1017,8 @@ const ZH: Strings = Strings {
     remove_button: "删除",
     cancel: "取消",
     still_running_title: "ROAL 仍在运行",
-    still_running_tray: "做种将在后台继续。可通过通知区域中的 ROAL 图标重新打开窗口或退出。",
-    still_running_menu_bar: "做种将在后台继续。可通过菜单栏中的 ROAL 图标重新打开窗口或退出。",
+    still_running_tray: "可通过通知区域中的 ROAL 图标重新打开窗口或退出。",
+    still_running_menu_bar: "可通过菜单栏中的 ROAL 图标重新打开窗口或退出。",
     error_title: "ROAL",
     cannot_start_title: "ROAL 无法启动",
     already_running_title: "ROAL 已在运行",
@@ -910,6 +1031,7 @@ const ZH: Strings = Strings {
     cannot_save_settings: "无法保存设置",
     no_data_dir: "无法确定此系统的数据文件夹：请使用 --data-dir <文件夹> 启动 ROAL，或设置 ROAL_DATA_DIR。",
     about_description: "向 BitTorrent Tracker 汇报模拟的上传量。",
+    about_title: "关于 ROAL",
     log_col_time: "时间",
     log_col_event: "事件",
     log_col_tracker: "Tracker",
@@ -917,7 +1039,6 @@ const ZH: Strings = Strings {
     event_started: "开始",
     event_regular: "常规",
     event_stopped: "停止",
-    event_completed: "完成",
     close: "关闭",
     settings_title: "设置",
     group_seeding: "做种",
@@ -945,6 +1066,7 @@ const ZH: Strings = Strings {
     restart_hint: "语言和主题将在下次启动 ROAL 时生效",
     invalid_settings_title: "设置无效",
     launch_at_login_failed: "无法更改登录时启动的设置",
+    launch_at_login_unavailable: "此系统不支持登录时启动。",
     err_min_above_max: "最大上传速度必须大于或等于最小上传速度。",
     err_proxy: "代理必须是 http://、https:// 或 socks5:// URL。",
     engine_not_responding: "引擎没有响应。",
@@ -1256,6 +1378,53 @@ mod tests {
         assert_eq!(fr.log_title("a.iso"), "Journal des annonces — a.iso");
         assert_eq!(zh.announce_failure("timeout", "84 ms"), "timeout（84 ms）");
         assert_eq!(ru.announce_failure("timeout", "84 мс"), "timeout (84 мс)");
+    }
+
+    #[test]
+    fn config_errors_point_at_config_json() {
+        let data_dir = DataDir::new("conf");
+        let error = roal_core::Error::InvalidConfig("minUploadRate must be positive".into());
+        for lang in Lang::ALL {
+            let message = strings(lang).engine_failure(&data_dir, &error);
+            assert!(message.contains("minUploadRate must be positive"));
+            assert!(message.contains(&data_dir.config_file().display().to_string()));
+        }
+        let other = strings(Lang::En).engine_failure(&data_dir, &roal_core::Error::EngineStopped);
+        let line = format!("Data folder: {}", data_dir.root().display());
+        assert!(other.contains(&line), "{other}");
+    }
+
+    #[test]
+    fn already_running_names_the_daemon_when_it_can() {
+        let dir = tempfile::tempdir().unwrap();
+        let data_dir = DataDir::new(dir.path());
+        let en = strings(Lang::En);
+        let generic = en.already_running(&data_dir);
+        assert!(generic.contains(&dir.path().display().to_string()));
+        assert!(generic.contains("roal run"), "{generic}");
+        assert!(generic.contains("--data-dir"), "{generic}");
+
+        std::fs::write(
+            data_dir.instance_file(),
+            r#"{"pid":4242,"url":"http://127.0.0.1:8080/","token":"secret","startedAt":"2026-01-01T00:00:00Z","version":"0.5.4","webUi":true}"#,
+        )
+        .unwrap();
+        for lang in Lang::ALL {
+            let named = strings(lang).already_running(&data_dir);
+            assert!(named.contains("4242"), "{named}");
+            assert!(named.contains("http://127.0.0.1:8080/"), "{named}");
+            assert!(!named.contains("secret"), "the token is never shown");
+        }
+
+        std::fs::write(
+            data_dir.instance_file(),
+            r#"{"pid":7,"url":"http://127.0.0.1:5000/","token":"t","startedAt":"2026-01-01T00:00:00Z","version":"0.5.4","webUi":false}"#,
+        )
+        .unwrap();
+        assert!(
+            en.already_running(&data_dir)
+                .contains("control endpoint http://127.0.0.1:5000/")
+        );
     }
 
     #[test]

@@ -341,7 +341,10 @@ async fn announce_to_any(
             }
             Err(error) => {
                 tracing::debug!(tracker = %request.url, %addr, %error, "UDP tracker address failed");
-                last = error;
+                // Kept if an earlier address may have received the announce.
+                if !last.may_have_reached() {
+                    last = error;
+                }
             }
         }
     }
@@ -356,6 +359,7 @@ async fn announce_to(
     addr: SocketAddr,
 ) -> Result<AnnounceResponse, TrackerError> {
     let link = Link::open(endpoint, addr).await?;
+    let mut announced = false;
     for attempt in 0..settings.max_attempts.max(1) {
         let timeout = settings.base_timeout.saturating_mul(1 << attempt.min(8));
         let connection_id = if let Some(id) = cache.get(addr, Instant::now()) {
@@ -368,6 +372,7 @@ async fn announce_to(
             cache.put(addr, id, Instant::now());
             id
         };
+        announced = true;
         let reply = link
             .exchange(timeout, |out, transaction_id| {
                 encode_announce(out, connection_id, transaction_id, request);
@@ -383,7 +388,11 @@ async fn announce_to(
         tracing::debug!(tracker = %request.url, %addr, attempt, "UDP announce timed out");
     }
     cache.forget(addr);
-    Err(TrackerError::Timeout)
+    if announced {
+        Err(TrackerError::Timeout)
+    } else {
+        Err(TrackerError::Connect("timed out".into()))
+    }
 }
 
 /// Ignores stray datagrams; `None` on timeout.
@@ -416,7 +425,12 @@ fn read_u32(bytes: &[u8], at: usize) -> u32 {
 }
 
 fn error_message(reply: &[u8]) -> TrackerError {
-    TrackerError::Failure(crate::text::clean_remote_bytes(&reply[8..]))
+    let reason = crate::text::clean_remote_bytes(&reply[8..]);
+    if reason.is_empty() {
+        TrackerError::Failure("unknown failure".into())
+    } else {
+        TrackerError::Failure(reason)
+    }
 }
 
 fn parse_connect(reply: &[u8]) -> Result<u64, TrackerError> {
@@ -438,8 +452,8 @@ fn parse_announce(reply: &[u8]) -> Result<AnnounceResponse, TrackerError> {
         ACTION_ANNOUNCE if reply.len() >= 20 => Ok(AnnounceResponse {
             interval: read_u32(reply, 8),
             min_interval: None,
-            incomplete: read_u32(reply, 12),
-            complete: read_u32(reply, 16),
+            incomplete: Some(read_u32(reply, 12)),
+            complete: Some(read_u32(reply, 16)),
             warning: None,
         }),
         ACTION_ERROR => Err(error_message(reply)),
@@ -485,12 +499,19 @@ mod tests {
             parse_announce(&error),
             Err(TrackerError::Failure("bad torrent".into()))
         );
+        assert_eq!(
+            parse_announce(&[0, 0, 0, 3, 1, 2, 3, 4]),
+            Err(TrackerError::Failure("unknown failure".into()))
+        );
         let mut announce = vec![0, 0, 0, 1, 1, 2, 3, 4];
         for v in [1800_u32, 5, 9] {
             announce.extend_from_slice(&v.to_be_bytes());
         }
         let r = parse_announce(&announce).unwrap();
-        assert_eq!((r.interval, r.incomplete, r.complete), (1800, 5, 9));
+        assert_eq!(
+            (r.interval, r.incomplete, r.complete),
+            (1800, Some(5), Some(9))
+        );
         assert!(parse_announce(&announce[..16]).is_err());
     }
 

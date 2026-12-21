@@ -6,23 +6,17 @@
 //   crates/roal-desktop/icons/            window, tray and installer icons (PNG, .ico, .icns)
 //   web/public/favicon.svg                a copy of icon.svg
 //
-// The icon has no text: it is rasterised with resvg. The banners contain live text (Segoe UI,
-// falling back to Helvetica Neue / Arial), so they are rasterised by a Chromium-based browser
-// through playwright-core, which uses the fonts installed on the machine: render them on
-// Windows for the reference look. Nothing is installed in the repo; install both packages in a
-// temp folder and point BROWSER at Chrome, Edge, Brave or Chromium:
+// The SVGs hold outlines only, no live text, so resvg renders them the same on every machine.
+// Nothing is installed in the repo; install it in a temp folder:
 //
 //   PowerShell:
-//     npm i --prefix "$env:TEMP\roal-export" @resvg/resvg-js@2 playwright-core
+//     npm i --prefix "$env:TEMP\roal-export" @resvg/resvg-js@2
 //     $env:EXPORT_DEPS = "$env:TEMP\roal-export"
-//     $env:BROWSER = "C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"
 //     node assets/export.mjs
 //
 //   sh:
-//     npm i --prefix /tmp/roal-export @resvg/resvg-js@2 playwright-core
-//     EXPORT_DEPS=/tmp/roal-export BROWSER=/usr/bin/chromium node assets/export.mjs
-//
-// Without BROWSER the banners are skipped (with a message) and everything else is exported.
+//     npm i --prefix /tmp/roal-export @resvg/resvg-js@2
+//     EXPORT_DEPS=/tmp/roal-export node assets/export.mjs
 
 import { createRequire } from 'node:module';
 import { copyFileSync, readFileSync, writeFileSync } from 'node:fs';
@@ -39,10 +33,10 @@ const { Resvg } = require('@resvg/resvg-js');
 
 const iconSvg = readFileSync(join(here, 'icon.svg'), 'utf8');
 
-/** Renders an SVG (no text) to a square PNG of `size` pixels. */
-function render(svg, size) {
+/** Renders an SVG to a PNG `width` pixels wide. */
+function render(svg, width) {
   return new Resvg(svg, {
-    fitTo: { mode: 'width', value: size },
+    fitTo: { mode: 'width', value: width },
     font: { loadSystemFonts: false },
   })
     .render()
@@ -50,7 +44,7 @@ function render(svg, size) {
 }
 
 /**
- * The icon on the macOS grid: the rounded square at 824/1024 of the canvas, centred, so that it
+ * The icon on the macOS grid: the artwork at 824/1024 of the canvas, centred, so that it
  * sits at the same size as the other apps in the Dock and Finder.
  */
 const macSvg = (() => {
@@ -143,29 +137,6 @@ write(
 copyFileSync(join(here, 'icon.svg'), join(root, 'web/public/favicon.svg'));
 console.log('web/public/favicon.svg');
 
-// Banners (live text): rasterised by the browser at their exact size.
-if (!process.env.BROWSER) {
-  console.log('BROWSER is not set: banners skipped');
-} else {
-  const { chromium } = require('playwright-core');
-  const browser = await chromium.launch({ executablePath: process.env.BROWSER, headless: true });
-  try {
-    for (const [src, out, width, height] of [
-      ['banner.svg', 'assets/banner.png', 1280, 640],
-      ['banner-readme.svg', 'assets/banner-readme.png', 1280, 360],
-    ]) {
-      const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
-      const svg = readFileSync(join(here, src), 'utf8');
-      await page.setContent(
-        `<!doctype html><html><head><style>html,body{margin:0;overflow:hidden}svg{display:block}</style></head>` +
-          `<body>${svg.replace('<svg ', `<svg width="${width}" height="${height}" `)}</body></html>`,
-      );
-      await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({ path: join(root, out), clip: { x: 0, y: 0, width, height } });
-      await page.close();
-      console.log(out);
-    }
-  } finally {
-    await browser.close();
-  }
-}
+// Banners. The README one is twice its size, for HiDPI screens.
+write('assets/banner.png', render(readFileSync(join(here, 'banner.svg'), 'utf8'), 1280));
+write('assets/banner-readme.png', render(readFileSync(join(here, 'banner-readme.svg'), 'utf8'), 2560));

@@ -125,7 +125,7 @@ pub(crate) enum Command {
 #[derive(Debug, Clone)]
 pub struct EngineHandle {
     commands: mpsc::Sender<Command>,
-    events: broadcast::Sender<Event>,
+    events: broadcast::WeakSender<Event>,
     torrents_dir: Arc<Path>,
 }
 
@@ -144,10 +144,11 @@ impl EngineHandle {
         let (events, _) = broadcast::channel(EVENT_CAPACITY);
         let (commands, receiver) = mpsc::channel(64);
         let torrents_dir: Arc<Path> = Arc::from(data_dir.torrents_dir());
-        actor::Actor::spawn(data_dir, options, backend, events.clone(), receiver).await?;
+        let weak = events.downgrade();
+        actor::Actor::spawn(data_dir, options, backend, events, receiver).await?;
         Ok(Self {
             commands,
-            events,
+            events: weak,
             torrents_dir,
         })
     }
@@ -166,9 +167,12 @@ impl EngineHandle {
         self.request(Command::Snapshot).await
     }
 
-    /// Engine events; on `Lagged`, take a fresh snapshot.
+    /// Engine events; on `Lagged`, take a fresh snapshot. `Closed` once the engine is gone.
     pub fn subscribe(&self) -> broadcast::Receiver<Event> {
-        self.events.subscribe()
+        match self.events.upgrade() {
+            Some(events) => events.subscribe(),
+            None => broadcast::channel(1).1,
+        }
     }
 
     /// Re-reads `config.json` and starts seeding.
@@ -217,10 +221,12 @@ impl EngineHandle {
             )));
         }
         let dir = Arc::clone(&self.torrents_dir);
-        let name = library::sanitize_file_name(file_name, metainfo.name());
-        let path = tokio::task::spawn_blocking(move || library::write_new(&dir, &name, &bytes))
-            .await
-            .map_err(|e| Error::io("cannot write torrent", std::io::Error::other(e)))??;
+        let (file_name, fallback) = (file_name.to_owned(), metainfo.name().to_owned());
+        let path = tokio::task::spawn_blocking(move || {
+            library::write_new(&dir, &file_name, &fallback, &bytes)
+        })
+        .await
+        .map_err(|e| Error::io("cannot write torrent", std::io::Error::other(e)))??;
         let result = self
             .request(|reply| Command::Register {
                 path: path.clone(),

@@ -11,10 +11,12 @@
 //! | `GET /api/v1/torrents` | bearer | `[Torrent]` |
 //! | `POST /api/v1/torrents` | bearer | multipart `file` parts → 201 `[Torrent]` |
 //! | `DELETE /api/v1/torrents/{infoHash}` | bearer | 204 |
+//! | `POST /api/v1/torrents/{infoHash}/pause`, `/resume` | bearer | 204 |
+//! | `GET /api/v1/torrents/{infoHash}/announces` | bearer | `[AnnounceRecord]` |
 //! | `GET /api/v1/events` | in-band | WebSocket event stream |
 //!
-//! Event-stream close codes: 4401 bad or missing auth, 4429 throttled, 1013 no free slot,
-//! 1001 shutdown.
+//! Event-stream close codes: 4401 bad or missing auth, 4429 throttled, 1013 no free slot or
+//! auth timeout, 1001 shutdown or engine stopped, 1011 internal error.
 
 mod auth;
 mod config;

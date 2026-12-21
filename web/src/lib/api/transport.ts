@@ -1,30 +1,21 @@
-import type {
-  AnnounceRecord,
-  ApiErrorBody,
-  Config,
-  ErrorCode,
-  Snapshot,
-  StreamMessage,
-  Torrent,
-} from './types';
+import type { AnnounceRecord, Config, ErrorCode, Snapshot, StreamMessage, Torrent } from './types';
 
 export type TransportKind = 'http' | 'mock';
 
-/** `unauthorized` (401 / close 4401) is final; a throttled close 4429 is a `reconnecting`. */
+/** `unauthorized` (401 / close 4401 or 4429) is final. */
 export type ConnectionState = 'connecting' | 'open' | 'reconnecting' | 'unauthorized' | 'closed';
 
 export interface ConnectionStatus {
   state: ConnectionState;
   /** Epoch ms. */
   retryAt?: number;
-  attempt?: number;
 }
 
 export class ApiError extends Error {
-  readonly code: ErrorCode | string;
+  readonly code: ErrorCode;
   readonly status: number | undefined;
 
-  constructor(code: ErrorCode | string, message: string, status?: number) {
+  constructor(code: ErrorCode, message: string, status?: number) {
     super(message);
     this.name = 'ApiError';
     this.code = code;
@@ -33,29 +24,17 @@ export class ApiError extends Error {
 
   static from(err: unknown): ApiError {
     if (err instanceof ApiError) return err;
-    if (isErrorBody(err)) return new ApiError(err.code, err.message);
-    if (err instanceof Error) return new ApiError('network', err.message);
-    if (typeof err === 'string') return new ApiError('internal', err);
-    return new ApiError('internal', 'Unexpected error');
+    return new ApiError('network', err instanceof Error ? err.message : String(err));
   }
 
   get unauthorized(): boolean {
-    return this.code === 'unauthorized' || this.status === 401;
+    return this.status === 401;
   }
 
-  /** Too many wrong tokens (429): not a reason to sign out, the right token is always accepted. */
+  /** Too many wrong tokens from this address. */
   get throttled(): boolean {
-    return this.code === 'too_many_requests' || this.status === 429;
+    return this.status === 429;
   }
-}
-
-export function isErrorBody(value: unknown): value is ApiErrorBody {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as ApiErrorBody).code === 'string' &&
-    typeof (value as ApiErrorBody).message === 'string'
-  );
 }
 
 export interface Transport {
@@ -96,5 +75,3 @@ export async function addEach(
   }
   return results;
 }
-
-export const TOKEN_STORAGE_KEY = 'roal.token';

@@ -1,4 +1,5 @@
 import type { Locale } from '../format';
+import { load, save } from '../storage';
 import {
   detectLocale,
   isLocale,
@@ -15,31 +16,18 @@ const STORAGE_KEY = 'roal.locale';
 
 export type LocaleChoice = Locale | 'auto';
 
-function readStored(): Locale | null {
-  try {
-    const v = localStorage.getItem(STORAGE_KEY);
-    return isLocale(v) ? v : null;
-  } catch {
-    return null;
-  }
-}
-
-function browserLocale(): Locale {
-  return detectLocale(navigator.languages ?? [navigator.language]);
+function readStored(): LocaleChoice {
+  const v = load(STORAGE_KEY);
+  return isLocale(v) ? v : 'auto';
 }
 
 class I18n {
-  choice = $state<LocaleChoice>(readStored() ?? 'auto');
-  locale = $derived<Locale>(this.choice === 'auto' ? browserLocale() : this.choice);
+  choice = $state<LocaleChoice>(readStored());
+  locale = $derived<Locale>(this.choice === 'auto' ? detectLocale(navigator.languages) : this.choice);
 
   set(choice: LocaleChoice): void {
     this.choice = choice;
-    try {
-      if (choice === 'auto') localStorage.removeItem(STORAGE_KEY);
-      else localStorage.setItem(STORAGE_KEY, choice);
-    } catch {
-      // Private mode: the choice just will not persist.
-    }
+    save(STORAGE_KEY, choice === 'auto' ? null : choice);
     document.documentElement.lang = this.locale;
   }
 }

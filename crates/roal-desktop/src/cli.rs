@@ -65,13 +65,13 @@ impl LaunchArgs {
                     }
                     "--data-dir" => {
                         if let Some(dir) = args.next().filter(|d| !d.is_empty()) {
-                            parsed.data_dir = Some(absolute(Path::new(&dir), cwd));
+                            parsed.data_dir = Some(dir.into());
                         }
                     }
                     other => {
                         if let Some(dir) = other.strip_prefix("--data-dir=") {
                             if !dir.is_empty() {
-                                parsed.data_dir = Some(absolute(Path::new(dir), cwd));
+                                parsed.data_dir = Some(dir.into());
                             }
                         } else {
                             tracing::debug!(argument = other, "ignoring unknown launch flag");
@@ -188,11 +188,11 @@ mod tests {
 
         assert_eq!(
             parse(&["--data-dir", "conf"]).data_dir,
-            Some(cwd().join("conf"))
+            Some(PathBuf::from("conf"))
         );
         assert_eq!(
             parse(&["--data-dir=conf"]).data_dir,
-            Some(cwd().join("conf"))
+            Some(PathBuf::from("conf"))
         );
         assert_eq!(parse(&["--data-dir"]).data_dir, None);
         assert_eq!(parse(&["--data-dir="]).data_dir, None);

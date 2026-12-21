@@ -6,7 +6,6 @@ const EVENT_KEYS: Record<AnnounceEvent, MessageKey> = {
   started: 'log.event.started',
   none: 'log.event.none',
   stopped: 'log.event.stopped',
-  completed: 'log.event.completed',
 };
 
 export interface AnnounceRow {
@@ -24,8 +23,8 @@ export function announceRow(record: AnnounceRecord, locale: Locale): AnnounceRow
   const result =
     outcome.status === 'success'
       ? translate(locale, 'log.success', {
-          seeders: outcome.seeders,
-          leechers: outcome.leechers,
+          seeders: outcome.seeders ?? '–',
+          leechers: outcome.leechers ?? '–',
           interval: formatInterval(outcome.interval, locale),
           duration,
         })

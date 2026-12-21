@@ -9,17 +9,11 @@ use crate::cli::LogFormat;
 const OUR_CRATES: [&str; 3] = ["roal", "roal_core", "roal_server"];
 
 /// `ROAL_LOG` replaces the computed filter.
-pub(crate) fn init(
-    format: LogFormat,
-    verbose: u8,
-    quiet: bool,
-    default_level: LevelFilter,
-    color: bool,
-    long_running: bool,
-) {
+pub(crate) fn init(format: LogFormat, verbose: u8, quiet: bool, color: bool, long_running: bool) {
     let level = match (quiet, verbose) {
         (true, _) => LevelFilter::ERROR,
-        (false, 0) => default_level,
+        (false, 0) if long_running => LevelFilter::INFO,
+        (false, 0) => LevelFilter::WARN,
         (false, 1) => LevelFilter::DEBUG,
         (false, _) => LevelFilter::TRACE,
     };

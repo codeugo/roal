@@ -5,6 +5,13 @@ All notable changes to ROAL are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- New data directories get a global upload rate drawn between 1 and 3 MB/s (`minUploadRate` 1000,
+  `maxUploadRate` 3000) instead of 30 to 160 kB/s. An existing `config.json` is left as it is.
+
 ## [0.5.4] - 2026-12-19
 
 A simplification pass over the whole code base: code nothing used is gone, logic written twice

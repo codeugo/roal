@@ -57,10 +57,10 @@
     if (selected.length === 1 && only) logTarget = { infoHash: only.infoHash, name: only.name };
   }
 
-  async function confirmRemove() {
+  function confirmRemove() {
     const targets = pendingRemoval;
     pendingRemoval = [];
-    await app.remove(targets);
+    void app.remove(targets);
   }
 
   function onFiles(e: Event) {
@@ -125,7 +125,9 @@
       <div class="messages">
         {#if lost}
           <p class="message">
-            <span class="text">{t('conn.reconnectingIn', { seconds: retryIn })}</span>
+            <span class="text">
+              {retryIn > 0 ? t('conn.reconnectingIn', { seconds: retryIn }) : t('conn.reconnecting')}
+            </span>
             <button type="button" onclick={() => app.retryNow()}>{t('conn.retryNow')}</button>
           </p>
         {/if}
@@ -142,6 +144,7 @@
 
     <TorrentTable
       bind:selection
+      {selected}
       {dropping}
       onRemove={askRemove}
       onSetPaused={setPaused}

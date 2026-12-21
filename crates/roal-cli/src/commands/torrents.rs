@@ -2,15 +2,15 @@ use std::io::IsTerminal as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
+use roal_core::Escaped;
 use roal_core::MAX_TORRENT_FILE_SIZE;
-use roal_core::escape;
 use roal_core::model::{AnnounceEvent, AnnounceOutcome, AnnounceRecord, Torrent};
 use roal_core::{DataDir, InfoHash, Metainfo, Timestamp};
 
 use crate::cli::TorrentsCommand;
 use crate::client::ApiClient;
 use crate::context::Ctx;
-use crate::error::Failure;
+use crate::error::{Failure, Kind};
 use crate::output::{self, Align, Cell, Painter, Table, style};
 
 pub(crate) async fn run(ctx: &Ctx, command: TorrentsCommand) -> anyhow::Result<()> {
@@ -23,7 +23,7 @@ pub(crate) async fn run(ctx: &Ctx, command: TorrentsCommand) -> anyhow::Result<(
             }
             if instance.is_none() && std::io::stdout().is_terminal() {
                 output::eprintln(&ctx.err.paint(
-                    "No running instance: listing the torrents directory.",
+                    "No control endpoint to ask: listing the torrents directory.",
                     style::DIM,
                 ));
             }
@@ -106,7 +106,6 @@ fn announce_table(log: &[AnnounceRecord], painter: Painter, width: Option<usize>
             AnnounceEvent::Started => "started",
             AnnounceEvent::None => "regular",
             AnnounceEvent::Stopped => "stopped",
-            AnnounceEvent::Completed => "completed",
         };
         let result = match &record.outcome {
             AnnounceOutcome::Success {
@@ -114,23 +113,30 @@ fn announce_table(log: &[AnnounceRecord], painter: Painter, width: Option<usize>
                 seeders,
                 leechers,
             } => Cell::new(format!(
-                "{seeders} seeders, {leechers} leechers, every {}",
+                "{} seeders, {} leechers, every {}",
+                count(*seeders),
+                count(*leechers),
                 output::duration(u64::from(*interval))
             )),
             AnnounceOutcome::Failure { error } => {
-                Cell::styled(escape(error).into_owned(), style::BAD)
+                Cell::styled(Escaped(error).to_string(), style::BAD)
             }
         };
         table.push(vec![
             Cell::new(record.at.to_string()),
             Cell::new(event),
-            Cell::new(escape(&record.tracker).into_owned()),
+            Cell::new(Escaped(&record.tracker).to_string()),
             result,
             Cell::new(output::bytes(record.uploaded)),
             Cell::new(format!("{} ms", record.duration_ms)),
         ]);
     }
     table.render(painter, width)
+}
+
+/// `-` for a count the tracker did not give.
+fn count(value: Option<u32>) -> String {
+    value.map_or_else(|| "-".to_owned(), |n| n.to_string())
 }
 
 fn note_live_engine(ctx: &Ctx, instance: Option<&ApiClient>) {
@@ -160,7 +166,7 @@ async fn list(ctx: &Ctx, instance: Option<&ApiClient>) -> anyhow::Result<Vec<Tor
                     torrents.push(torrent);
                 }
             }
-            Err(error) => tracing::warn!("{}: {error}", escape(&local.path.display().to_string())),
+            Err(error) => tracing::warn!("{}: {error}", Escaped(&local.path.display().to_string())),
         }
     }
     torrents.sort_by(|a, b| a.name.cmp(&b.name));
@@ -169,25 +175,34 @@ async fn list(ctx: &Ctx, instance: Option<&ApiClient>) -> anyhow::Result<Vec<Tor
 
 async fn add(ctx: &Ctx, instance: Option<&ApiClient>, files: &[PathBuf]) -> anyhow::Result<()> {
     let mut failed = 0;
+    // Usage only if every failure was: an unreachable instance or a rejected token says so.
+    let mut kind = Kind::Usage;
     for path in files {
         match add_one(ctx, instance, path).await {
-            Ok(torrent) => output::println(&format!(
+            Ok(torrent) => output::println_progress(&format!(
                 "Added {} ({}, {})",
-                ctx.out.paint(&escape(&torrent.name), style::BOLD),
+                ctx.out
+                    .paint(&Escaped(&torrent.name).to_string(), style::BOLD),
                 output::bytes(torrent.size),
                 torrent.info_hash
             ))?,
             Err(error) => {
                 failed += 1;
+                match crate::error::kind_of(&error) {
+                    Kind::Usage => {}
+                    other => kind = other,
+                }
                 crate::error::report(&error.context(path.display().to_string()), ctx.err);
             }
         }
     }
     match failed {
         0 => Ok(()),
-        n => {
-            Err(Failure::usage(format!("{n} of {} file(s) could not be added", files.len())).into())
-        }
+        n => Err(Failure::new(
+            kind,
+            format!("{n} of {} file(s) could not be added", files.len()),
+        )
+        .into()),
     }
 }
 
@@ -242,9 +257,10 @@ async fn remove(ctx: &Ctx, instance: Option<&ApiClient>, targets: &[String]) -> 
         } else {
             delete_offline(&ctx.data_dir, torrent)?;
         }
-        output::println(&format!(
+        output::println_progress(&format!(
             "Removed {}",
-            ctx.out.paint(&escape(&torrent.name), style::BOLD)
+            ctx.out
+                .paint(&Escaped(&torrent.name).to_string(), style::BOLD)
         ))?;
     }
     Ok(())
@@ -259,11 +275,7 @@ async fn set_paused(
 ) -> anyhow::Result<()> {
     let action = if paused { "pause" } else { "resume" };
     if instance.is_none() && ctx.engine_without_control() {
-        return Err(Failure::not_running(format!(
-            "ROAL is running on {} without a control endpoint (the desktop app, or `roal run --no-control`)",
-            ctx.data_dir.root().display()
-        ))
-        .hint(format!(
+        return Err(ctx.no_control_endpoint().hint(format!(
             "{action} them from the desktop app's window (right-click a torrent), or once that engine has stopped"
         ))
         .into());
@@ -284,7 +296,8 @@ async fn set_paused(
     for torrent in chosen {
         output::println(&format!(
             "{done} {}",
-            ctx.out.paint(&escape(&torrent.name), style::BOLD)
+            ctx.out
+                .paint(&Escaped(&torrent.name).to_string(), style::BOLD)
         ))?;
     }
     Ok(())
@@ -306,6 +319,10 @@ fn resolve_all<'a>(
 }
 
 fn resolve<'a>(torrents: &'a [Torrent], target: &str) -> anyhow::Result<&'a Torrent> {
+    // It would be a prefix of every name.
+    if target.is_empty() {
+        return Err(Failure::usage("an empty name or info hash selects no torrent").into());
+    }
     let needle = target.to_lowercase();
     if let Some(exact) = torrents.iter().find(|t| t.info_hash.to_string() == needle) {
         return Ok(exact);
@@ -336,7 +353,7 @@ fn resolve<'a>(torrents: &'a [Torrent], target: &str) -> anyhow::Result<&'a Torr
         many => {
             let names: Vec<String> = many
                 .iter()
-                .map(|t| format!("{} ({})", escape(&t.name), &t.info_hash.to_string()[..10]))
+                .map(|t| format!("{} ({})", Escaped(&t.name), &t.info_hash.to_string()[..10]))
                 .collect();
             Err(Failure::usage(format!(
                 "`{target}` matches {} torrents: {}",
@@ -406,6 +423,7 @@ mod tests {
         let ambiguous = resolve(&torrents, "ubuntu").unwrap_err().to_string();
         assert!(ambiguous.contains("matches 2 torrents"), "{ambiguous}");
         assert!(resolve(&torrents, "fedora").is_err());
+        assert!(resolve(&torrents[..1], "").is_err());
     }
 
     #[test]
@@ -429,8 +447,8 @@ mod tests {
                 AnnounceEvent::Started,
                 AnnounceOutcome::Success {
                     interval: 1800,
-                    seeders: 11,
-                    leechers: 4,
+                    seeders: Some(11),
+                    leechers: None,
                 },
             ),
         ];
@@ -445,7 +463,7 @@ mod tests {
         assert!(lines[1].contains("unregistered\\u{1b}[2J"), "{text}");
         assert!(lines[2].contains(" started "), "{text}");
         assert!(
-            lines[2].contains("11 seeders, 4 leechers, every 30m 0s"),
+            lines[2].contains("11 seeders, - leechers, every 30m 0s"),
             "{text}"
         );
         for line in &lines[1..] {

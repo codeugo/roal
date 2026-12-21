@@ -76,7 +76,6 @@ export const en = {
   'log.event.started': 'Started',
   'log.event.none': 'Regular',
   'log.event.stopped': 'Stopped',
-  'log.event.completed': 'Completed',
   'log.success': '{seeders} seeders, {leechers} leechers, every {interval} ({duration})',
   'log.failure': '{error} ({duration})',
   'log.empty': 'No announces yet.',

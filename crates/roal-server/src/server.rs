@@ -8,6 +8,7 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::{Request, Response, StatusCode, header};
+use axum::response::IntoResponse as _;
 use hyper::body::Incoming;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use roal_core::EngineHandle;
@@ -16,7 +17,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 use tokio::task::JoinHandle;
 use tower::ServiceExt as _;
 
-use crate::auth::{Authenticator, bearer, client_key};
+use crate::auth::client_key;
 use crate::config::{AllowedHost, ServerConfig, split_authority};
 use crate::error::ServerError;
 use crate::router;
@@ -52,25 +53,14 @@ impl Server {
         })?;
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let (drain_tx, drain_rx) = mpsc::channel(1);
-        let auth = Arc::new(Authenticator::new(config.token.clone()));
-        let app = router::build(
-            &config,
-            engine,
-            Arc::clone(&auth),
-            shutdown_rx.clone(),
-            drain_tx.clone(),
-        );
+        let app = router::build(&config, engine, shutdown_rx.clone(), drain_tx);
         let accept = Acceptor {
             listener,
             app,
-            routing: Arc::new(Routing {
-                hosts: HostPolicy::new(config.bind, &config.allowed_hosts),
-                auth,
-            }),
+            hosts: Arc::new(HostPolicy::new(config.bind, &config.allowed_hosts)),
             connections: Arc::new(Semaphore::new(MAX_CONNECTIONS)),
             per_client: Arc::new(PerClient::new(config.max_connections_per_ip)),
             shutdown: shutdown_rx,
-            drain: drain_tx,
         };
         let task = tokio::spawn(accept.run());
         tracing::debug!(%local_addr, "HTTP server listening");
@@ -123,16 +113,10 @@ pub(crate) async fn stopping(signal: &mut watch::Receiver<bool>) {
 struct Acceptor {
     listener: TcpListener,
     app: Router,
-    routing: Arc<Routing>,
+    hosts: Arc<HostPolicy>,
     connections: Arc<Semaphore>,
     per_client: Arc<PerClient>,
     shutdown: watch::Receiver<bool>,
-    drain: mpsc::Sender<()>,
-}
-
-struct Routing {
-    hosts: HostPolicy,
-    auth: Arc<Authenticator>,
 }
 
 #[derive(Debug)]
@@ -159,7 +143,6 @@ impl HostPolicy {
         let Some((host, port)) = authority.and_then(split_authority) else {
             return false;
         };
-        let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
         host == "localhost"
             || host.ends_with(".localhost")
             || host.parse::<IpAddr>().is_ok()
@@ -256,13 +239,12 @@ impl Acceptor {
             let _ = stream.set_nodelay(true);
 
             let app = self.app.clone();
-            let routing = Arc::clone(&self.routing);
-            let request_slot = slot.clone();
+            let hosts = Arc::clone(&self.hosts);
             let service = hyper::service::service_fn(move |request| {
                 dispatch(
                     app.clone(),
-                    Arc::clone(&routing),
-                    request_slot.clone(),
+                    Arc::clone(&hosts),
+                    slot.clone(),
                     remote,
                     request,
                 )
@@ -271,10 +253,7 @@ impl Acceptor {
                 .serve_connection(TokioIo::new(stream), service)
                 .with_upgrades();
             let mut shutdown = self.shutdown.clone();
-            let drain = self.drain.clone();
             tokio::spawn(async move {
-                let _slot = slot;
-                let _drain = drain;
                 tokio::pin!(connection);
                 let result = tokio::select! {
                     result = connection.as_mut() => result,
@@ -293,25 +272,19 @@ impl Acceptor {
 
 async fn dispatch(
     app: Router,
-    routing: Arc<Routing>,
+    hosts: Arc<HostPolicy>,
     slot: ConnectionSlot,
     remote: SocketAddr,
     request: Request<Incoming>,
 ) -> Result<Response<Body>, Infallible> {
     let mut request = request.map(Body::new);
-    if !routing.hosts.allows(authority(&request)) {
+    if !hosts.allows(authority(&request)) {
         tracing::debug!(%remote, "request for a host that is not allowed");
-        return Ok(bare_not_found());
+        return Ok(StatusCode::NOT_FOUND.into_response());
     }
     request.extensions_mut().insert(ConnectInfo(remote));
     request.extensions_mut().insert(slot);
-    let authenticated = routing.auth.is_valid(bearer(request.headers()));
-    let mut response = app.oneshot(request).await?;
-    if response.status() == StatusCode::METHOD_NOT_ALLOWED && !authenticated {
-        // Only authenticated clients learn the methods of a route.
-        response.headers_mut().remove(header::ALLOW);
-    }
-    Ok(response)
+    app.oneshot(request).await
 }
 
 fn authority<B>(request: &Request<B>) -> Option<&str> {
@@ -319,12 +292,6 @@ fn authority<B>(request: &Request<B>) -> Option<&str> {
         Some(authority) => Some(authority.as_str()),
         None => request.headers().get(header::HOST)?.to_str().ok(),
     }
-}
-
-fn bare_not_found() -> Response<Body> {
-    let mut response = Response::new(Body::empty());
-    *response.status_mut() = StatusCode::NOT_FOUND;
-    response
 }
 
 #[cfg(test)]

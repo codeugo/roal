@@ -18,7 +18,7 @@ pub struct Metainfo {
     info_hash: InfoHash,
     name: String,
     size: u64,
-    trackers: Vec<Vec<String>>,
+    trackers: Vec<String>,
 }
 
 /// Why a `.torrent` file was rejected.
@@ -64,7 +64,8 @@ impl Metainfo {
         if pieces.len() % 20 != 0 {
             return Err(MetainfoError::InvalidField("pieces"));
         }
-        let piece_length = positive(info.get(b"piece length"))
+        let piece_length = non_negative(info.get(b"piece length"))
+            .filter(|&length| length > 0)
             .ok_or(MetainfoError::InvalidField("piece length"))?;
         let name = text(info.get(b"name.utf-8"))
             .or_else(|| text(info.get(b"name")))
@@ -102,14 +103,9 @@ impl Metainfo {
         self.size
     }
 
-    /// Deduplicated BEP 12 tracker tiers, capped in count and URL length.
-    pub fn trackers(&self) -> &[Vec<String>] {
-        &self.trackers
-    }
-
-    /// All tracker URLs, tier by tier.
+    /// All tracker URLs, tier by tier, deduplicated and capped in count and URL length.
     pub fn tracker_urls(&self) -> impl Iterator<Item = &str> {
-        self.trackers.iter().flatten().map(String::as_str)
+        self.trackers.iter().map(String::as_str)
     }
 }
 
@@ -146,13 +142,6 @@ impl ParsedTorrent {
     }
 }
 
-fn positive(value: Option<&Value<'_>>) -> Option<u64> {
-    value
-        .and_then(Value::as_integer)
-        .and_then(|i| u64::try_from(i).ok())
-        .filter(|&i| i > 0)
-}
-
 fn non_negative(value: Option<&Value<'_>>) -> Option<u64> {
     value
         .and_then(Value::as_integer)
@@ -183,40 +172,35 @@ fn total_size(info: &Dict<'_>) -> Result<u64, MetainfoError> {
     }
 }
 
-fn trackers<'a>(root: &Dict<'a>) -> Vec<Vec<String>> {
-    let mut seen: HashSet<&'a str> = HashSet::new();
-    // Capped like real clients do, which also bounds every later pass over the trackers.
-    let mut tier = |urls: &[Value<'a>]| -> Vec<String> {
-        urls.iter()
-            .filter_map(Value::as_str)
-            .map(str::trim)
-            .filter(|url| {
-                !url.is_empty()
-                    && url.len() <= MAX_TRACKER_URL_LEN
-                    && seen.len() < MAX_TRACKERS
-                    && seen.insert(url)
-            })
-            .map(str::to_owned)
-            .collect()
-    };
-    let announce_list = root
+/// BEP 12: the `announce-list` tiers in order, else `announce`.
+fn trackers(root: &Dict<'_>) -> Vec<String> {
+    let tiers = root
         .get(b"announce-list")
         .and_then(Value::as_list)
         .unwrap_or_default();
-    let mut tiers: Vec<Vec<String>> = announce_list
-        .iter()
-        .map(|urls| tier(urls.as_list().unwrap_or_default()))
-        .filter(|tier| !tier.is_empty())
-        .collect();
-    if tiers.is_empty()
-        && let Some(url) = root.get(b"announce")
+    let mut urls = tracker_urls(tiers.iter().filter_map(Value::as_list).flatten());
+    if urls.is_empty()
+        && let Some(announce) = root.get(b"announce")
     {
-        let announce = tier(std::slice::from_ref(url));
-        if !announce.is_empty() {
-            tiers.push(announce);
-        }
+        urls = tracker_urls(std::iter::once(announce));
     }
-    tiers
+    urls
+}
+
+/// Capped like real clients do, which also bounds every later pass over the trackers.
+fn tracker_urls<'a>(values: impl Iterator<Item = &'a Value<'a>>) -> Vec<String> {
+    let mut seen: HashSet<&str> = HashSet::new();
+    values
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|url| {
+            !url.is_empty()
+                && url.len() <= MAX_TRACKER_URL_LEN
+                && seen.len() < MAX_TRACKERS
+                && seen.insert(url)
+        })
+        .map(str::to_owned)
+        .collect()
 }
 
 #[cfg(test)]
@@ -261,7 +245,6 @@ mod tests {
         let meta = Metainfo::from_bytes(&bytes).unwrap();
         assert_eq!(meta.name(), "ubuntu.iso");
         assert_eq!(meta.size(), 100_000);
-        assert_eq!(meta.trackers().len(), 2);
         assert_eq!(
             meta.tracker_urls().collect::<Vec<_>>(),
             ["http://a.example/announce", "udp://b.example:80"]
@@ -288,7 +271,7 @@ mod tests {
         let meta = Metainfo::from_bytes(&bytes).unwrap();
         let expected: [u8; 20] = Sha1::digest(&bytes[7..bytes.len() - 1]).into();
         assert_eq!(meta.info_hash().as_bytes(), &expected);
-        assert_eq!(meta.trackers().len(), 0);
+        assert_eq!(meta.tracker_urls().count(), 0);
     }
 
     #[test]
@@ -324,11 +307,8 @@ mod tests {
         assert_eq!(meta.size(), 30);
         assert_eq!(meta.name(), "répertoire");
         assert_eq!(
-            meta.trackers(),
-            &[
-                vec!["http://a/".to_owned(), "http://b/".to_owned()],
-                vec!["http://c/".to_owned()]
-            ]
+            meta.tracker_urls().collect::<Vec<_>>(),
+            ["http://a/", "http://b/", "http://c/"]
         );
     }
 
@@ -406,7 +386,6 @@ mod tests {
         let started = std::time::Instant::now();
         let meta = Metainfo::from_bytes(&bytes).unwrap();
         assert!(started.elapsed() < std::time::Duration::from_secs(2));
-        assert_eq!(meta.trackers().len(), 1);
         assert_eq!(meta.tracker_urls().count(), MAX_TRACKERS);
         assert!(
             meta.tracker_urls()
@@ -417,8 +396,7 @@ mod tests {
         let mut tiers = vec![vec![long, "http://first.example/".to_owned()]];
         tiers.extend(urls.iter().map(|u| vec![u.clone()]));
         let meta = Metainfo::from_bytes(&with_tiers(&tiers)).unwrap();
-        assert_eq!(meta.trackers().len(), MAX_TRACKERS);
-        assert_eq!(meta.trackers()[0], ["http://first.example/"]);
+        assert_eq!(meta.tracker_urls().next(), Some("http://first.example/"));
         assert_eq!(meta.tracker_urls().count(), MAX_TRACKERS);
     }
 

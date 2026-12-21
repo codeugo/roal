@@ -10,6 +10,7 @@ mod tray;
 mod window;
 
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -19,9 +20,8 @@ use wxdragon::prelude::*;
 
 use crate::bridge::{Bridge, Message, Runtime, Sink};
 use crate::cli::LaunchArgs;
-use crate::i18n::{self, tr};
+use crate::i18n::tr;
 use crate::instance;
-use crate::lifecycle;
 use crate::model::Model;
 use crate::settings::{SettingsStore, Theme};
 
@@ -30,17 +30,22 @@ pub(crate) fn run(
     args: LaunchArgs,
     data: Option<(DataDir, SettingsStore)>,
     server: Option<instance::Server>,
-) {
+) -> ExitCode {
     let result = wxdragon::main(move |wx| {
         if let Err(message) = start(wx, &args, data, server) {
             fatal(&message.0, &message.1);
         }
     });
-    if let Err(error) = result {
-        tracing::warn!(%error, "the event loop ended with an error");
-    }
+    let code = match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            tracing::error!(%error, "the event loop ended with an error");
+            ExitCode::FAILURE
+        }
+    };
     drop(app::take());
     tracing::info!("exited");
+    code
 }
 
 /// On failure, the dialog `(title, message)` to show.
@@ -51,7 +56,6 @@ fn start(
     server: Option<instance::Server>,
 ) -> Result<(), (String, String)> {
     let s = tr();
-    let lang = i18n::lang();
     apply_theme(
         data.as_ref()
             .map(|(_, settings)| settings.get().theme)
@@ -71,16 +75,32 @@ fn start(
     let pump_scheduled = Arc::new(AtomicBool::new(false));
     let sink = sink(sender, Arc::clone(&pump_scheduled));
     let leaving = Arc::new(AtomicBool::new(false));
+    // Before the engine loads, which can outlast a second launch's patience; requests queue meanwhile.
+    let server = server.map(Arc::new);
+    if let Some(server) = &server {
+        let forward = Arc::clone(&sink);
+        let result = Arc::clone(server).serve(Arc::clone(&leaving), move |request| {
+            forward(Message::SecondLaunch(request));
+        });
+        if let Err(error) = result {
+            tracing::warn!(%error, "cannot serve second launches");
+        }
+    }
     let bridge = Bridge::start(&runtime, data_dir.clone(), Arc::clone(&sink)).map_err(|error| {
         tracing::error!(%error, "the engine could not start");
+        // The failure dialog may stay open: a new launch tries again instead of being handed over.
+        leaving.store(true, Ordering::Release);
+        if let Some(server) = &server {
+            server.release();
+        }
         match error {
             roal_core::Error::Conflict(_) => (
                 s.already_running_title.to_owned(),
-                lifecycle::already_running_message(&data_dir, lang),
+                s.already_running(&data_dir),
             ),
             other => (
                 s.cannot_start_title.to_owned(),
-                lifecycle::engine_failure_message(&data_dir, &other, lang),
+                s.engine_failure(&data_dir, &other),
             ),
         }
     })?;
@@ -99,7 +119,7 @@ fn start(
         data_dir,
         messages,
         pump_scheduled,
-        leaving: Arc::clone(&leaving),
+        leaving,
     });
 
     // macOS: Finder opens, Dock clicks, logout.
@@ -112,17 +132,10 @@ fn start(
     // Windows: wx's default closes the window, which hides to the tray and so blocks the logoff.
     wx.on_query_end_session(|event| event.skip(false));
     wx.on_end_session(|_| app::session_ending());
-
-    if let Some(server) = server {
-        let forward = Arc::clone(&sink);
-        let result = server.serve(leaving, move |request| {
-            forward(Message::SecondLaunch(request));
-        });
-        if let Err(error) = result {
-            tracing::warn!(%error, "cannot serve second launches");
-        }
-    }
-    app::with_controller(|controller| controller.start(args));
+    app::dispatch(|controller| {
+        controller.start(args);
+        Vec::new()
+    });
     Ok(())
 }
 

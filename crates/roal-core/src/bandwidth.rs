@@ -32,14 +32,14 @@ pub(crate) fn random_global_speed(rng: &mut impl Rng, min_kb: u64, max_kb: u64) 
 }
 
 pub(crate) fn distribute(global: BytesPerSecond, weights: &[f64]) -> Vec<BytesPerSecond> {
-    let total: f64 = weights.iter().filter(|w| w.is_finite() && **w > 0.0).sum();
+    let total: f64 = weights.iter().sum();
     weights
         .iter()
         .map(|&w| {
-            if total <= 0.0 || !w.is_finite() || w <= 0.0 {
+            if total <= 0.0 {
                 return BytesPerSecond::ZERO;
             }
-            // The share is in [0, 1], so the product never exceeds `global`; `as` saturates.
+            // The share is in [0, 1], but `global` may round up as an `f64`; `as` saturates.
             #[allow(
                 clippy::cast_precision_loss,
                 clippy::cast_possible_truncation,

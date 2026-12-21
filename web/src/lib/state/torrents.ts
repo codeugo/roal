@@ -5,8 +5,8 @@ export type TorrentStatus = 'failing' | 'seeding' | 'queued' | 'paused' | 'stopp
 export function torrentStatus(t: TorrentEntry, seeding: boolean): TorrentStatus {
   if (t.paused) return 'paused';
   if (!seeding) return 'stopped';
-  if (isFailing(t)) return 'failing';
-  return t.active ? 'seeding' : 'queued';
+  if (!t.active) return 'queued';
+  return isFailing(t) ? 'failing' : 'seeding';
 }
 
 export type SortKey = 'name' | 'status' | 'speed' | 'uploaded' | 'peers';
@@ -19,8 +19,8 @@ export interface SortSpec {
 }
 
 const STATUS_RANK: Record<TorrentStatus, number> = {
-  failing: 0,
-  seeding: 1,
+  seeding: 0,
+  failing: 1,
   queued: 2,
   paused: 3,
   stopped: 4,
@@ -38,13 +38,9 @@ export const DEFAULT_DIR: Record<SortKey, SortDir> = {
 };
 
 export function isSortSpec(value: unknown): value is SortSpec {
-  const v = value as SortSpec | null;
-  return (
-    typeof v === 'object' &&
-    v !== null &&
-    Object.hasOwn(DEFAULT_DIR, v.key) &&
-    (v.dir === 'asc' || v.dir === 'desc')
-  );
+  if (typeof value !== 'object' || value === null) return false;
+  const { key, dir } = value as { key?: unknown; dir?: unknown };
+  return typeof key === 'string' && Object.hasOwn(DEFAULT_DIR, key) && (dir === 'asc' || dir === 'desc');
 }
 
 function nullsLast(a: number | null, b: number | null, dir: number): number {
@@ -68,7 +64,7 @@ export function sortTorrents(
       case 'uploaded':
         return t.uploaded;
       case 'peers':
-        return t.seeders === null && t.leechers === null ? null : (t.leechers ?? 0) * 1e7 + (t.seeders ?? 0);
+        return t.seeders;
       case 'status':
         return STATUS_RANK[torrentStatus(t, seeding)];
       default:
@@ -81,6 +77,10 @@ export function sortTorrents(
       const c = nullsLast(a.k, b.k, dir);
       if (c !== 0) return c;
       if (spec.key === 'status' && a.t.speed !== b.t.speed) return b.t.speed - a.t.speed;
+      if (spec.key === 'peers') {
+        const l = nullsLast(a.t.leechers, b.t.leechers, dir);
+        if (l !== 0) return l;
+      }
       return collator.compare(a.t.name, b.t.name) || a.t.infoHash.localeCompare(b.t.infoHash);
     }
     return collator.compare(a.t.name, b.t.name) * dir || a.t.infoHash.localeCompare(b.t.infoHash);

@@ -1,5 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="ROAL">
   <title>ROAL</title>
-  <rect width="64" height="64" rx="12" fill="#000"/>
-  <path fill="none" stroke="#F4511E" stroke-width="7.5" stroke-linecap="butt" stroke-linejoin="miter" d="M15 34 32 17l17 17M15 50 32 33l17 17"/>
+  <g fill="none" stroke-width="9" stroke-linecap="round" stroke-linejoin="round">
+    <path stroke="#F4511E" d="M12 31.5l20-20 20 20"/>
+    <path stroke="#8B93A1" d="M12 52.5l20-20 20 20"/>
+  </g>
 </svg>

@@ -66,10 +66,10 @@ impl PeerIdAlgorithm {
             Self::Regex(pattern) => {
                 let mut out = Vec::with_capacity(PEER_ID_LENGTH);
                 pattern.generate_into(rng, &mut out);
-                let mut id = [0_u8; PEER_ID_LENGTH];
-                let n = out.len().min(PEER_ID_LENGTH);
-                id[..n].copy_from_slice(&out[..n]);
-                PeerId::new(id)
+                PeerId::new(
+                    out.try_into()
+                        .expect("profile validation admits only patterns of exactly 20 bytes"),
+                )
             }
             Self::RandomPool { prefix, pool, base } => {
                 let mut random = [0_u8; PEER_ID_LENGTH];
@@ -202,16 +202,15 @@ impl<T: Clone> Refresher<T> {
                 value
             }
             Refresh::TorrentPersistent => {
+                self.per_torrent.retain(|_, (_, last_access)| {
+                    now.duration_since(*last_access) < PERSISTENT_EVICTION
+                });
                 let entry = self
                     .per_torrent
                     .entry(info_hash)
                     .or_insert_with(|| (generate(), now));
                 entry.1 = now;
-                let value = entry.0.clone();
-                self.per_torrent.retain(|_, (_, last_access)| {
-                    now.duration_since(*last_access) < PERSISTENT_EVICTION
-                });
-                value
+                entry.0.clone()
             }
         }
     }
@@ -526,13 +525,7 @@ mod tests {
             ),
             k1
         );
-        // Eviction happens on any access, here another torrent's.
-        let _ = r.get(
-            hash(2),
-            AnnounceEvent::Started,
-            t0 + Duration::from_secs(4 * 60 * 60),
-            || next(&count),
-        );
+        // Unused for three hours: forgotten, also when this torrent is the one asking.
         assert_ne!(
             r.get(
                 hash(1),

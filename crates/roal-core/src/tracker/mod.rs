@@ -61,9 +61,9 @@ pub(crate) struct AnnounceResponse {
     /// Seconds.
     pub(crate) interval: u32,
     pub(crate) min_interval: Option<u32>,
-    /// Seeders, including us when registered.
-    pub(crate) complete: u32,
-    pub(crate) incomplete: u32,
+    /// Seeders, including us when registered; `None` when the tracker does not say.
+    pub(crate) complete: Option<u32>,
+    pub(crate) incomplete: Option<u32>,
     pub(crate) warning: Option<String>,
 }
 
@@ -184,9 +184,7 @@ impl Announcer for TrackerClient {
                 .await;
             }
             let query = request.query();
-            let url = request
-                .url
-                .with_target(request.url.target_with_query(&query));
+            let url = request.url.with_query(&query);
             let headers: Vec<(&str, &str)> = request.profile.headers().collect();
             tracing::debug!(tracker = %request.url, event = ?request.event, "announcing");
             let response = http::get(&self.connector, &url, &headers, self.request_timeout).await?;

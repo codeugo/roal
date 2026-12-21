@@ -43,6 +43,8 @@ pub(crate) struct ScanOutcome {
     pub(crate) torrents: Vec<FoundTorrent>,
     /// `(file name, reason)`.
     pub(crate) archived_invalid: Vec<(String, String)>,
+    /// A new file could not be read: its torrent is unknown, not absent.
+    pub(crate) skipped_unreadable: bool,
 }
 
 /// A `.torrent` file of the torrents directory.
@@ -141,6 +143,7 @@ pub(crate) fn scan(
                 Err(e) => {
                     tracing::warn!(path = %path.display(), error = %e, "cannot read torrent file");
                     let Some(previous) = previous else {
+                        outcome.skipped_unreadable = true;
                         continue;
                     };
                     previous
@@ -182,20 +185,11 @@ pub(crate) fn archive(dir: &Path, path: &Path) -> Result<PathBuf> {
     let archive_dir = dir.join(ARCHIVE_DIR);
     files::create_private_dir_all(&archive_dir)
         .map_err(|e| Error::io(format!("cannot create {}", archive_dir.display()), e))?;
-    let name = path
-        .file_name()
+    let stem = path
+        .file_stem()
         .ok_or_else(|| Error::NotFound(path.display().to_string()))?;
-    let target = archive_dir.join(name);
-    match std::fs::rename(path, &target) {
-        Ok(()) => Ok(target),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            Err(Error::NotFound(path.display().to_string()))
-        }
-        Err(e) => Err(Error::io(
-            format!("cannot move {} to {}", path.display(), target.display()),
-            e,
-        )),
-    }
+    // Moved, not linked: the file leaves the torrents directory.
+    claim_free_name(&archive_dir, &stem.to_string_lossy(), path, false)
 }
 
 pub(crate) fn delete(path: &Path) -> Result<()> {
@@ -206,7 +200,7 @@ pub(crate) fn delete(path: &Path) -> Result<()> {
     }
 }
 
-pub(crate) fn sanitize_file_name(requested: &str, fallback: &str) -> String {
+fn sanitize_stem(requested: &str, fallback: &str) -> String {
     let last = requested.rsplit(['/', '\\']).next().unwrap_or_default();
     let clean = |s: &str| -> String {
         let mut kept: String = s
@@ -237,17 +231,23 @@ pub(crate) fn sanitize_file_name(requested: &str, fallback: &str) -> String {
         end -= 1;
     }
     stem.truncate(end);
-    format!("{stem}.torrent")
+    stem
 }
 
+/// Writes under a sanitized `file_name`, else `fallback`, numbered if taken.
 /// Safe against concurrent writers: a free name is claimed atomically, never replacing a file.
-pub(crate) fn write_new(dir: &Path, file_name: &str, bytes: &[u8]) -> Result<PathBuf> {
+pub(crate) fn write_new(
+    dir: &Path,
+    file_name: &str,
+    fallback: &str,
+    bytes: &[u8],
+) -> Result<PathBuf> {
     files::create_private_dir_all(dir)
         .map_err(|e| Error::io(format!("cannot create {}", dir.display()), e))?;
-    let stem = file_name.strip_suffix(".torrent").unwrap_or(file_name);
+    let stem = sanitize_stem(file_name, fallback);
     let tmp = files::write_private_temp(dir, ".torrent.part", bytes)
         .map_err(|e| Error::io(format!("cannot write into {}", dir.display()), e))?;
-    let claimed = claim_free_name(dir, stem, &tmp, true);
+    let claimed = claim_free_name(dir, &stem, &tmp, true);
     // Gone once claimed through a rename; still there after a hard link or a failure.
     let _ = std::fs::remove_file(&tmp);
     claimed
@@ -347,55 +347,38 @@ impl WatchTargets {
     }
 }
 
-pub(crate) struct Watcher {
-    _inner: notify::RecommendedWatcher,
-}
-
-impl std::fmt::Debug for Watcher {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("Watcher")
-    }
-}
-
-impl Watcher {
-    /// May send a change several times; the receiver coalesces them.
-    pub(crate) fn start(
-        data_dir: &DataDir,
-        tx: mpsc::UnboundedSender<DirChange>,
-    ) -> notify::Result<Self> {
-        use notify::Watcher as _;
-        let targets = WatchTargets::new(data_dir);
-        let mut watcher =
-            notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
-                let event = match event {
-                    Ok(event) if matches!(event.kind, notify::EventKind::Access(_)) => return,
-                    Ok(event) if !event.paths.is_empty() => event,
-                    // Errors and pathless events: reload everything, cheap and self-correcting.
-                    _ => {
-                        for change in [DirChange::Torrents, DirChange::Clients, DirChange::Config] {
-                            let _ = tx.send(change);
-                        }
-                        return;
-                    }
-                };
-                for change in event.paths.iter().filter_map(|path| targets.classify(path)) {
+/// May send a change several times; the receiver coalesces them.
+pub(crate) fn watch(
+    data_dir: &DataDir,
+    tx: mpsc::UnboundedSender<DirChange>,
+) -> notify::Result<notify::RecommendedWatcher> {
+    use notify::Watcher as _;
+    let targets = WatchTargets::new(data_dir);
+    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        let event = match event {
+            Ok(event) if matches!(event.kind, notify::EventKind::Access(_)) => return,
+            Ok(event) if !event.paths.is_empty() => event,
+            // Errors and pathless events: reload everything, cheap and self-correcting.
+            _ => {
+                for change in [DirChange::Torrents, DirChange::Clients, DirChange::Config] {
                     let _ = tx.send(change);
                 }
-            })?;
-        watcher.watch(
-            &data_dir.torrents_dir(),
-            notify::RecursiveMode::NonRecursive,
-        )?;
-        let clients_dir = data_dir.clients_dir();
-        if clients_dir.is_dir() {
-            watcher.watch(&clients_dir, notify::RecursiveMode::NonRecursive)?;
+                return;
+            }
+        };
+        for change in event.paths.iter().filter_map(|path| targets.classify(path)) {
+            let _ = tx.send(change);
         }
-        // Not `config.json` itself: editors and `Config::save` replace it by renaming.
-        if data_dir.root().is_dir() {
-            watcher.watch(data_dir.root(), notify::RecursiveMode::NonRecursive)?;
-        }
-        Ok(Self { _inner: watcher })
+    })?;
+    // Not `config.json` itself: editors and `Config::save` replace it by renaming.
+    for dir in [
+        data_dir.torrents_dir(),
+        data_dir.clients_dir(),
+        data_dir.root().to_path_buf(),
+    ] {
+        watcher.watch(&dir, notify::RecursiveMode::NonRecursive)?;
     }
+    Ok(watcher)
 }
 
 #[cfg(test)]
@@ -503,6 +486,7 @@ mod tests {
         let (cache, outcome) = scan(dir.path(), ScanCache::default(), Duration::ZERO);
         let outcome = outcome.unwrap();
         assert!(outcome.torrents.is_empty());
+        assert!(outcome.skipped_unreadable);
         assert_eq!(outcome.archived_invalid.len(), 0);
         assert!(path.exists());
         assert!(list_torrents(dir.path()).unwrap()[0].metainfo.is_err());
@@ -539,18 +523,25 @@ mod tests {
     }
 
     #[test]
-    fn archive_replaces_existing_files() {
+    fn archive_keeps_earlier_archives() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         std::fs::create_dir_all(root.join(ARCHIVE_DIR)).unwrap();
         std::fs::write(root.join(ARCHIVE_DIR).join("x.torrent"), b"old").unwrap();
         std::fs::write(root.join("x.torrent"), b"new").unwrap();
         let target = archive(root, &root.join("x.torrent")).unwrap();
+        assert_eq!(target, root.join(ARCHIVE_DIR).join("x (2).torrent"));
         assert_eq!(std::fs::read(target).unwrap(), b"new");
-        assert!(matches!(
-            archive(root, &root.join("x.torrent")),
-            Err(Error::NotFound(_))
-        ));
+        assert_eq!(
+            std::fs::read(root.join(ARCHIVE_DIR).join("x.torrent")).unwrap(),
+            b"old"
+        );
+        assert!(!root.join("x.torrent").exists());
+        assert!(archive(root, &root.join("x.torrent")).is_err());
+        assert_eq!(
+            std::fs::read_dir(root.join(ARCHIVE_DIR)).unwrap().count(),
+            2
+        );
     }
 
     #[test]
@@ -567,8 +558,8 @@ mod tests {
     #[test]
     fn writes_unique_names() {
         let dir = tempfile::tempdir().unwrap();
-        let a = write_new(dir.path(), "x.torrent", b"1").unwrap();
-        let b = write_new(dir.path(), "x.torrent", b"2").unwrap();
+        let a = write_new(dir.path(), "x.torrent", "y", b"1").unwrap();
+        let b = write_new(dir.path(), "x.torrent", "y", b"2").unwrap();
         assert_eq!(a.file_name().unwrap(), "x.torrent");
         assert_eq!(b.file_name().unwrap(), "x (2).torrent");
         assert_eq!(std::fs::read(b).unwrap(), b"2");
@@ -630,19 +621,13 @@ mod tests {
 
     #[test]
     fn sanitizes_file_names() {
-        assert_eq!(sanitize_file_name("ubuntu.torrent", "x"), "ubuntu.torrent");
-        assert_eq!(
-            sanitize_file_name("../../etc/passwd", "x"),
-            "passwd.torrent"
-        );
-        assert_eq!(sanitize_file_name("C:\\a\\b:c?.TORRENT", "x"), "bc.torrent");
-        assert_eq!(sanitize_file_name("...", "My: Name"), "My Name.torrent");
-        assert_eq!(sanitize_file_name("", ""), "torrent.torrent");
-        assert_eq!(
-            sanitize_file_name(".torrent", "fallback"),
-            "fallback.torrent"
-        );
-        assert!(sanitize_file_name(&"é".repeat(300), "x").len() <= 210);
+        assert_eq!(sanitize_stem("ubuntu.torrent", "x"), "ubuntu");
+        assert_eq!(sanitize_stem("../../etc/passwd", "x"), "passwd");
+        assert_eq!(sanitize_stem("C:\\a\\b:c?.TORRENT", "x"), "bc");
+        assert_eq!(sanitize_stem("...", "My: Name"), "My Name");
+        assert_eq!(sanitize_stem("", ""), "torrent");
+        assert_eq!(sanitize_stem(".torrent", "fallback"), "fallback");
+        assert!(sanitize_stem(&"é".repeat(300), "x").len() <= 200);
     }
 
     #[test]

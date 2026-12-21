@@ -1,6 +1,5 @@
 //! Untrusted text: control and bidi characters can hijack terminals or disguise text.
 
-use std::borrow::Cow;
 use std::fmt;
 
 pub(crate) const MAX_REMOTE_TEXT_LEN: usize = 300;
@@ -38,15 +37,6 @@ impl fmt::Display for Escaped<'_> {
     }
 }
 
-/// `text` with control and bidi characters escaped as `\u{…}`.
-pub fn escape(text: &str) -> Cow<'_, str> {
-    if text.contains(is_unsafe_char) {
-        Cow::Owned(Escaped(text).to_string())
-    } else {
-        Cow::Borrowed(text)
-    }
-}
-
 pub(crate) fn clean_remote_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len().min(MAX_REMOTE_TEXT_LEN + 4));
     let mut pending_space = false;
@@ -78,8 +68,8 @@ mod tests {
 
     #[test]
     fn escapes_controls_and_bidi_characters() {
+        let escape = |text| Escaped(text).to_string();
         assert_eq!(escape("plain name.iso"), "plain name.iso");
-        assert!(matches!(escape("plain"), Cow::Borrowed(_)));
         assert_eq!(
             escape("evil\x1b]0;pwned\x07\r\nname"),
             "evil\\u{1b}]0;pwned\\u{7}\\u{d}\\u{a}name"
@@ -87,7 +77,7 @@ mod tests {
         assert_eq!(escape("\u{202e}gpj.exe"), "\\u{202e}gpj.exe");
         assert_eq!(escape("c1\u{9b}31m"), "c1\\u{9b}31m");
         assert_eq!(escape("日本語 é"), "日本語 é");
-        assert_eq!(Escaped("a\tb").to_string(), "a\\u{9}b");
+        assert_eq!(escape("a\tb"), "a\\u{9}b");
     }
 
     #[test]

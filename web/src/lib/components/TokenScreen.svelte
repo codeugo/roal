@@ -1,23 +1,17 @@
 <script lang="ts">
   import { app } from '../state/app.svelte';
-  import { t, type MessageKey } from '../i18n/index.svelte';
+  import { t } from '../i18n/index.svelte';
 
   let token = $state('');
   let checking = $state(false);
-  let error = $state<{ key: MessageKey; detail?: string } | null>(app.authMessage);
   let input = $state<HTMLInputElement>();
-
-  // Errors raised outside this form (e.g. a rejected `#token=` link).
-  $effect(() => {
-    if (app.authMessage) error = app.authMessage;
-  });
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();
     checking = true;
-    error = await app.signIn(token);
+    const signedIn = await app.signIn(token);
     checking = false;
-    if (error) {
+    if (!signedIn) {
       input?.focus();
       input?.select();
     }
@@ -25,7 +19,7 @@
 </script>
 
 <main>
-  <form onsubmit={submit}>
+  <form novalidate onsubmit={submit}>
     <img src="./favicon.svg" width="32" height="32" alt="" />
     <label for="token">{t('auth.token')}</label>
     <div class="row">
@@ -40,13 +34,15 @@
         autocomplete="current-password"
         autocapitalize="off"
         spellcheck="false"
-        aria-invalid={error ? 'true' : undefined}
-        aria-describedby={error ? 'token-error token-help' : 'token-help'}
+        aria-invalid={app.authMessage ? 'true' : undefined}
+        aria-describedby={app.authMessage ? 'token-error token-help' : 'token-help'}
       />
       <button type="submit" disabled={checking}>{checking ? t('auth.checking') : t('auth.submit')}</button>
     </div>
-    {#if error}
-      <p id="token-error" class="error" role="alert">{t(error.key, { message: error.detail ?? '' })}</p>
+    {#if app.authMessage}
+      <p id="token-error" class="error" role="alert">
+        {t(app.authMessage.key, { message: app.authMessage.detail ?? '' })}
+      </p>
     {/if}
     <p id="token-help" class="hint">{t('auth.help')}</p>
   </form>

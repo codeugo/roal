@@ -119,9 +119,11 @@ describe('reduce', () => {
     expect(s.client?.userAgent).toBe('X/1');
     expect(s.restartRequired).toBe(false);
 
+    s = reduce(s, { type: 'configChanged', config: s.config!, restartRequired: true }, T0 + 1);
     s = reduce(s, { type: 'seedingStopped' }, T0 + 2);
     expect(s.seeding).toBe(false);
     expect(s.client).toBeNull();
+    expect(s.restartRequired).toBe(false);
     expect(uploadSpeed(s)).toBe(0);
     expect(s.torrents.every((t) => !t.active && t.speed === 0 && t.nextAnnounceAt === null)).toBe(true);
   });

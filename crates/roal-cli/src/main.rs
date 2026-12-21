@@ -15,7 +15,6 @@ mod signals;
 use std::process::ExitCode;
 
 use clap::Parser as _;
-use tracing::level_filters::LevelFilter;
 
 use crate::cli::{Cli, Command};
 use crate::context::Ctx;
@@ -25,16 +24,10 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let stderr = Painter::stderr(cli.color);
     let long_running = matches!(cli.command, Command::Run(_) | Command::Serve(_));
-    let default_level = if long_running {
-        LevelFilter::INFO
-    } else {
-        LevelFilter::WARN
-    };
     logging::init(
         cli.log_format,
         cli.verbose,
         cli.quiet,
-        default_level,
         stderr.enabled(),
         long_running,
     );
@@ -55,6 +48,14 @@ fn main() -> ExitCode {
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
+        // The reader of the output is gone (`roal ... | head`): not an error.
+        Err(error)
+            if error
+                .downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::BrokenPipe) =>
+        {
+            ExitCode::SUCCESS
+        }
         Err(error) => {
             error::report(&error, stderr);
             ExitCode::from(error::kind_of(&error).exit_code())

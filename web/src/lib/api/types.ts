@@ -18,7 +18,7 @@ export interface ClientInfo {
   userAgent: string;
 }
 
-export type AnnounceEvent = 'started' | 'none' | 'stopped' | 'completed';
+export type AnnounceEvent = 'started' | 'none' | 'stopped';
 
 export interface LastAnnounce {
   at: string;
@@ -44,9 +44,9 @@ export interface Torrent {
   consecutiveFailures: number;
 }
 
-/** Counts as the tracker sent them, ROAL included. */
+/** Counts as the tracker sent them, ROAL included; `null` when it does not say. */
 export type AnnounceOutcome =
-  | { status: 'success'; interval: number; seeders: number; leechers: number }
+  | { status: 'success'; interval: number; seeders: number | null; leechers: number | null }
   | { status: 'failure'; error: string };
 
 export interface AnnounceRecord {
@@ -95,7 +95,9 @@ export type RoalEvent =
 export type StreamMessage = RoalEvent | { type: 'snapshot'; snapshot: Snapshot };
 
 export type ErrorCode =
+  | 'bad_request'
   | 'unauthorized'
+  | 'forbidden'
   | 'invalid_config'
   | 'invalid_torrent'
   | 'not_found'
@@ -108,6 +110,6 @@ export type ErrorCode =
 
 /** Inside `{"error": {...}}`. */
 export interface ApiErrorBody {
-  code: ErrorCode | string;
+  code: ErrorCode;
   message: string;
 }

@@ -79,13 +79,7 @@ function userAgentOf(file: string): string {
 }
 
 function hex40(seed: number): string {
-  let h = '';
-  let x = seed * 2654435761;
-  while (h.length < 40) {
-    x = (x * 1103515245 + 12345) >>> 0;
-    h += x.toString(16).padStart(8, '0');
-  }
-  return h.slice(0, 40);
+  return seed.toString(16).padStart(40, '0');
 }
 
 const rand = (min: number, max: number) => min + Math.random() * (max - min);
@@ -238,15 +232,6 @@ export class MockTransport implements Transport {
   #activate(t: Torrent): void {
     t.active = true;
     this.#announce(t, 'started');
-    if (t.tracker?.startsWith('flaky')) {
-      t.consecutiveFailures = 2;
-      t.lastAnnounce = {
-        at: iso(Date.now()),
-        event: 'started',
-        ok: false,
-        error: 'Connection timed out after 30 s',
-      };
-    }
   }
 
   #deactivate(t: Torrent): void {
@@ -304,6 +289,7 @@ export class MockTransport implements Transport {
       this.#emit({ type: 'torrentUpdated', torrent: structuredClone(t) });
     }
     this.#seeding = false;
+    this.#restartRequired = false;
     this.#emit({ type: 'seedingStopped' });
   }
 
@@ -336,12 +322,12 @@ export class MockTransport implements Transport {
     }
 
     if (Math.random() < 0.025) {
-      const notices: [RoalEvent & { type: 'notice' }][] = [
-        [{ type: 'notice', level: 'info', message: 'Client profiles reloaded: 96 available' }],
-        [{ type: 'notice', level: 'warning', message: 'flaky-tracker.example.net is slow to respond' }],
+      const notices: RoalEvent[] = [
+        { type: 'notice', level: 'info', message: 'Client profiles reloaded: 96 available' },
+        { type: 'notice', level: 'warning', message: 'flaky-tracker.example.net is slow to respond' },
       ];
       const pick = notices[randInt(0, notices.length - 1)];
-      if (pick) this.#emit(pick[0]);
+      if (pick) this.#emit(pick);
     }
 
     this.#emit({
@@ -388,7 +374,7 @@ export class MockTransport implements Transport {
       config.maxUploadRate !== this.#config.maxUploadRate;
     this.#config = { ...config };
     if (ratesChanged) this.#drawBudget();
-    this.#restartRequired = restart || (this.#restartRequired && this.#seeding);
+    this.#restartRequired ||= restart;
     this.#emit({ type: 'configChanged', config: { ...config }, restartRequired: this.#restartRequired });
     if (this.#seeding) this.#fillSlots(true);
     return { ...config };

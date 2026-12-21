@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { tick } from 'svelte';
   import { app } from '../state/app.svelte';
   import { ApiError } from '../api';
   import { groupClients } from '../clients';
@@ -56,6 +57,7 @@
     errors = found;
     serverError = null;
     if (!config) {
+      await tick();
       dialog?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus();
       return;
     }
@@ -84,7 +86,7 @@
 </script>
 
 <dialog bind:this={dialog} aria-labelledby="settings-title" onclose={onClose}>
-  <form onsubmit={submit}>
+  <form novalidate onsubmit={submit}>
     <h2 id="settings-title">{t('settings.title')}</h2>
 
     {#if form}

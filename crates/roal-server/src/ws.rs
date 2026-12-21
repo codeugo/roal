@@ -10,7 +10,7 @@ use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use roal_core::ErrorCode;
-use roal_core::model::{Event, Snapshot};
+use roal_core::model::Snapshot;
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -47,7 +47,7 @@ enum ServerFrame<'a> {
 pub(crate) async fn events(
     State(state): State<AppState>,
     ConnectInfo(client): ConnectInfo<SocketAddr>,
-    connection: Option<Extension<ConnectionSlot>>,
+    Extension(connection): Extension<ConnectionSlot>,
     headers: HeaderMap,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
@@ -67,18 +67,14 @@ pub(crate) async fn events(
         )
         .into_response();
     }
-    if state.event_streams().available_permits() == 0 {
+    if state.event_streams.available_permits() == 0 {
         // Checked again after authentication, when a slot is actually taken.
         return too_many_streams();
     }
-    let connection = connection.map(|Extension(slot)| slot);
     upgrade
         .max_message_size(MAX_CLIENT_MESSAGE)
         .max_frame_size(MAX_CLIENT_MESSAGE)
-        .on_upgrade(move |socket| async move {
-            let _drain = state.drain_guard();
-            Session { socket, state }.run(client, connection).await;
-        })
+        .on_upgrade(move |socket| Session { socket, state }.run(client, connection))
 }
 
 fn too_many_streams() -> Response {
@@ -111,10 +107,7 @@ fn same_origin(headers: &HeaderMap) -> bool {
         return false;
     };
     let normalize = |authority| {
-        split_authority(authority).map(|(name, port): (&str, Option<u16>)| {
-            let name = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
-            (name, port.unwrap_or(default_port))
-        })
+        split_authority(authority).map(|(name, port)| (name, port.unwrap_or(default_port)))
     };
     // An origin is `scheme://host[:port]`, nothing more.
     if origin_authority.contains(['/', '@', '?', '#']) {
@@ -137,8 +130,8 @@ struct Session {
 }
 
 impl Session {
-    async fn run(mut self, client: SocketAddr, connection: Option<ConnectionSlot>) {
-        let mut shutdown = self.state.shutdown_signal();
+    async fn run(mut self, client: SocketAddr, connection: ConnectionSlot) {
+        let mut shutdown = self.state.shutdown.clone();
         let end = tokio::select! {
             end = self.serve(client, connection) => end,
             () = crate::server::stopping(&mut shutdown) => End::Close(close_code::AWAY, "server shutting down"),
@@ -149,13 +142,13 @@ impl Session {
         tracing::debug!(%client, "event stream closed");
     }
 
-    async fn serve(&mut self, client: SocketAddr, connection: Option<ConnectionSlot>) -> End {
+    async fn serve(&mut self, client: SocketAddr, connection: ConnectionSlot) -> End {
         let token = match tokio::time::timeout(AUTH_TIMEOUT, self.read_auth()).await {
             Ok(Ok(token)) => token,
             Ok(Err(end)) => return end,
-            Err(_) => return End::Close(CLOSE_UNAUTHORIZED, "authentication timed out"),
+            Err(_) => return End::Close(close_code::AGAIN, "authentication timed out"),
         };
-        if let Err(rejection) = self.state.auth().verify(client.ip(), token.as_deref()) {
+        if let Err(rejection) = self.state.auth.verify(client.ip(), token.as_deref()) {
             rejection.delay().await;
             return match rejection {
                 Rejection::Unauthorized => End::Close(CLOSE_UNAUTHORIZED, "unauthorized"),
@@ -164,7 +157,7 @@ impl Session {
                 }
             };
         }
-        let Ok(_stream_slot) = self.state.event_streams().clone().try_acquire_owned() else {
+        let Ok(_stream_slot) = self.state.event_streams.clone().try_acquire_owned() else {
             return End::Close(close_code::AGAIN, "too many event streams are open");
         };
         drop(connection);
@@ -191,7 +184,7 @@ impl Session {
 
     async fn stream(&mut self) -> End {
         // Subscribe before taking the snapshot so that no event falls in between.
-        let mut events = self.state.engine().subscribe();
+        let mut events = self.state.engine.subscribe();
         if let Err(end) = self.send_snapshot().await {
             return end;
         }
@@ -207,7 +200,7 @@ impl Session {
                 },
                 event = events.recv() => match event {
                     Ok(event) => {
-                        if let Err(end) = self.send_event(&event).await {
+                        if let Err(end) = self.send_json(&event).await {
                             return end;
                         }
                     }
@@ -235,17 +228,13 @@ impl Session {
     }
 
     async fn send_snapshot(&mut self) -> Result<(), End> {
-        let Ok(snapshot) = self.state.engine().snapshot().await else {
+        let Ok(snapshot) = self.state.engine.snapshot().await else {
             return Err(End::Close(close_code::AWAY, "engine stopped"));
         };
         let frame = ServerFrame::Snapshot {
             snapshot: &snapshot,
         };
         self.send_json(&frame).await
-    }
-
-    async fn send_event(&mut self, event: &Event) -> Result<(), End> {
-        self.send_json(event).await
     }
 
     async fn send_json(&mut self, value: &impl Serialize) -> Result<(), End> {

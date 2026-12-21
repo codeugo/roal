@@ -2,13 +2,15 @@ use std::io::IsTerminal as _;
 use std::time::Duration;
 
 use futures_util::StreamExt as _;
+use hyper::StatusCode;
+use roal_core::Escaped;
 use roal_core::Timestamp;
-use roal_core::escape;
 use roal_core::model::{Event, Snapshot, Torrent};
 use serde::Deserialize;
 use tokio_tungstenite::tungstenite::Message;
 
 use crate::cli::StatusArgs;
+use crate::client::ClientError;
 use crate::context::Ctx;
 use crate::error::Failure;
 use crate::output::{self, Align, Cell, Painter, Table, style};
@@ -57,14 +59,13 @@ pub(crate) async fn run(ctx: &Ctx, args: StatusArgs) -> anyhow::Result<()> {
                 let text = match message {
                     Some(Ok(Message::Text(text))) => text,
                     Some(Ok(Message::Close(frame))) => {
-                        let code = frame.map(|f| u16::from(f.code));
-                        if code == Some(roal_server::CLOSE_UNAUTHORIZED) {
-                            return Err(Failure::usage("the instance rejected the token").into());
-                        }
-                        if code == Some(roal_server::CLOSE_THROTTLED) {
-                            return Err(Failure::usage("the instance rejected the token (too many wrong tokens from this address; retry in a minute)").into());
-                        }
-                        return Err(Failure::not_running("the instance closed the event stream").into());
+                        // As the HTTP API answers, so that the exit status and hint are the same.
+                        let status = match frame.map(|f| u16::from(f.code)) {
+                            Some(roal_server::CLOSE_UNAUTHORIZED) => StatusCode::UNAUTHORIZED,
+                            Some(roal_server::CLOSE_THROTTLED) => StatusCode::TOO_MANY_REQUESTS,
+                            _ => return Err(Failure::not_running("the instance closed the event stream").into()),
+                        };
+                        return Err(ClientError::Api { status, message: "the instance rejected the token".to_owned() }.into());
                     }
                     Some(Ok(_)) => continue,
                     Some(Err(error)) => {
@@ -77,11 +78,16 @@ pub(crate) async fn run(ctx: &Ctx, args: StatusArgs) -> anyhow::Result<()> {
                     continue;
                 }
                 match serde_json::from_str::<Frame>(text.as_str()) {
-                    Ok(Frame::Snapshot { snapshot }) => state = Some(*snapshot),
+                    Ok(Frame::Snapshot { snapshot }) => {
+                        if !interactive {
+                            output::println(&summary_line(&snapshot))?;
+                        }
+                        state = Some(*snapshot);
+                    }
                     Ok(Frame::Event(event)) => {
                         let Some(snapshot) = state.as_mut() else { continue };
                         if let Event::Notice { level, message } = &event {
-                            let line = format!("{} {level:?}: {}", time_of_day(Timestamp::now()), escape(message));
+                            let line = format!("{} {level:?}: {}", time_of_day(Timestamp::now()), Escaped(message));
                             if interactive {
                                 notices.push(line);
                                 if notices.len() > 5 {
@@ -91,7 +97,10 @@ pub(crate) async fn run(ctx: &Ctx, args: StatusArgs) -> anyhow::Result<()> {
                                 output::println(&line)?;
                             }
                         }
-                        let summary = matches!(event, Event::Stats { .. });
+                        let summary = matches!(
+                            event,
+                            Event::Stats { .. } | Event::SeedingStarted { .. } | Event::SeedingStopped
+                        );
                         apply(snapshot, event);
                         if !interactive && summary {
                             output::println(&summary_line(snapshot))?;
@@ -121,10 +130,13 @@ fn apply(snapshot: &mut Snapshot, event: Event) {
         Event::SeedingStarted { client } => {
             snapshot.seeding = true;
             snapshot.client = Some(client);
+            // A new session applies pending client / proxy changes.
+            snapshot.restart_required = false;
         }
         Event::SeedingStopped => {
             snapshot.seeding = false;
             snapshot.client = None;
+            snapshot.restart_required = false;
             snapshot.global_speed = roal_core::BytesPerSecond::ZERO;
             for torrent in &mut snapshot.torrents {
                 torrent.active = false;
@@ -198,7 +210,7 @@ fn summary_line(snapshot: &Snapshot) -> String {
         } else {
             "stopped"
         },
-        output::speed(snapshot.global_speed.get()),
+        speed_summary(snapshot),
         output::bytes(snapshot.total_uploaded),
         snapshot.torrents.len(),
     )
@@ -237,10 +249,14 @@ pub(crate) fn render(
         paint("stopped", style::WARN.bold())
     };
     let client = match &snapshot.client {
-        Some(client) => format!("{} ({})", escape(&client.file), escape(&client.user_agent)),
+        Some(client) => format!(
+            "{} ({})",
+            Escaped(&client.file),
+            Escaped(&client.user_agent)
+        ),
         None => format!(
             "{} {}",
-            escape(&config.client),
+            Escaped(&config.client),
             paint("(not running)", style::DIM)
         ),
     };
@@ -324,7 +340,7 @@ pub(crate) fn torrent_table(
             .map_or_else(|| "-".to_owned(), |at| output::relative(at, now));
         let hash = torrent.info_hash.to_string();
         table.push(vec![
-            Cell::new(escape(&torrent.name).into_owned()),
+            Cell::new(Escaped(&torrent.name).to_string()),
             Cell::new(output::bytes(torrent.size)),
             Cell::styled(state, state_style),
             Cell::new(if torrent.active {
@@ -384,6 +400,7 @@ mod tests {
     #[test]
     fn events_update_the_snapshot() {
         let mut s = snapshot();
+        s.restart_required = true;
         apply(
             &mut s,
             Event::SeedingStarted {
@@ -393,7 +410,7 @@ mod tests {
                 },
             },
         );
-        assert!(s.seeding);
+        assert!(s.seeding && !s.restart_required);
         let mut a = torrent("a", 1);
         a.active = true;
         apply(&mut s, Event::TorrentAdded { torrent: a });
@@ -426,8 +443,9 @@ mod tests {
             },
         );
         assert_eq!(s.torrents.len(), 1);
+        s.restart_required = true;
         apply(&mut s, Event::SeedingStopped);
-        assert!(!s.seeding && s.client.is_none());
+        assert!(!s.seeding && s.client.is_none() && !s.restart_required);
     }
 
     #[test]
@@ -443,6 +461,11 @@ mod tests {
         starved.active = true;
         s.torrents.extend([busy, starved]);
         assert_eq!(speed_summary(&s), "120 kB/s (global budget 150 kB/s)");
+        assert!(
+            summary_line(&s).contains(" seeding · 120 kB/s (global budget 150 kB/s) · "),
+            "{}",
+            summary_line(&s)
+        );
     }
 
     #[test]

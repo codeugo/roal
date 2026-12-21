@@ -43,8 +43,6 @@ describe('formatSpeed', () => {
     expect(formatSpeed(160_000)).toBe('160 kB/s');
     expect(formatSpeed(1_540_000)).toBe('1.54 MB/s');
     expect(formatSpeed(30_000)).toBe('30.0 kB/s');
-    expect(formatSpeed(30_000, 'en', true)).toBe('30 kB/s');
-    expect(formatSpeed(1_500_000, 'en', true)).toBe('1.5 MB/s');
   });
 
   it('localises', () => {
@@ -53,7 +51,6 @@ describe('formatSpeed', () => {
     expect(formatSpeed(51200, 'ru')).toBe('51,2 КБ/с');
     expect(formatSpeed(0, 'ru')).toBe('0 Б/с');
     expect(formatSpeed(51200, 'zh')).toBe('51.2 KB/s');
-    expect(formatSpeed(30_000, 'zh', true)).toBe('30 KB/s');
   });
 });
 

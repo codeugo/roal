@@ -123,7 +123,7 @@ impl MainWindow {
         let (s, lang) = (tr(), lang());
         let summary = &model.summary;
         let speed = if summary.seeding {
-            crate::i18n::Strings::upload_speed(&format::speed(summary.global_speed, lang))
+            format!("↑ {}", format::speed(summary.global_speed, lang))
         } else {
             s.not_seeding.to_owned()
         };

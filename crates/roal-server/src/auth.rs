@@ -62,11 +62,6 @@ impl Authenticator {
         }
     }
 
-    /// Does not count a failure.
-    pub(crate) fn is_valid(&self, presented: Option<&str>) -> bool {
-        presented.is_some_and(|token| self.token.matches(token.as_bytes()))
-    }
-
     pub(crate) fn verify(&self, client: IpAddr, presented: Option<&str>) -> Result<(), Rejection> {
         self.verify_at(client, presented, Instant::now())
     }
@@ -120,10 +115,11 @@ impl Authenticator {
         }
         entry.count += 1;
         if entry.count == MAX_FAILURES {
+            let remaining = WINDOW.saturating_sub(now.saturating_duration_since(entry.since));
             tracing::warn!(
                 client = %key,
                 "too many failed authentication attempts: further wrong tokens from this client are refused for {}s",
-                WINDOW.as_secs()
+                remaining.as_secs().max(1)
             );
         } else {
             tracing::debug!(client = %key, "authentication failed");
@@ -169,7 +165,7 @@ pub(crate) async fn require_token(
     request: Request,
     next: Next,
 ) -> Result<Response, ApiError> {
-    let verdict = state.auth().verify(client.ip(), bearer(request.headers()));
+    let verdict = state.auth.verify(client.ip(), bearer(request.headers()));
     if let Err(rejection) = verdict {
         rejection.delay().await;
         return Err(rejection.into());

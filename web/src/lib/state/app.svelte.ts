@@ -1,7 +1,6 @@
 import {
   ApiError,
   createTransport,
-  TOKEN_STORAGE_KEY,
   type AnnounceRecord,
   type Config,
   type ConnectionStatus,
@@ -10,6 +9,7 @@ import {
   type TransportKind,
 } from '../api';
 import { t, tn, type MessageKey } from '../i18n/index.svelte';
+import { load, save } from '../storage';
 import { initialState, reduce, type UiState } from './reducer';
 
 export type Phase = 'init' | 'auth' | 'app';
@@ -20,23 +20,7 @@ export interface Message {
 }
 
 const NOTICE_MS = 8000;
-
-function readToken(): string | null {
-  try {
-    return localStorage.getItem(TOKEN_STORAGE_KEY);
-  } catch {
-    return null;
-  }
-}
-
-function writeToken(token: string | null): void {
-  try {
-    if (token) localStorage.setItem(TOKEN_STORAGE_KEY, token);
-    else localStorage.removeItem(TOKEN_STORAGE_KEY);
-  } catch {
-    // Private mode: the token lives for this page only.
-  }
-}
+const TOKEN_KEY = 'roal.token';
 
 /** Also strips `#token=` from the address bar. */
 function takeTokenFromHash(): string | null {
@@ -78,8 +62,8 @@ class AppStore {
 
   async init(): Promise<void> {
     const fromHash = takeTokenFromHash();
-    if (fromHash) writeToken(fromHash);
-    this.#token = readToken();
+    if (fromHash) save(TOKEN_KEY, fromHash);
+    this.#token = fromHash ?? load(TOKEN_KEY);
 
     const transport = await createTransport(() => this.#token);
     this.#transport = transport;
@@ -89,11 +73,7 @@ class AppStore {
     // A `#token=` link opened in an already-loaded tab only changes the fragment.
     window.addEventListener('hashchange', () => {
       const token = takeTokenFromHash();
-      if (token && this.kind === 'http') {
-        void this.signIn(token).then((err) => {
-          if (err) this.authMessage = err;
-        });
-      }
+      if (token && this.kind === 'http') void this.signIn(token);
     });
 
     if (transport.kind === 'http' && !this.#token) {
@@ -137,15 +117,19 @@ class AppStore {
     this.messages = [...this.messages, { id: this.#nextMessage++, text }].slice(-20);
   }
 
-  dismiss(id?: number): void {
-    this.messages = id === undefined ? [] : this.messages.filter((m) => m.id !== id);
+  dismiss(): void {
+    this.messages = [];
   }
 
-  async signIn(token: string): Promise<{ key: MessageKey; detail?: string } | null> {
+  /** On failure, `authMessage` says why. */
+  async signIn(token: string): Promise<boolean> {
     const transport = this.#transport;
     const candidate = token.trim();
-    if (!transport) return null;
-    if (!candidate) return { key: 'auth.required' };
+    if (!transport) return false;
+    if (!candidate) {
+      this.authMessage = { key: 'auth.required' };
+      return false;
+    }
     const previous = this.#token;
     this.#token = candidate;
     try {
@@ -153,23 +137,24 @@ class AppStore {
     } catch (err) {
       this.#token = previous;
       const e = ApiError.from(err);
-      if (e.throttled) return { key: 'auth.throttled' };
-      if (e.unauthorized) return { key: 'auth.rejected' };
-      return { key: 'auth.unreachable', detail: e.message };
+      if (e.throttled) this.authMessage = { key: 'auth.throttled' };
+      else if (e.unauthorized) this.authMessage = { key: 'auth.rejected' };
+      else this.authMessage = { key: 'auth.unreachable', detail: e.message };
+      return false;
     }
-    writeToken(candidate);
+    save(TOKEN_KEY, candidate);
     this.authMessage = null;
     this.ui = initialState();
     this.phase = 'app';
     this.#connect();
-    return null;
+    return true;
   }
 
   signOut(reason?: MessageKey): void {
     this.#unsubscribe?.();
     this.#unsubscribe = null;
     this.#token = null;
-    writeToken(null);
+    save(TOKEN_KEY, null);
     this.ui = initialState();
     this.messages = [];
     this.notice = null;
@@ -204,12 +189,11 @@ class AppStore {
   }
 
   /** Throws `ApiError` so the settings form can show server errors inline. */
-  async saveConfig(config: Config): Promise<Config> {
+  async saveConfig(config: Config): Promise<void> {
     if (!this.#transport) throw new ApiError('network', 'Not connected');
     try {
       const applied = await this.#transport.updateConfig(config);
       this.ui = { ...this.ui, config: applied };
-      return applied;
     } catch (err) {
       throw this.#fail(err);
     }
@@ -241,24 +225,22 @@ class AppStore {
     if (added > 0) this.flash(tn('add.done', added));
   }
 
-  /** Returns the info hashes actually removed. */
-  async remove(torrents: { infoHash: string; name: string }[]): Promise<string[]> {
+  async remove(torrents: { infoHash: string; name: string }[]): Promise<void> {
     const transport = this.#transport;
-    if (!transport) return [];
-    const removed: string[] = [];
+    if (!transport) return;
+    let removed = 0;
     for (const { infoHash, name } of torrents) {
       try {
         await transport.removeTorrent(infoHash);
         this.#onMessage({ type: 'torrentRemoved', infoHash, name, reason: 'deleted' });
-        removed.push(infoHash);
+        removed++;
       } catch (err) {
         const e = this.#fail(err);
         if (e.unauthorized) break;
         this.error(t('remove.failed', { name, message: e.message }));
       }
     }
-    if (removed.length > 0) this.flash(tn('remove.done', removed.length));
-    return removed;
+    if (removed > 0) this.flash(tn('remove.done', removed));
   }
 
   async setPaused(torrents: { infoHash: string; name: string }[], paused: boolean): Promise<void> {

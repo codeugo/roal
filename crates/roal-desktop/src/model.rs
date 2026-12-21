@@ -130,12 +130,7 @@ impl Row {
             .last_announce
             .as_ref()
             .filter(|announce| !announce.ok)
-            .map(|announce| {
-                announce
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "announce failed".to_owned())
-            });
+            .and_then(|announce| announce.error.clone());
         Self {
             info_hash: torrent.info_hash,
             sort_name: torrent.name.to_lowercase(),
@@ -275,12 +270,7 @@ impl TorrentList {
             return Change::None;
         }
         self.sort = sort;
-        if self.is_sorted() {
-            Change::None
-        } else {
-            self.sort_rows();
-            Change::Layout
-        }
+        self.after_values_changed(Change::None)
     }
 
     pub(crate) fn upsert(&mut self, torrent: &Torrent) -> Change {
@@ -364,27 +354,38 @@ impl TorrentList {
     }
 }
 
-/// A total order, so that equal values never swap places between refreshes.
+/// A total order, so that equal values never swap places between refreshes. As in the web UI,
+/// whatever the direction, a status lists its fastest torrents first and unknown peers come last.
 fn compare(a: &Row, b: &Row, sort: Sort, seeding: bool) -> Ordering {
+    let directed = |ordering: Ordering| {
+        if sort.descending {
+            ordering.reverse()
+        } else {
+            ordering
+        }
+    };
+    let unknown_last = |a: Option<u32>, b: Option<u32>| {
+        a.is_none()
+            .cmp(&b.is_none())
+            .then_with(|| directed(a.cmp(&b)))
+    };
     let primary = match sort.column {
         Column::Name => Ordering::Equal,
-        Column::Status => a
-            .status(seeding)
-            .rank()
-            .cmp(&b.status(seeding).rank())
-            .then_with(|| a.error.cmp(&b.error)),
-        Column::Speed => a.speed.cmp(&b.speed),
-        Column::Uploaded => a.uploaded.cmp(&b.uploaded),
-        Column::Peers => a.seeders.cmp(&b.seeders).then(a.leechers.cmp(&b.leechers)),
+        Column::Status => directed(a.status(seeding).rank().cmp(&b.status(seeding).rank()))
+            .then(b.speed.cmp(&a.speed)),
+        Column::Speed => directed(a.speed.cmp(&b.speed)),
+        Column::Uploaded => directed(a.uploaded.cmp(&b.uploaded)),
+        Column::Peers => {
+            unknown_last(a.seeders, b.seeders).then_with(|| unknown_last(a.leechers, b.leechers))
+        }
     };
-    let ordering = primary
-        .then_with(|| a.sort_name.cmp(&b.sort_name))
-        .then_with(|| a.info_hash.as_bytes().cmp(b.info_hash.as_bytes()));
-    if sort.descending {
-        ordering.reverse()
-    } else {
-        ordering
-    }
+    primary.then_with(|| {
+        directed(
+            a.sort_name
+                .cmp(&b.sort_name)
+                .then_with(|| a.info_hash.as_bytes().cmp(b.info_hash.as_bytes())),
+        )
+    })
 }
 
 /// Everything the window shows besides the list.
@@ -551,6 +552,11 @@ mod tests {
             .collect()
     }
 
+    fn sorted(list: &mut TorrentList, column: Column, descending: bool) -> Vec<&str> {
+        list.set_sort(Sort { column, descending });
+        names(list)
+    }
+
     fn snapshot(torrents: Vec<Torrent>, seeding: bool) -> Snapshot {
         Snapshot {
             version: "0.1.0".into(),
@@ -680,28 +686,19 @@ mod tests {
     #[test]
     fn sorting_by_status_and_peers() {
         let mut list = TorrentList::new(Sort::default());
-        let mut many = active(1, "z", 0);
+        let mut many = active(1, "z", 20);
         many.seeders = Some(50);
-        let mut few = active(2, "y", 0);
+        let mut few = active(2, "y", 10);
         few.seeders = Some(5);
         list.reset(&[torrent(3, "a"), many, few], true);
-        assert_eq!(
-            list.set_sort(Sort {
-                column: Column::Status,
-                descending: false
-            }),
-            Change::Layout
-        );
-        assert_eq!(names(&list), ["y", "z", "a"]);
-        list.set_sort(Sort {
-            column: Column::Peers,
-            descending: true,
-        });
-        assert_eq!(names(&list), ["z", "y", "a"]);
+        assert_eq!(sorted(&mut list, Column::Status, false), ["z", "y", "a"]);
+        assert_eq!(sorted(&mut list, Column::Status, true), ["a", "z", "y"]);
+        assert_eq!(sorted(&mut list, Column::Peers, true), ["z", "y", "a"]);
+        assert_eq!(sorted(&mut list, Column::Peers, false), ["y", "z", "a"]);
         assert_eq!(
             list.set_sort(Sort {
                 column: Column::Peers,
-                descending: true
+                descending: false
             }),
             Change::None
         );

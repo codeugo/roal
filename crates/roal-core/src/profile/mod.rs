@@ -311,7 +311,7 @@ fn is_query_safe(byte: u8) -> bool {
 
 fn latin1_bytes(text: &str, field: &str) -> Result<Vec<u8>, ProfileError> {
     text.chars()
-        .map(|c| u8::try_from(u32::from(c)))
+        .map(pattern::latin1)
         .collect::<Result<_, _>>()
         .map_err(|_| {
             ProfileError::Invalid(format!("{field} contains characters outside ISO-8859-1"))

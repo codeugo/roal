@@ -122,7 +122,7 @@ pub(crate) struct ServeArgs {
     #[arg(long)]
     pub(crate) paused: bool,
 
-    /// Address to listen on [default: 127.0.0.1:8080 with the UI, 127.0.0.1:<random> otherwise]
+    /// Address to listen on [default: 127.0.0.1:8080 with the UI, 127.0.0.1 on a random port otherwise]
     #[arg(long, value_name = "ADDR[:PORT]", value_parser = parse_bind)]
     pub(crate) bind: Option<SocketAddr>,
 
@@ -170,7 +170,7 @@ pub(crate) struct RunArgs {
     pub(crate) web: bool,
 
     /// Do not start the control endpoint (the instance then cannot be managed)
-    #[arg(long, conflicts_with_all = ["web", "bind", "allow_iframe", "allowed_hosts"])]
+    #[arg(long, conflicts_with_all = ["web", "paused", "bind", "allow_iframe", "allowed_hosts"])]
     pub(crate) no_control: bool,
 
     #[command(flatten)]
@@ -358,7 +358,7 @@ pub(crate) enum ClientsCommand {
         /// Profiles to export [default: all bundled profiles]
         #[arg(value_name = "NAME")]
         names: Vec<String>,
-        /// Target directory [default: <data-dir>/clients]
+        /// Target directory [default: the data directory's clients folder]
         #[arg(long, value_name = "DIR")]
         dir: Option<PathBuf>,
         /// Overwrite existing files
@@ -432,6 +432,7 @@ mod tests {
         assert_eq!(serve.peer_port, Some(51413));
         assert!(Cli::try_parse_from(["roal", "serve", "--peer-port", "0"]).is_err());
         assert!(Cli::try_parse_from(["roal", "serve", "--allowed-host", "a b"]).is_err());
+        assert!(Cli::try_parse_from(["roal", "run", "--no-control", "--paused"]).is_err());
         assert!(
             Cli::try_parse_from(["roal", "status", "--token", "x", "--token-file", "f"]).is_err()
         );

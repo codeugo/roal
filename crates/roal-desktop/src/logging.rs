@@ -57,7 +57,7 @@ pub(crate) fn init(log_dir: Option<&Path>) {
 }
 
 fn open_log_file(dir: &Path) -> io::Result<RollingFileAppender> {
-    std::fs::create_dir_all(dir)?;
+    roal_core::create_private_dir_all(dir)?;
     RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
         .filename_prefix("roal")

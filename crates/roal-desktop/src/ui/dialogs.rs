@@ -67,8 +67,7 @@ pub(crate) fn about(parent: &Frame, data_dir: &str) {
         return;
     }
 
-    let title = s.menu_about.replace('&', "");
-    let dialog = Dialog::builder(parent, &title).build();
+    let dialog = Dialog::builder(parent, s.about_title).build();
     let gap = dialog.from_dip_int(8);
     let margin = dialog.from_dip_int(16);
     let body = BoxSizer::builder(Orientation::Horizontal).build();

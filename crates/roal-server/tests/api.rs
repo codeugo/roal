@@ -305,9 +305,17 @@ async fn rest_api_contract() {
     assert_eq!(batch.status, StatusCode::CREATED);
     assert_eq!(batch.json().as_array().unwrap().len(), 2);
 
-    let duplicate = upload(addr, &[("again.torrent", &first)]).await;
+    let duplicate = upload(addr, &[("again\u{202e}.torrent", &first)]).await;
     assert_eq!(duplicate.status, StatusCode::CONFLICT);
     assert_eq!(duplicate.error_code(), "conflict");
+    let message = duplicate.json()["error"]["message"].clone();
+    assert!(
+        message
+            .as_str()
+            .unwrap()
+            .starts_with(r"again\u{202e}.torrent: "),
+        "{message}"
+    );
 
     let garbage = upload(addr, &[("bad.torrent", b"not bencode")]).await;
     assert_eq!(garbage.status, StatusCode::BAD_REQUEST);
@@ -321,8 +329,16 @@ async fn rest_api_contract() {
     )
     .await;
     assert_eq!(mixed.error_code(), "invalid_torrent");
-    let not_multipart = put_json(addr, "/api/v1/torrents", &json!({})).await;
-    assert_eq!(not_multipart.status, StatusCode::METHOD_NOT_ALLOWED);
+    let not_multipart = send(
+        addr,
+        request(Method::POST, "/api/v1/torrents", Some(TOKEN))
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Full::new(Bytes::from("{}")))
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(not_multipart.status, StatusCode::BAD_REQUEST);
+    assert_eq!(not_multipart.error_code(), "invalid_torrent");
 
     let listed = get(addr, "/api/v1/torrents", Some(TOKEN)).await.json();
     let names: Vec<&str> = listed
@@ -498,6 +514,10 @@ async fn upload_size_limit() {
     let reply = put_json(h.addr(), "/api/v1/config", &huge_config).await;
     assert_eq!(reply.status, StatusCode::PAYLOAD_TOO_LARGE);
     assert_eq!(reply.error_code(), "payload_too_large");
+    assert_eq!(
+        reply.json()["error"]["message"],
+        "the request body exceeds the limit of 65536 bytes"
+    );
     h.stop().await;
 }
 
@@ -729,7 +749,7 @@ async fn any_host_is_served_when_bound_elsewhere_without_a_list() {
     let engine = EngineHandle::spawn(DataDir::new(dir.path()), options)
         .await
         .unwrap();
-    // Not a loopback address, yet only reachable from this machine.
+    // Not a loopback address: no host restriction applies.
     let config = ServerConfig::new(
         "0.0.0.0:0".parse().unwrap(),
         SecretToken::new(TOKEN).unwrap(),
@@ -778,22 +798,17 @@ async fn batches_are_validated_as_a_whole() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn method_errors_reveal_routes_only_to_authenticated_clients() {
+async fn method_errors_come_after_authentication() {
     let h = Harness::start(|_| {}).await;
-    let anonymous = |method: Method, path: &'static str| {
-        send(
-            h.addr(),
-            request(method, path, None).body(Full::default()).unwrap(),
-        )
-    };
-    assert_eq!(
-        anonymous(Method::PATCH, "/api/v1/config").await.status,
-        StatusCode::UNAUTHORIZED
-    );
+    let anonymous = send(
+        h.addr(),
+        request(Method::PATCH, "/api/v1/config", None)
+            .body(Full::default())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(anonymous.status, StatusCode::UNAUTHORIZED);
     for path in ["/api/v1/events", "/api/v1/health"] {
-        let reply = anonymous(Method::POST, path).await;
-        assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
-        assert!(reply.headers.get(header::ALLOW).is_none(), "{path}");
         let reply = call(h.addr(), Method::POST, path).await;
         assert_eq!(reply.status, StatusCode::METHOD_NOT_ALLOWED, "{path}");
         assert!(reply.headers.contains_key(header::ALLOW), "{path}");
@@ -959,7 +974,7 @@ async fn event_stream_requires_auth_within_five_seconds() {
     let h = Harness::start(|_| {}).await;
     let mut socket = open_socket(h.addr(), "/api/v1/events", None).await.unwrap();
     let started = std::time::Instant::now();
-    assert_eq!(close_code(&mut socket).await, CloseCode::from(4401));
+    assert_eq!(close_code(&mut socket).await, CloseCode::Again);
     let waited = started.elapsed();
     assert!(waited >= Duration::from_millis(4500), "{waited:?}");
     h.stop().await;

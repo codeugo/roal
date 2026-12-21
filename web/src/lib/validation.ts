@@ -25,7 +25,7 @@ export type ValidationKey =
 
 export type ConfigErrors = Partial<Record<keyof ConfigForm, ValidationKey>>;
 
-export const PROXY_SCHEMES = ['http:', 'https:', 'socks5:'] as const;
+export const PROXY_SCHEMES = ['http:', 'https:', 'socks5:', 'socks5h:'] as const;
 
 export function toForm(config: Config): ConfigForm {
   const unlimited = config.uploadRatioTarget < 0;
@@ -74,28 +74,22 @@ export function validateConfig(
 ): { errors: ConfigErrors; config: Config | null } {
   const errors: ConfigErrors = {};
 
-  const rate = (key: 'minUploadRate' | 'maxUploadRate'): number | null => {
-    if (!form[key].trim()) {
-      errors[key] = 'v.required';
-      return null;
-    }
+  const integer = (
+    key: 'minUploadRate' | 'maxUploadRate' | 'simultaneousSeed',
+    least: number,
+    tooLow: ValidationKey,
+  ): number | null => {
     const n = parseInteger(form[key]);
-    if (n === null) errors[key] = 'v.integer';
-    else if (n < 0) errors[key] = 'v.nonNegative';
+    if (!form[key].trim()) errors[key] = 'v.required';
+    else if (n === null) errors[key] = 'v.integer';
+    else if (n < least) errors[key] = tooLow;
     else return n;
     return null;
   };
-  const min = rate('minUploadRate');
-  const max = rate('maxUploadRate');
+  const min = integer('minUploadRate', 0, 'v.nonNegative');
+  const max = integer('maxUploadRate', 0, 'v.nonNegative');
   if (min !== null && max !== null && max < min) errors.maxUploadRate = 'v.minAboveMax';
-
-  let seeds: number | null = null;
-  if (!form.simultaneousSeed.trim()) errors.simultaneousSeed = 'v.required';
-  else {
-    seeds = parseInteger(form.simultaneousSeed);
-    if (seeds === null) errors.simultaneousSeed = 'v.integer';
-    else if (seeds < 1) errors.simultaneousSeed = 'v.seedAtLeastOne';
-  }
+  const seeds = integer('simultaneousSeed', 1, 'v.seedAtLeastOne');
 
   if (!form.client.trim()) errors.client = 'v.clientRequired';
   else if (availableClients.length > 0 && !availableClients.includes(form.client))
@@ -103,10 +97,9 @@ export function validateConfig(
 
   let ratio = -1;
   if (!form.ratioUnlimited) {
-    const r = form.uploadRatioTarget.trim() ? parseDecimal(form.uploadRatioTarget) : null;
+    const r = parseDecimal(form.uploadRatioTarget);
     if (!form.uploadRatioTarget.trim()) errors.uploadRatioTarget = 'v.required';
-    else if (r === null) errors.uploadRatioTarget = 'v.ratioNonNegative';
-    else if (r < 0) errors.uploadRatioTarget = 'v.ratioNonNegative';
+    else if (r === null || r < 0) errors.uploadRatioTarget = 'v.ratioNonNegative';
     else ratio = r;
   }
 
@@ -138,6 +131,6 @@ export function sameConfig(a: Config, b: Config): boolean {
     a.client === b.client &&
     a.keepTorrentWithZeroLeechers === b.keepTorrentWithZeroLeechers &&
     a.uploadRatioTarget === b.uploadRatioTarget &&
-    (a.proxy ?? null) === (b.proxy ?? null)
+    a.proxy === b.proxy
   );
 }

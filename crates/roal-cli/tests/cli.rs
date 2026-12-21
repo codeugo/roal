@@ -27,17 +27,21 @@ fn torrent(name: &str, size: u64) -> Vec<u8> {
     out
 }
 
+/// Read by `roal`: a developer's own settings must not leak into the tests.
+const ENV_VARS: [&str; 8] = [
+    "ROAL_DATA_DIR",
+    "ROAL_TOKEN",
+    "ROAL_URL",
+    "ROAL_LOG",
+    "ROAL_LOG_FORMAT",
+    "ROAL_TOKEN_FILE",
+    "ROAL_ALLOWED_HOSTS",
+    "ROAL_PEER_PORT",
+];
+
 fn roal(dir: &Path, args: &[&str]) -> Command {
     let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("roal"));
-    for var in [
-        "ROAL_DATA_DIR",
-        "ROAL_TOKEN",
-        "ROAL_URL",
-        "ROAL_LOG",
-        "ROAL_TOKEN_FILE",
-        "ROAL_ALLOWED_HOSTS",
-        "ROAL_PEER_PORT",
-    ] {
+    for var in ENV_VARS {
         cmd.env_remove(var);
     }
     cmd.arg("--data-dir")
@@ -104,6 +108,7 @@ fn config_get_set_and_validation() {
     let (code, stderr) = failure(&mut roal(data, &["config", "show"]));
     assert_eq!(code, 2);
     assert!(stderr.contains("roal init"), "{stderr}");
+    assert!(!data.join("instance.lock").exists(), "nothing created");
 
     stdout(&mut roal(data, &["init"]));
     let set = stdout(&mut roal(
@@ -111,6 +116,7 @@ fn config_get_set_and_validation() {
         &[
             "config",
             "set",
+            "min-upload-rate=100",
             "max-upload-rate=500",
             "simultaneous_seed=3",
             "proxy=socks5://127.0.0.1:9050",
@@ -152,7 +158,7 @@ fn config_get_set_and_validation() {
     assert_eq!(code, 2);
     assert_eq!(
         json(&mut roal(data, &["config", "show", "--json"]))["minUploadRate"],
-        30
+        100
     );
 
     stdout(&mut roal(
@@ -251,6 +257,43 @@ fn torrents_offline() {
 }
 
 #[test]
+fn a_closed_output_pipe_leaves_no_torrent_out() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("data");
+    let paths = ["one", "two"].map(|name| {
+        let path = dir.path().join(format!("{name}.torrent"));
+        std::fs::write(&path, torrent(name, 1000)).unwrap();
+        path
+    });
+    let unread = |args: &[&str]| {
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let mut cmd = std::process::Command::new(assert_cmd::cargo::cargo_bin!("roal"));
+        for var in ENV_VARS {
+            cmd.env_remove(var);
+        }
+        let status = cmd
+            .arg("--data-dir")
+            .arg(&data)
+            .args(args)
+            .stdout(writer)
+            .status()
+            .unwrap();
+        assert!(status.success(), "{args:?}");
+    };
+    let count = || {
+        let list = json(&mut roal(&data, &["torrents", "list", "--json"]));
+        list.as_array().unwrap().len()
+    };
+
+    let [one, two] = paths.each_ref().map(|path| path.to_str().unwrap());
+    unread(&["torrents", "add", one, two]);
+    assert_eq!(count(), 2);
+    unread(&["torrents", "remove", "one", "two"]);
+    assert_eq!(count(), 0);
+}
+
+#[test]
 fn clients_list_show_export() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path();
@@ -313,6 +356,21 @@ fn management_commands_need_an_instance() {
         &["status", "--url", "http://127.0.0.1:9/", "--token", "x"],
     ));
     assert_eq!(code, 3, "unreachable remote");
+    let file = dir.path().join("in.torrent");
+    std::fs::write(&file, torrent("in", 1000)).unwrap();
+    let (code, _) = failure(&mut roal(
+        dir.path(),
+        &[
+            "torrents",
+            "add",
+            file.to_str().unwrap(),
+            "--url",
+            "http://127.0.0.1:9/",
+            "--token",
+            "x",
+        ],
+    ));
+    assert_eq!(code, 3, "add to an unreachable remote");
 }
 
 #[test]
@@ -346,7 +404,7 @@ fn desktop_owned_data_directory() {
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("picks the change up by itself"));
     assert!(data.join("torrents").join("in.torrent").is_file());
-    let output = roal(data, &["config", "set", "max-upload-rate=300"])
+    let output = roal(data, &["config", "set", "max-upload-rate=20000"])
         .output()
         .unwrap();
     assert!(output.status.success());
@@ -360,6 +418,23 @@ fn desktop_owned_data_directory() {
     }
     assert!(!data.join("state.json").exists());
     drop(lock);
+}
+
+#[test]
+fn run_without_control_exits_when_seeding_cannot_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    stdout(&mut roal(data, &["init"]));
+    let config = std::fs::read_to_string(data.join("config.json")).unwrap();
+    std::fs::write(
+        data.join("config.json"),
+        config.replace("\"client\": \"", "\"client\": \"missing-"),
+    )
+    .unwrap();
+    let (code, stderr) =
+        failure(roal(data, &["run", "--no-control"]).timeout(Duration::from_secs(30)));
+    assert_eq!(code, 2);
+    assert!(stderr.contains("cannot start seeding"), "{stderr}");
 }
 
 #[test]
@@ -433,15 +508,7 @@ impl Instance {
     fn start(data: &Path, extra: &[&str]) -> Self {
         let log = std::fs::File::create(data.with_extension("log")).unwrap();
         let mut cmd = std::process::Command::new(assert_cmd::cargo::cargo_bin!("roal"));
-        for var in [
-            "ROAL_DATA_DIR",
-            "ROAL_TOKEN",
-            "ROAL_URL",
-            "ROAL_LOG",
-            "ROAL_TOKEN_FILE",
-            "ROAL_ALLOWED_HOSTS",
-            "ROAL_PEER_PORT",
-        ] {
+        for var in ENV_VARS {
             cmd.env_remove(var);
         }
         let child = cmd
@@ -664,6 +731,12 @@ fn live_instance_is_managed_through_its_control_endpoint() {
     ));
     assert_eq!(code, 1);
     assert!(stderr.contains("token"), "{stderr}");
+    let (code, stderr) = failure(&mut roal(
+        dir.path(),
+        &["status", "--watch", "--url", url, "--token", "wrong"],
+    ));
+    assert_eq!(code, 1);
+    assert!(stderr.contains("check the token"), "{stderr}");
 
     let graceful = instance.stop(&data);
     if graceful {

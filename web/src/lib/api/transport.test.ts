@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { backoffDelay, HttpTransport, THROTTLED_RETRY_MS } from './http';
+import { backoffDelay, HttpTransport } from './http';
 import { addEach, ApiError } from './transport';
 import type { ConnectionStatus } from './transport';
 import type { Torrent } from './types';
@@ -32,39 +32,18 @@ function stubBrowser() {
 
 afterEach(() => {
   vi.unstubAllGlobals();
-  vi.useRealTimers();
 });
 
 describe('event stream', () => {
-  it('signs out on 4401', () => {
+  it.each([4401, 4429])('signs out on %i', (code) => {
     stubBrowser();
     const statuses: ConnectionStatus[] = [];
     new HttpTransport(() => 't').subscribe(
       () => {},
       (s) => statuses.push(s),
     );
-    FakeSocket.opened[0]!.onclose!({ code: 4401 });
+    FakeSocket.opened[0]!.onclose!({ code });
     expect(statuses.at(-1)).toEqual({ state: 'unauthorized' });
-  });
-
-  it('treats 4429 as "retry later", never as a sign-out', () => {
-    vi.useFakeTimers();
-    stubBrowser();
-    const statuses: ConnectionStatus[] = [];
-    const unsubscribe = new HttpTransport(() => 't').subscribe(
-      () => {},
-      (s) => statuses.push(s),
-    );
-    FakeSocket.opened[0]!.onclose!({ code: 4429 });
-    const last = statuses.at(-1)!;
-    expect(last.state).toBe('reconnecting');
-    expect(last.retryAt! - Date.now()).toBeGreaterThanOrEqual(THROTTLED_RETRY_MS);
-    expect(statuses.some((s) => s.state === 'unauthorized')).toBe(false);
-    vi.advanceTimersByTime(THROTTLED_RETRY_MS - 1);
-    expect(FakeSocket.opened).toHaveLength(1);
-    vi.advanceTimersByTime(1);
-    expect(FakeSocket.opened).toHaveLength(2);
-    unsubscribe();
   });
 });
 
@@ -91,14 +70,13 @@ describe('backoffDelay', () => {
 });
 
 describe('ApiError.from', () => {
-  it('normalises the shapes the transports reject with', () => {
-    expect(ApiError.from({ code: 'invalid_config', message: 'bad' })).toMatchObject({
-      code: 'invalid_config',
-      message: 'bad',
+  it('keeps an ApiError and wraps any other error', () => {
+    const conflict = new ApiError('conflict', 'dup', 409);
+    expect(ApiError.from(conflict)).toBe(conflict);
+    expect(ApiError.from(new TypeError('Failed to fetch'))).toMatchObject({
+      code: 'network',
+      message: 'Failed to fetch',
     });
-    expect(ApiError.from(new TypeError('Failed to fetch')).code).toBe('network');
-    expect(ApiError.from('boom').message).toBe('boom');
-    expect(new ApiError('internal', 'x', 401).unauthorized).toBe(true);
   });
 });
 
@@ -106,7 +84,7 @@ describe('addEach', () => {
   it('collects per-file outcomes in order', async () => {
     const files = [new File(['d'], 'a.torrent'), new File(['x'], 'b.torrent')];
     const results = await addEach(files, async (f) => {
-      if (f.name === 'b.torrent') throw { code: 'invalid_torrent', message: 'nope' };
+      if (f.name === 'b.torrent') throw new ApiError('invalid_torrent', 'nope', 400);
       return { name: 'a' } as Torrent;
     });
     expect(results[0]).toMatchObject({ name: 'a.torrent', ok: true });

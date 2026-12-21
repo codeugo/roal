@@ -58,7 +58,6 @@ impl AllowedHost {
     pub fn new(text: &str) -> Result<Self, InvalidAllowedHost> {
         let invalid = || InvalidAllowedHost(text.to_owned());
         let (name, port) = split_authority(text.trim()).ok_or_else(invalid)?;
-        let name = name.strip_suffix('.').unwrap_or(name).to_ascii_lowercase();
         let valid_name = name.parse::<std::net::IpAddr>().is_ok()
             || (!name.is_empty()
                 && name.len() <= 253
@@ -106,7 +105,8 @@ impl fmt::Display for AllowedHost {
     }
 }
 
-pub(crate) fn split_authority(authority: &str) -> Option<(&str, Option<u16>)> {
+/// The host comes lowercase, without a trailing dot.
+pub(crate) fn split_authority(authority: &str) -> Option<(String, Option<u16>)> {
     let (host, port) = if let Some(rest) = authority.strip_prefix('[') {
         let (host, rest) = rest.split_once(']')?;
         match rest {
@@ -131,7 +131,8 @@ pub(crate) fn split_authority(authority: &str) -> Option<(&str, Option<u16>)> {
         }
         Some(_) => return None,
     };
-    Some((host, port))
+    let host = host.strip_suffix('.').unwrap_or(host);
+    Some((host.to_ascii_lowercase(), port))
 }
 
 /// The API secret, redacted in `Debug`.
@@ -288,9 +289,12 @@ mod tests {
         ] {
             assert!(AllowedHost::new(bad).is_err(), "{bad}");
         }
-        assert_eq!(split_authority("::1"), Some(("::1", None)));
-        assert_eq!(split_authority("[::1]:8080"), Some(("::1", Some(8080))));
-        assert_eq!(split_authority("h:1"), Some(("h", Some(1))));
+        assert_eq!(split_authority("::1"), Some(("::1".to_owned(), None)));
+        assert_eq!(
+            split_authority("[::1]:8080"),
+            Some(("::1".to_owned(), Some(8080)))
+        );
+        assert_eq!(split_authority("H.:1"), Some(("h".to_owned(), Some(1))));
         assert_eq!(split_authority("h:"), None);
     }
 }

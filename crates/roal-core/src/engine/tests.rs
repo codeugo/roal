@@ -2,7 +2,7 @@ use std::net::Ipv6Addr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU16, Ordering};
 
-use tokio::sync::broadcast::error::TryRecvError;
+use tokio::sync::broadcast::error::{RecvError, TryRecvError};
 
 use super::*;
 use crate::metainfo::testing::torrent_bytes;
@@ -70,8 +70,8 @@ fn ok(
     Some(Ok(AnnounceResponse {
         interval,
         min_interval: None,
-        complete,
-        incomplete,
+        complete: Some(complete),
+        incomplete: Some(incomplete),
         warning: None,
     }))
 }
@@ -279,7 +279,7 @@ async fn seeding_lifecycle_with_wall_clock_accounting() {
     let active: Vec<&Torrent> = snapshot.torrents.iter().filter(|t| t.active).collect();
     assert_eq!(active.len(), 2);
     let global = snapshot.global_speed.get();
-    assert!((30_000..160_000).contains(&global));
+    assert!((1_000_000..3_000_000).contains(&global));
     for t in &active {
         assert_eq!(
             (t.seeders, t.leechers, t.interval),
@@ -401,6 +401,22 @@ async fn ratio_target_archives_and_replaces() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn ratio_target_is_checked_after_a_started_too() {
+    let mut h = Harness::new(
+        &[("done", 1_000_000, TRACKER)],
+        |c| c.upload_ratio_target = 0.0,
+        Box::new(|_| ok(10, 5, 1800)),
+    )
+    .await;
+    h.handle.start().await.unwrap();
+    settle().await;
+    assert_eq!(
+        removed(&h.drain()),
+        [(h.hashes[0], RemovalReason::RatioReached)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn swarm_without_leechers_is_dropped_unless_kept() {
     let mut h = Harness::new(
         &[("lonely", 1000, TRACKER)],
@@ -440,6 +456,38 @@ async fn swarm_without_leechers_is_dropped_unless_kept() {
     assert_eq!(
         removed(&kept.drain()),
         [(kept.hashes[0], RemovalReason::NoLeechers)]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn swarm_of_unknown_size_is_kept() {
+    let mut h = Harness::new(
+        &[("quiet", 1000, TRACKER)],
+        |c| c.keep_torrent_with_zero_leechers = false,
+        Box::new(|_| {
+            Some(Ok(AnnounceResponse {
+                interval: 1800,
+                min_interval: None,
+                complete: None,
+                incomplete: None,
+                warning: None,
+            }))
+        }),
+    )
+    .await;
+    h.handle.start().await.unwrap();
+    settle().await;
+    assert_eq!(removed(&h.drain()), Vec::new());
+    let torrent = h.torrent(h.hashes[0]).await.unwrap();
+    assert_eq!((torrent.seeders, torrent.leechers), (None, None));
+    let log = h.handle.announce_log(h.hashes[0]).await.unwrap();
+    assert_eq!(
+        log[0].outcome,
+        AnnounceOutcome::Success {
+            interval: 1800,
+            seeders: None,
+            leechers: None,
+        }
     );
 }
 
@@ -840,8 +888,8 @@ async fn announce_log_records_each_exchange_without_secrets() {
         started.outcome,
         AnnounceOutcome::Success {
             interval: 1800,
-            seeders: 11,
-            leechers: 4,
+            seeders: Some(11),
+            leechers: Some(4),
         }
     );
     assert_eq!(
@@ -1082,6 +1130,17 @@ async fn shutdown_waits_for_the_stopped_of_a_torrent_paused_just_before() {
     h.handle.pause_torrent(hash).await.unwrap();
     h.handle.clone().shutdown().await.unwrap();
     assert_eq!(h.tracker.landed(hash), [Started, Stopped]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn subscribers_see_the_end_of_the_engine() {
+    let mut h = Harness::new(&[], |_| {}, Box::new(|_| ok(3, 3, 1800))).await;
+    h.handle.clone().shutdown().await.unwrap();
+    assert!(matches!(h.events.recv().await, Err(RecvError::Closed)));
+    assert!(matches!(
+        h.handle.subscribe().recv().await,
+        Err(RecvError::Closed)
+    ));
 }
 
 /// `2001:4860::<lookup number>`.

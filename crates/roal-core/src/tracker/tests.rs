@@ -176,8 +176,8 @@ async fn qbittorrent_wire_format() {
         AnnounceResponse {
             interval: 1800,
             min_interval: None,
-            complete: 5,
-            incomplete: 7,
+            complete: Some(5),
+            incomplete: Some(7),
             warning: None
         }
     );
@@ -441,7 +441,7 @@ async fn udp_announce_with_retransmission_and_connection_reuse() {
     let response = client.announce(req.clone()).await.unwrap();
     assert_eq!(
         (response.interval, response.incomplete, response.complete),
-        (1800, 4, 11)
+        (1800, Some(4), Some(11))
     );
     let second = client
         .announce(AnnounceRequest {
@@ -490,24 +490,43 @@ async fn udp_timeout_after_max_attempts() {
         AnnounceEvent::Started,
         0,
     );
+    let client = TrackerClient::new(s).unwrap();
+    // Never connected: the announce was not sent.
     assert_eq!(
-        TrackerClient::new(s).unwrap().announce(req).await,
-        Err(TrackerError::Timeout)
+        client.announce(req.clone()).await,
+        Err(TrackerError::Connect("timed out".into()))
     );
-    drop(socket);
+
+    let server = tokio::spawn(async move {
+        let mut buf = [0_u8; 2048];
+        loop {
+            // Windows reports replies to the first part's closed socket as errors.
+            let Ok((_, from)) = socket.recv_from(&mut buf).await else {
+                continue;
+            };
+            if buf[8..12] == [0, 0, 0, 0] {
+                let mut reply = vec![0, 0, 0, 0];
+                reply.extend_from_slice(&buf[12..16]);
+                reply.extend_from_slice(&0xDEAD_BEEF_u64.to_be_bytes());
+                socket.send_to(&reply, from).await.unwrap();
+            }
+        }
+    });
+    assert_eq!(client.announce(req).await, Err(TrackerError::Timeout));
+    server.abort();
 }
 
 #[tokio::test]
 async fn udp_replies_larger_than_2048_bytes_are_received() {
     let (port, sources) = udp_tracker(200).await;
     let response = client(None).announce(udp_request(port)).await.unwrap();
-    assert_eq!((response.interval, response.complete), (1800, 11));
+    assert_eq!((response.interval, response.complete), (1800, Some(11)));
     let endpoint = endpoint().await;
     let response = client_with(&endpoint)
         .announce(udp_request(port))
         .await
         .unwrap();
-    assert_eq!((response.interval, response.complete), (1800, 11));
+    assert_eq!((response.interval, response.complete), (1800, Some(11)));
     assert_eq!(sources.lock().unwrap().len(), 4);
 }
 

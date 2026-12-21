@@ -167,24 +167,14 @@ impl TrackerUrl {
     }
 
     /// `&` whenever the URL has a `?`, even `/a?`, like JOAL, libtorrent and Transmission.
-    pub(crate) fn target_with_query(&self, query: &str) -> String {
-        let mut target = String::with_capacity(self.target.len() + query.len() + 1);
-        target.push_str(&self.target);
+    pub(crate) fn with_query(&self, query: &str) -> Self {
+        let mut url = self.clone();
         if !query.is_empty() {
-            target.push(if self.target.contains('?') { '&' } else { '?' });
-            target.push_str(query);
+            url.target
+                .push(if self.target.contains('?') { '&' } else { '?' });
+            url.target.push_str(query);
         }
-        target
-    }
-
-    pub(crate) fn with_target(&self, target: String) -> Self {
-        Self {
-            scheme: self.scheme,
-            host: self.host.clone(),
-            host_text: self.host_text.clone(),
-            port: self.port,
-            target,
-        }
+        url
     }
 
     /// Host as spelled, port only if not the default, as real clients send it.
@@ -221,6 +211,15 @@ impl TrackerUrl {
         let dir = &path[..=path.rfind('/').unwrap_or(0)];
         Self::parse(&format!("{base}{dir}{location}"))
     }
+
+    pub(crate) fn is_downgrade_to(&self, next: &Self) -> bool {
+        self.scheme == Scheme::Https && next.scheme != Scheme::Https
+    }
+
+    #[cfg(test)]
+    pub(crate) fn expose(&self) -> String {
+        format!("{}{}", self.origin(), self.target)
+    }
 }
 
 /// RFC 3986 §3.1: a `://` further on, in a query say, does not make a reference absolute.
@@ -231,19 +230,6 @@ fn has_scheme(reference: &str) -> bool {
     let mut bytes = scheme.bytes();
     bytes.next().is_some_and(|b| b.is_ascii_alphabetic())
         && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'))
-}
-
-impl TrackerUrl {
-    pub(crate) fn is_downgrade_to(&self, next: &Self) -> bool {
-        self.scheme == Scheme::Https && next.scheme != Scheme::Https
-    }
-}
-
-impl TrackerUrl {
-    #[cfg(test)]
-    pub(crate) fn expose(&self) -> String {
-        format!("{}{}", self.origin(), self.target)
-    }
 }
 
 /// No query, and path segments that could be a passkey masked as `…`.
@@ -426,8 +412,10 @@ mod tests {
             url.expose(),
             "https://Tracker.Example.org/an%6Eounce.php?passkey=AbC&x=1"
         );
-        let moved = url.with_target("/x".into());
-        assert_eq!(moved.host_header(), "Tracker.Example.org");
+        assert_eq!(
+            url.with_query("y=2").expose(),
+            "https://Tracker.Example.org/an%6Eounce.php?passkey=AbC&x=1&y=2"
+        );
         let url = TrackerUrl::parse("http://T.Example:8080/a").unwrap();
         assert_eq!(url.host_header(), "T.Example:8080");
         assert_eq!(
@@ -484,17 +472,21 @@ mod tests {
 
     #[test]
     fn query_separator_matches_real_clients() {
-        let target = |url: &str| TrackerUrl::parse(url).unwrap().target_with_query("X=1");
-        assert_eq!(target("http://t/announce"), "/announce?X=1");
-        assert_eq!(target("http://t/announce?pk=1"), "/announce?pk=1&X=1");
-        assert_eq!(target("http://t/announce?"), "/announce?&X=1");
-        assert_eq!(target("http://t/a?pk=1&"), "/a?pk=1&&X=1");
-        assert_eq!(
-            TrackerUrl::parse("http://t/a?pk=1")
+        let target = |url: &str, query: &str| {
+            TrackerUrl::parse(url)
                 .unwrap()
-                .target_with_query(""),
-            "/a?pk=1"
+                .with_query(query)
+                .target()
+                .to_owned()
+        };
+        assert_eq!(target("http://t/announce", "X=1"), "/announce?X=1");
+        assert_eq!(
+            target("http://t/announce?pk=1", "X=1"),
+            "/announce?pk=1&X=1"
         );
+        assert_eq!(target("http://t/announce?", "X=1"), "/announce?&X=1");
+        assert_eq!(target("http://t/a?pk=1&", "X=1"), "/a?pk=1&&X=1");
+        assert_eq!(target("http://t/a?pk=1", ""), "/a?pk=1");
     }
 
     #[test]

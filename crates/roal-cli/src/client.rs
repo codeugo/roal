@@ -1,6 +1,4 @@
 use std::io;
-use std::pin::Pin;
-use std::task::{Context, Poll};
 use std::time::Duration;
 
 use futures_util::SinkExt as _;
@@ -12,10 +10,9 @@ use hyper_util::rt::TokioIo;
 use roal_server::SecretToken;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
-use tokio_rustls::client::TlsStream;
 use tokio_rustls::rustls::pki_types::ServerName;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -24,6 +21,9 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// Generous: `seeding/stop` waits for the `stopped` announces.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_RESPONSE: usize = 64 * 1024 * 1024;
+
+pub(crate) trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ClientError {
@@ -88,7 +88,14 @@ impl ApiClient {
             .trim_start_matches('[')
             .trim_end_matches(']')
             .to_owned();
-        let port = authority.port_u16().unwrap_or(if tls { 443 } else { 80 });
+        // `port()` is None for an invalid port too: past the userinfo, anything after the host is one.
+        let has_port = authority.as_str().rsplit('@').next() != Some(authority.host());
+        let port = match authority.port() {
+            Some(port) => port.as_u16(),
+            None if has_port => return Err(invalid("the port must be a number up to 65535")),
+            None if tls => 443,
+            None => 80,
+        };
         // The path is the sub-path a reverse proxy may mount ROAL under.
         let mut base_path = uri.path().to_owned();
         for suffix in ["/api/v1/", "/api/v1"] {
@@ -111,7 +118,7 @@ impl ApiClient {
         })
     }
 
-    async fn connect(&self) -> Result<Stream, ClientError> {
+    async fn connect(&self) -> Result<Box<dyn Io>, ClientError> {
         let unreachable = |source| ClientError::Unreachable {
             url: self.url.clone(),
             source,
@@ -130,7 +137,7 @@ impl ApiClient {
         .map_err(unreachable)?;
         let _ = tcp.set_nodelay(true);
         let Some(connector) = &self.tls else {
-            return Ok(Stream::Plain(tcp));
+            return Ok(Box::new(tcp));
         };
         let name = ServerName::try_from(self.host.clone())
             .map_err(|e| unreachable(io::Error::new(io::ErrorKind::InvalidInput, e)))?;
@@ -143,7 +150,7 @@ impl ApiClient {
                 ))
             })?
             .map_err(unreachable)?;
-        Ok(Stream::Tls(Box::new(tls)))
+        Ok(Box::new(tls))
     }
 
     pub(crate) fn url(&self) -> &str {
@@ -313,7 +320,7 @@ impl ApiClient {
             .await
     }
 
-    pub(crate) async fn events(&self) -> Result<WebSocketStream<Stream>, ClientError> {
+    pub(crate) async fn events(&self) -> Result<WebSocketStream<Box<dyn Io>>, ClientError> {
         let scheme = if self.tls.is_some() { "wss" } else { "ws" };
         let url = format!(
             "{scheme}://{}{}api/v1/events",
@@ -363,51 +370,6 @@ fn multipart(file_name: &str, bytes: &[u8]) -> Result<(String, Vec<u8>), ClientE
     Ok((format!("multipart/form-data; boundary={boundary}"), body))
 }
 
-pub(crate) enum Stream {
-    Plain(TcpStream),
-    Tls(Box<TlsStream<TcpStream>>),
-}
-
-impl AsyncRead for Stream {
-    fn poll_read(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &mut ReadBuf<'_>,
-    ) -> Poll<io::Result<()>> {
-        match self.get_mut() {
-            Self::Plain(s) => Pin::new(s).poll_read(cx, buf),
-            Self::Tls(s) => Pin::new(s.as_mut()).poll_read(cx, buf),
-        }
-    }
-}
-
-impl AsyncWrite for Stream {
-    fn poll_write(
-        self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-        buf: &[u8],
-    ) -> Poll<io::Result<usize>> {
-        match self.get_mut() {
-            Self::Plain(s) => Pin::new(s).poll_write(cx, buf),
-            Self::Tls(s) => Pin::new(s.as_mut()).poll_write(cx, buf),
-        }
-    }
-
-    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match self.get_mut() {
-            Self::Plain(s) => Pin::new(s).poll_flush(cx),
-            Self::Tls(s) => Pin::new(s.as_mut()).poll_flush(cx),
-        }
-    }
-
-    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        match self.get_mut() {
-            Self::Plain(s) => Pin::new(s).poll_shutdown(cx),
-            Self::Tls(s) => Pin::new(s.as_mut()).poll_shutdown(cx),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -431,6 +393,9 @@ mod tests {
         assert_eq!((c.port, c.base_path.as_str()), (443, "/"));
         assert!(c.tls.is_some());
         assert!(ApiClient::new("ftp://x", token()).is_err());
+        assert!(ApiClient::new("http://127.0.0.1:99999/", token()).is_err());
+        assert!(ApiClient::new("http://[::1]:x/", token()).is_err());
+        assert_eq!(ApiClient::new("http://[::1]/", token()).unwrap().port, 80);
         assert!(ApiClient::new("not a url", token()).is_err());
     }
 

@@ -98,8 +98,6 @@ pub enum AnnounceEvent {
     None,
     /// Last announce of a tracker session.
     Stopped,
-    /// Download finished; never sent by ROAL.
-    Completed,
 }
 
 impl AnnounceEvent {
@@ -109,14 +107,12 @@ impl AnnounceEvent {
             Self::Started => "started",
             Self::None => "",
             Self::Stopped => "stopped",
-            Self::Completed => "completed",
         }
     }
 
     pub(crate) const fn udp_code(self) -> u32 {
         match self {
             Self::None => 0,
-            Self::Completed => 1,
             Self::Started => 2,
             Self::Stopped => 3,
         }
@@ -152,10 +148,10 @@ pub enum AnnounceOutcome {
     Success {
         /// Seconds until the next regular announce.
         interval: u32,
-        /// Seeders counted by the tracker.
-        seeders: u32,
-        /// Leechers counted by the tracker.
-        leechers: u32,
+        /// Seeders counted by the tracker; `None` when it does not say.
+        seeders: Option<u32>,
+        /// Leechers counted by the tracker; `None` when it does not say.
+        leechers: Option<u32>,
     },
     /// The announce failed.
     Failure {
@@ -284,7 +280,7 @@ impl Torrent {
             tracker: meta
                 .tracker_urls()
                 .find_map(|url| crate::url::TrackerUrl::parse(url).ok())
-                .map(|url| url.host().to_connect_string()),
+                .map(|url| url.host().to_string()),
             interval: None,
             last_announce: None,
             next_announce_at: None,
@@ -362,7 +358,7 @@ mod tests {
 
     fn config_json() -> serde_json::Value {
         json!({
-            "minUploadRate": 30, "maxUploadRate": 160, "simultaneousSeed": 5,
+            "minUploadRate": 1000, "maxUploadRate": 3000, "simultaneousSeed": 5,
             "client": "qbittorrent-5.0.0.client", "keepTorrentWithZeroLeechers": true,
             "uploadRatioTarget": -1.0, "proxy": null
         })
@@ -534,8 +530,8 @@ mod tests {
             duration_ms: 84,
             outcome: AnnounceOutcome::Success {
                 interval: 1800,
-                seeders: 121,
-                leechers: 14,
+                seeders: Some(121),
+                leechers: None,
             },
         };
         assert_json(
@@ -543,7 +539,7 @@ mod tests {
             json!({
                 "at": "2026-12-09T10:00:00Z", "event": "started",
                 "tracker": "https://tracker.example.org:8443", "uploaded": 32_768, "durationMs": 84,
-                "outcome": { "status": "success", "interval": 1800, "seeders": 121, "leechers": 14 }
+                "outcome": { "status": "success", "interval": 1800, "seeders": 121, "leechers": null }
             }),
         );
         assert_json(
@@ -560,7 +556,6 @@ mod tests {
             (AnnounceEvent::Started, "started", "started"),
             (AnnounceEvent::None, "none", ""),
             (AnnounceEvent::Stopped, "stopped", "stopped"),
-            (AnnounceEvent::Completed, "completed", "completed"),
         ] {
             assert_eq!(serde_json::to_value(event).unwrap(), json_name);
             assert_eq!(event.wire_name(), wire);

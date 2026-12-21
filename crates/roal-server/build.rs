@@ -135,8 +135,8 @@ fn gzip(bytes: &[u8]) -> Result<Vec<u8>, BoxError> {
 }
 
 fn main() -> Result<(), BoxError> {
-    println!("cargo:rerun-if-changed=build.rs");
-    println!("cargo:rerun-if-env-changed=ROAL_WEB_DIST");
+    println!("cargo::rerun-if-changed=build.rs");
+    println!("cargo::rerun-if-env-changed=ROAL_WEB_DIST");
     println!("cargo::rustc-check-cfg=cfg(roal_ui_placeholder)");
 
     let manifest_dir = env_path("CARGO_MANIFEST_DIR")?;
@@ -145,19 +145,19 @@ fn main() -> Result<(), BoxError> {
 
     let mut files = Vec::new();
     if dist.join("index.html").is_file() {
-        println!("cargo:rerun-if-changed={}", dist.display());
+        println!("cargo::rerun-if-changed={}", dist.display());
         collect(&dist, &dist, &mut files)?;
     } else {
         // Rebuild as soon as the UI gets built: creating `dist` changes its parent directory.
         if let Some(web) = dist.parent().filter(|web| web.is_dir()) {
-            println!("cargo:rerun-if-changed={}", web.display());
+            println!("cargo::rerun-if-changed={}", web.display());
         }
         println!(
-            "cargo:warning=web UI not found ({} has no index.html): embedding a placeholder page. \
+            "cargo::warning=web UI not found ({} has no index.html): embedding a placeholder page. \
              Run `npm ci && npm run build` in web/ and rebuild to embed the real UI.",
             dist.display()
         );
-        println!("cargo:rustc-cfg=roal_ui_placeholder");
+        println!("cargo::rustc-cfg=roal_ui_placeholder");
         files.push(("index.html".to_owned(), PLACEHOLDER.as_bytes().to_vec()));
         files.push((
             "placeholder.css".to_owned(),

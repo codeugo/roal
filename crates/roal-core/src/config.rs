@@ -35,8 +35,8 @@ impl Config {
     /// The default configuration, emulating the newest bundled qBittorrent profile.
     pub fn default_with_client(client: impl Into<String>) -> Self {
         Self {
-            min_upload_rate: 30,
-            max_upload_rate: 160,
+            min_upload_rate: 1000,
+            max_upload_rate: 3000,
             simultaneous_seed: 5,
             client: client.into(),
             keep_torrent_with_zero_leechers: true,
@@ -65,7 +65,7 @@ impl Config {
         }
         let ratio = self.upload_ratio_target;
         if !ratio.is_finite() || (ratio < 0.0 && (ratio - -1.0).abs() > f64::EPSILON) {
-            return invalid("uploadRatioTarget must be greater than 0 (or equal to -1)");
+            return invalid("uploadRatioTarget must be 0 or more (or equal to -1)");
         }
         self.proxy_url()?;
         Ok(())
@@ -101,6 +101,10 @@ impl Config {
     }
 
     /// Validates and atomically writes a configuration file, keeping unknown keys.
+    ///
+    /// # Panics
+    ///
+    /// Never: [`Config`] always serializes to a JSON object.
     pub fn save(&self, path: &Path) -> Result<()> {
         self.validate()?;
         let lost = |error: &dyn std::fmt::Display| {
@@ -117,23 +121,15 @@ impl Config {
             Err(e) => lost(&e),
         };
         let serde_json::Value::Object(known) =
-            serde_json::to_value(self).map_err(|e| Error::InvalidConfig(e.to_string()))?
+            serde_json::to_value(self).expect("Config serializes")
         else {
-            return Err(Error::InvalidConfig(
-                "configuration must serialize to an object".into(),
-            ));
+            unreachable!("a struct serializes to an object");
         };
         document.extend(known);
-        let mut json = serde_json::to_string_pretty(&document)
-            .map_err(|e| Error::InvalidConfig(e.to_string()))?;
+        let mut json = serde_json::to_string_pretty(&document).expect("a JSON map serializes");
         json.push('\n');
-        write_atomically(path, json.as_bytes())
+        crate::files::write_atomically(path, json.as_bytes())
     }
-}
-
-pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> Result<()> {
-    crate::files::write_private_atomically(path, bytes)
-        .map_err(|e| Error::io(format!("cannot write {}", path.display()), e))
 }
 
 #[cfg(test)]
@@ -150,8 +146,8 @@ mod tests {
         assert_eq!(
             json,
             serde_json::json!({
-                "minUploadRate": 30,
-                "maxUploadRate": 160,
+                "minUploadRate": 1000,
+                "maxUploadRate": 3000,
                 "simultaneousSeed": 5,
                 "client": "qbittorrent-5.0.0.client",
                 "keepTorrentWithZeroLeechers": true,
@@ -224,7 +220,7 @@ mod tests {
         let raw: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(raw["legacyKey"], "keep me");
-        assert_eq!(raw["minUploadRate"], 30);
+        assert_eq!(raw["minUploadRate"], 1000);
         assert_eq!(Config::load(&path).unwrap(), c);
     }
 }
