@@ -44,9 +44,9 @@ export interface Torrent {
   consecutiveFailures: number;
 }
 
-/** Counts as the tracker sent them, ROAL included. */
+/** Counts as the tracker sent them, ROAL included; `null` when it does not say. */
 export type AnnounceOutcome =
-  | { status: 'success'; interval: number; seeders: number; leechers: number }
+  | { status: 'success'; interval: number; seeders: number | null; leechers: number | null }
   | { status: 'failure'; error: string };
 
 export interface AnnounceRecord {

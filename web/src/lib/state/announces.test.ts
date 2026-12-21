@@ -32,6 +32,13 @@ describe('announceRow', () => {
     expect(row.time).toMatch(/:09\s[AP]M$/);
   });
 
+  it('shows a dash for the counts a tracker omits', () => {
+    const outcome = { status: 'success', interval: 1800, seeders: null, leechers: null } as const;
+    expect(announceRow({ ...success, outcome }, 'en').result).toBe(
+      '– seeders, – leechers, every 30 min (84 ms)',
+    );
+  });
+
   it('describes a failed announce', () => {
     const row = announceRow(failure, 'en');
     expect(row.event).toBe('Started');

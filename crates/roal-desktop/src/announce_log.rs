@@ -52,8 +52,8 @@ pub(crate) fn cells(record: &AnnounceRecord, lang: Lang, utc_offset: i64) -> [St
             seeders,
             leechers,
         } => s.announce_success(
-            *seeders,
-            *leechers,
+            &format::count(*seeders),
+            &format::count(*leechers),
             &format::interval(*interval, lang),
             &duration,
         ),
@@ -110,9 +110,21 @@ mod tests {
             AnnounceEvent::None,
             AnnounceOutcome::Success {
                 interval: 1800,
-                seeders: 12,
-                leechers: 3,
+                seeders: Some(12),
+                leechers: Some(3),
             },
+        );
+        let unknown = record(
+            AnnounceEvent::None,
+            AnnounceOutcome::Success {
+                interval: 1800,
+                seeders: None,
+                leechers: None,
+            },
+        );
+        assert_eq!(
+            cells(&unknown, Lang::En, 0)[3],
+            "– seeders, – leechers, every 30 min (84 ms)"
         );
         assert_eq!(
             cells(&success, Lang::En, 3600),

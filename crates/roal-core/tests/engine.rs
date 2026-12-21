@@ -268,8 +268,8 @@ async fn full_engine_against_mock_trackers() {
                 record.outcome,
                 AnnounceOutcome::Success {
                     interval: 1,
-                    seeders: 5,
-                    leechers: 3
+                    seeders: Some(5),
+                    leechers: Some(3)
                 }
             );
             assert!(record.uploaded.is_multiple_of(16_384));

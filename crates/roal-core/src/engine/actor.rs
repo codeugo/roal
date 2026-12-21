@@ -1288,8 +1288,8 @@ impl Actor {
             outcome: match result {
                 Ok(response) => AnnounceOutcome::Success {
                     interval: response.interval,
-                    seeders: response.complete.unwrap_or(0),
-                    leechers: response.incomplete.unwrap_or(0),
+                    seeders: response.complete,
+                    leechers: response.incomplete,
                 },
                 Err(error) => AnnounceOutcome::Failure {
                     error: error.to_string(),

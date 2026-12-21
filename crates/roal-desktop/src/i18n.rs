@@ -376,8 +376,8 @@ impl Strings {
     /// Spanish and Russian name the counts (`Сиды: 12`) rather than inflect a noun after them.
     pub(crate) fn announce_success(
         &self,
-        seeders: u32,
-        leechers: u32,
+        seeders: &str,
+        leechers: &str,
         interval: &str,
         duration: &str,
     ) -> String {

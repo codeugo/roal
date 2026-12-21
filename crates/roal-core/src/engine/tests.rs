@@ -480,6 +480,15 @@ async fn swarm_of_unknown_size_is_kept() {
     assert_eq!(removed(&h.drain()), Vec::new());
     let torrent = h.torrent(h.hashes[0]).await.unwrap();
     assert_eq!((torrent.seeders, torrent.leechers), (None, None));
+    let log = h.handle.announce_log(h.hashes[0]).await.unwrap();
+    assert_eq!(
+        log[0].outcome,
+        AnnounceOutcome::Success {
+            interval: 1800,
+            seeders: None,
+            leechers: None,
+        }
+    );
 }
 
 #[tokio::test(start_paused = true)]
@@ -879,8 +888,8 @@ async fn announce_log_records_each_exchange_without_secrets() {
         started.outcome,
         AnnounceOutcome::Success {
             interval: 1800,
-            seeders: 11,
-            leechers: 4,
+            seeders: Some(11),
+            leechers: Some(4),
         }
     );
     assert_eq!(

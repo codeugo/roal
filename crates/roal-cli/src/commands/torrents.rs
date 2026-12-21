@@ -113,7 +113,9 @@ fn announce_table(log: &[AnnounceRecord], painter: Painter, width: Option<usize>
                 seeders,
                 leechers,
             } => Cell::new(format!(
-                "{seeders} seeders, {leechers} leechers, every {}",
+                "{} seeders, {} leechers, every {}",
+                count(*seeders),
+                count(*leechers),
                 output::duration(u64::from(*interval))
             )),
             AnnounceOutcome::Failure { error } => {
@@ -130,6 +132,11 @@ fn announce_table(log: &[AnnounceRecord], painter: Painter, width: Option<usize>
         ]);
     }
     table.render(painter, width)
+}
+
+/// `-` for a count the tracker did not give.
+fn count(value: Option<u32>) -> String {
+    value.map_or_else(|| "-".to_owned(), |n| n.to_string())
 }
 
 fn note_live_engine(ctx: &Ctx, instance: Option<&ApiClient>) {
@@ -440,8 +447,8 @@ mod tests {
                 AnnounceEvent::Started,
                 AnnounceOutcome::Success {
                     interval: 1800,
-                    seeders: 11,
-                    leechers: 4,
+                    seeders: Some(11),
+                    leechers: None,
                 },
             ),
         ];
@@ -456,7 +463,7 @@ mod tests {
         assert!(lines[1].contains("unregistered\\u{1b}[2J"), "{text}");
         assert!(lines[2].contains(" started "), "{text}");
         assert!(
-            lines[2].contains("11 seeders, 4 leechers, every 30m 0s"),
+            lines[2].contains("11 seeders, - leechers, every 30m 0s"),
             "{text}"
         );
         for line in &lines[1..] {

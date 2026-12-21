@@ -23,8 +23,8 @@ export function announceRow(record: AnnounceRecord, locale: Locale): AnnounceRow
   const result =
     outcome.status === 'success'
       ? translate(locale, 'log.success', {
-          seeders: outcome.seeders,
-          leechers: outcome.leechers,
+          seeders: outcome.seeders ?? '–',
+          leechers: outcome.leechers ?? '–',
           interval: formatInterval(outcome.interval, locale),
           duration,
         })

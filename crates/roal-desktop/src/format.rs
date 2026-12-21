@@ -48,7 +48,7 @@ pub(crate) fn speed(bytes_per_second: u64, lang: Lang) -> String {
     format!("{}{per_second}", size(bytes_per_second, lang))
 }
 
-/// `12 / 3`, with `–` for an unknown count.
+/// `12 / 3`.
 pub(crate) fn peers(seeders: Option<u32>, leechers: Option<u32>) -> String {
     match (seeders, leechers) {
         (None, None) => String::new(),
@@ -56,7 +56,8 @@ pub(crate) fn peers(seeders: Option<u32>, leechers: Option<u32>) -> String {
     }
 }
 
-fn count(value: Option<u32>) -> String {
+/// `–` when unknown.
+pub(crate) fn count(value: Option<u32>) -> String {
     value.map_or_else(|| "–".to_owned(), |n| n.to_string())
 }
 

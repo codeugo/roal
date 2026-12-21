@@ -148,10 +148,10 @@ pub enum AnnounceOutcome {
     Success {
         /// Seconds until the next regular announce.
         interval: u32,
-        /// Seeders counted by the tracker.
-        seeders: u32,
-        /// Leechers counted by the tracker.
-        leechers: u32,
+        /// Seeders counted by the tracker; `None` when it does not say.
+        seeders: Option<u32>,
+        /// Leechers counted by the tracker; `None` when it does not say.
+        leechers: Option<u32>,
     },
     /// The announce failed.
     Failure {
@@ -530,8 +530,8 @@ mod tests {
             duration_ms: 84,
             outcome: AnnounceOutcome::Success {
                 interval: 1800,
-                seeders: 121,
-                leechers: 14,
+                seeders: Some(121),
+                leechers: None,
             },
         };
         assert_json(
@@ -539,7 +539,7 @@ mod tests {
             json!({
                 "at": "2026-12-09T10:00:00Z", "event": "started",
                 "tracker": "https://tracker.example.org:8443", "uploaded": 32_768, "durationMs": 84,
-                "outcome": { "status": "success", "interval": 1800, "seeders": 121, "leechers": 14 }
+                "outcome": { "status": "success", "interval": 1800, "seeders": 121, "leechers": null }
             }),
         );
         assert_json(
