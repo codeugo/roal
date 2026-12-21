@@ -16,7 +16,7 @@ a Rust rewrite of [JOAL](https://github.com/anthonyraymond/joal): one small bina
 same `joal-conf` data directory.
 
 <p align="center">
-  <img src="docs/screenshots/web-light.png" alt="The web UI: toolbar, torrent list and status bar" width="100%">
+  <img src="docs/screenshots/apps.png" alt="The desktop app on macOS and the web UI, each with its list of torrents" width="100%">
 </p>
 
 > [!WARNING]
@@ -28,10 +28,6 @@ same `joal-conf` data directory.
 **Desktop app.** Get the installer for Windows, macOS or Linux from the
 [releases](https://github.com/codeugo/roal/releases). They are not code-signed: see
 [Installation](https://github.com/codeugo/roal/wiki/Installation) for the system's warnings.
-
-<p align="center">
-  <img src="docs/screenshots/desktop-macos.png" alt="The desktop app on macOS" width="70%">
-</p>
 
 **Docker.** The link to the web UI is in the logs; from another machine, replace `127.0.0.1` with
 the address of the Docker host.
