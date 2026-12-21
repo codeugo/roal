@@ -116,6 +116,7 @@ fn config_get_set_and_validation() {
         &[
             "config",
             "set",
+            "min-upload-rate=100",
             "max-upload-rate=500",
             "simultaneous_seed=3",
             "proxy=socks5://127.0.0.1:9050",
@@ -157,7 +158,7 @@ fn config_get_set_and_validation() {
     assert_eq!(code, 2);
     assert_eq!(
         json(&mut roal(data, &["config", "show", "--json"]))["minUploadRate"],
-        30
+        100
     );
 
     stdout(&mut roal(
@@ -403,7 +404,7 @@ fn desktop_owned_data_directory() {
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("picks the change up by itself"));
     assert!(data.join("torrents").join("in.torrent").is_file());
-    let output = roal(data, &["config", "set", "max-upload-rate=300"])
+    let output = roal(data, &["config", "set", "max-upload-rate=20000"])
         .output()
         .unwrap();
     assert!(output.status.success());

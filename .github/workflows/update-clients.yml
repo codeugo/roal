@@ -78,8 +78,8 @@ jobs:
 
           $list
 
-          They are embedded in the binaries at build time. The newest bundled qBittorrent profile is
-          also the default \`client\` of new data directories.
+          They are embedded in the binaries at build time. The default \`client\` of new data
+          directories (\`DEFAULT_CLIENT\` in \`crates/roal-core/src/profile/mod.rs\`) does not change.
 
           CI does not run automatically on pull requests opened by this workflow: start it from the
           Actions tab (CI > Run workflow > \`$BRANCH\`) before merging.

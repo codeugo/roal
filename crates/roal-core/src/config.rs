@@ -32,14 +32,14 @@ const fn default_ratio() -> f64 {
 }
 
 impl Config {
-    /// The default configuration, emulating the newest bundled qBittorrent profile.
+    /// The default configuration, with the given client profile.
     pub fn default_with_client(client: impl Into<String>) -> Self {
         Self {
-            min_upload_rate: 30,
-            max_upload_rate: 160,
+            min_upload_rate: 10_000,
+            max_upload_rate: 10_000,
             simultaneous_seed: 5,
             client: client.into(),
-            keep_torrent_with_zero_leechers: true,
+            keep_torrent_with_zero_leechers: false,
             upload_ratio_target: -1.0,
             proxy: None,
         }
@@ -146,11 +146,11 @@ mod tests {
         assert_eq!(
             json,
             serde_json::json!({
-                "minUploadRate": 30,
-                "maxUploadRate": 160,
+                "minUploadRate": 10_000,
+                "maxUploadRate": 10_000,
                 "simultaneousSeed": 5,
                 "client": "qbittorrent-5.0.0.client",
-                "keepTorrentWithZeroLeechers": true,
+                "keepTorrentWithZeroLeechers": false,
                 "uploadRatioTarget": -1.0,
                 "proxy": null
             })
@@ -220,7 +220,7 @@ mod tests {
         let raw: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(raw["legacyKey"], "keep me");
-        assert_eq!(raw["minUploadRate"], 30);
+        assert_eq!(raw["minUploadRate"], 10_000);
         assert_eq!(Config::load(&path).unwrap(), c);
     }
 }

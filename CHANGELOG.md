@@ -5,6 +5,18 @@ All notable changes to ROAL are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- New defaults, for data directories without a `config.json` (an existing one is left as it is):
+  - `minUploadRate` and `maxUploadRate` are both 10000 kB/s, a constant 10 MB/s shared between
+    the active torrents, instead of a random rate between 30 and 160 kB/s;
+  - `keepTorrentWithZeroLeechers` is `false`: a torrent whose swarm has no leecher or no other
+    seeder is moved to `archived/`, instead of being kept at 0 B/s;
+  - `client` is `qbittorrent-4.6.0.client`, instead of the newest bundled qBittorrent profile. It
+    no longer changes when profiles are added.
+
 ## [0.5.4] - 2026-12-19
 
 A simplification pass over the whole code base: code nothing used is gone, logic written twice

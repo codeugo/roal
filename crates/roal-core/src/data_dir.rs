@@ -128,9 +128,9 @@ impl DataDir {
         Ok(())
     }
 
-    /// JOAL's defaults with the newest bundled qBittorrent profile.
+    /// The configuration of a new data directory.
     pub fn default_config() -> Config {
-        Config::default_with_client(profile::default_client_name())
+        Config::default_with_client(profile::DEFAULT_CLIENT)
     }
 
     /// Loads and validates `config.json`.

@@ -258,7 +258,11 @@ async fn seeding_lifecycle_with_wall_clock_accounting() {
             ("beta", 2_000_000_000, TRACKER),
             ("gamma", 3_000_000_000, TRACKER),
         ],
-        |c| c.simultaneous_seed = 2,
+        |c| {
+            c.simultaneous_seed = 2;
+            c.min_upload_rate = 30;
+            c.max_upload_rate = 160;
+        },
         Box::new(|_| ok(10, 5, 1000)),
     )
     .await;
@@ -439,7 +443,7 @@ async fn swarm_without_leechers_is_dropped_unless_kept() {
 
     let mut kept = Harness::new(
         &[("lonely", 1000, TRACKER)],
-        |_| {},
+        |c| c.keep_torrent_with_zero_leechers = true,
         Box::new(|_| ok(10, 0, 1800)),
     )
     .await;

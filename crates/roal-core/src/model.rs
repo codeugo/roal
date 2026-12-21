@@ -358,8 +358,8 @@ mod tests {
 
     fn config_json() -> serde_json::Value {
         json!({
-            "minUploadRate": 30, "maxUploadRate": 160, "simultaneousSeed": 5,
-            "client": "qbittorrent-5.0.0.client", "keepTorrentWithZeroLeechers": true,
+            "minUploadRate": 10_000, "maxUploadRate": 10_000, "simultaneousSeed": 5,
+            "client": "qbittorrent-5.0.0.client", "keepTorrentWithZeroLeechers": false,
             "uploadRatioTarget": -1.0, "proxy": null
         })
     }
