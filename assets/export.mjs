@@ -50,7 +50,7 @@ function render(svg, size) {
 }
 
 /**
- * The icon on the macOS grid: the rounded square at 824/1024 of the canvas, centred, so that it
+ * The icon on the macOS grid: the artwork at 824/1024 of the canvas, centred, so that it
  * sits at the same size as the other apps in the Dock and Finder.
  */
 const macSvg = (() => {
@@ -143,25 +143,30 @@ write(
 copyFileSync(join(here, 'icon.svg'), join(root, 'web/public/favicon.svg'));
 console.log('web/public/favicon.svg');
 
-// Banners (live text): rasterised by the browser at their exact size.
+// Banners (live text): rasterised by the browser.
 if (!process.env.BROWSER) {
   console.log('BROWSER is not set: banners skipped');
 } else {
   const { chromium } = require('playwright-core');
   const browser = await chromium.launch({ executablePath: process.env.BROWSER, headless: true });
   try {
-    for (const [src, out, width, height] of [
-      ['banner.svg', 'assets/banner.png', 1280, 640],
-      ['banner-readme.svg', 'assets/banner-readme.png', 1280, 360],
+    // [source, output, width, height, scale]: the README banner is twice its size, for HiDPI screens.
+    for (const [src, out, width, height, deviceScaleFactor] of [
+      ['banner.svg', 'assets/banner.png', 1280, 640, 1],
+      ['banner-readme.svg', 'assets/banner-readme.png', 1280, 340, 2],
     ]) {
-      const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
+      const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor });
       const svg = readFileSync(join(here, src), 'utf8');
       await page.setContent(
         `<!doctype html><html><head><style>html,body{margin:0;overflow:hidden}svg{display:block}</style></head>` +
           `<body>${svg.replace('<svg ', `<svg width="${width}" height="${height}" `)}</body></html>`,
       );
       await page.evaluate(() => document.fonts.ready);
-      await page.screenshot({ path: join(root, out), clip: { x: 0, y: 0, width, height } });
+      await page.screenshot({
+        path: join(root, out),
+        clip: { x: 0, y: 0, width, height },
+        omitBackground: true, // the rounded corners of the README banner
+      });
       await page.close();
       console.log(out);
     }

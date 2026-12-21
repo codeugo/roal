@@ -1,7 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" role="img" aria-label="ROAL">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 340" role="img" aria-label="ROAL">
   <title>ROAL</title>
-  <defs><clipPath id="cap"><rect x="-6" y="0" width="170" height="40"/></clipPath></defs>
-  <rect width="1280" height="360" fill="#161616"/>
-  <g transform="translate(375.625 76) scale(2.25)"><rect width="64" height="64" rx="12" fill="#000"/><path fill="none" stroke="#F4511E" stroke-width="7.5" stroke-linecap="butt" stroke-linejoin="miter" d="M15 34 32 17l17 17M15 50 32 33l17 17"/><g transform="translate(84 12)"><g clip-path="url(#cap)" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="butt" stroke-linejoin="miter"><path d="M3 44V3h12a9 9 0 0 1 0 18H3M14 21l13 23"/><circle cx="56" cy="20" r="17"/><path d="M86.4 44 102 3l15.6 41M94 27h16"/><path d="M131-4v41h20"/></g></g></g>
-  <text x="640" y="283" text-anchor="middle" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="24" fill="#FFFFFF">Reports simulated upload to BitTorrent trackers.</text>
+  <defs><path id="up" d="M-17 17 0 0l17 17"/></defs>
+  <rect width="1280" height="340" rx="28" fill="#FFFFFF"/>
+  <g transform="translate(64 92) scale(2.5)" fill="none" stroke="#17181C" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M3.5 40.5V3.5H14a10.5 10.5 0 0 1 0 21H3.5M15 24.5l11 16"/>
+    <circle cx="57" cy="22" r="18.5"/>
+    <path d="M87 40.5 102 3.5l15 37M92.5 29h19"/>
+    <path d="M133 3.5v37h17"/>
+  </g>
+  <text x="66" y="258" font-family="'Segoe UI', 'Helvetica Neue', Arial, sans-serif" font-size="30" fill="#5B6270">Simulated upload for BitTorrent trackers</text>
+  <g fill="none" stroke="#8B93A1" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+    <g transform="translate(674)"><use href="#up" y="270" stroke="#F4511E"/></g>
+    <g transform="translate(726)"><use href="#up" y="270" stroke-opacity="0.5"/><use href="#up" y="234" stroke="#F4511E"/></g>
+    <g transform="translate(778)"><use href="#up" y="270" stroke="#F4511E"/></g>
+    <g transform="translate(830)"><use href="#up" y="270" stroke-opacity="0.42"/><use href="#up" y="234" stroke-opacity="0.58"/><use href="#up" y="198" stroke="#F4511E"/></g>
+    <g transform="translate(882)"><use href="#up" y="270" stroke-opacity="0.5"/><use href="#up" y="234" stroke="#F4511E"/></g>
+    <g transform="translate(934)"><use href="#up" y="270" stroke-opacity="0.38"/><use href="#up" y="234" stroke-opacity="0.5"/><use href="#up" y="198" stroke-opacity="0.63"/><use href="#up" y="162" stroke="#F4511E"/></g>
+    <g transform="translate(986)"><use href="#up" y="270" stroke-opacity="0.42"/><use href="#up" y="234" stroke-opacity="0.58"/><use href="#up" y="198" stroke="#F4511E"/></g>
+    <g transform="translate(1038)"><use href="#up" y="270" stroke-opacity="0.35"/><use href="#up" y="234" stroke-opacity="0.45"/><use href="#up" y="198" stroke-opacity="0.55"/><use href="#up" y="162" stroke-opacity="0.65"/><use href="#up" y="126" stroke="#F4511E"/></g>
+    <g transform="translate(1090)"><use href="#up" y="270" stroke-opacity="0.38"/><use href="#up" y="234" stroke-opacity="0.5"/><use href="#up" y="198" stroke-opacity="0.63"/><use href="#up" y="162" stroke="#F4511E"/></g>
+    <g transform="translate(1142)"><use href="#up" y="270" stroke-opacity="0.33"/><use href="#up" y="234" stroke-opacity="0.42"/><use href="#up" y="198" stroke-opacity="0.5"/><use href="#up" y="162" stroke-opacity="0.58"/><use href="#up" y="126" stroke-opacity="0.67"/><use href="#up" y="90" stroke="#F4511E"/></g>
+    <g transform="translate(1194)"><use href="#up" y="270" stroke-opacity="0.32"/><use href="#up" y="234" stroke-opacity="0.39"/><use href="#up" y="198" stroke-opacity="0.46"/><use href="#up" y="162" stroke-opacity="0.54"/><use href="#up" y="126" stroke-opacity="0.61"/><use href="#up" y="90" stroke-opacity="0.68"/><use href="#up" y="54" stroke="#F4511E"/></g>
+  </g>
 </svg>
