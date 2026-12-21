@@ -630,8 +630,14 @@ pub(crate) fn load_profile(
     })
 }
 
-/// The bundled profile of new configurations.
-pub(crate) const DEFAULT_CLIENT: &str = "qbittorrent-4.6.0.client";
+pub(crate) fn default_client_name() -> String {
+    bundled_profiles()
+        .map(|(name, _)| name)
+        .filter(|name| name.starts_with("qbittorrent-"))
+        .max_by_key(|name| client_sort_key(name))
+        .expect("qBittorrent profiles are bundled at build time")
+        .to_owned()
+}
 
 #[cfg(test)]
 pub(crate) fn test_env() -> HeaderEnvironment {
@@ -958,8 +964,16 @@ mod tests {
     }
 
     #[test]
-    fn default_client_is_bundled() {
-        assert!(bundled_profiles().any(|(name, _)| name == DEFAULT_CLIENT));
+    fn default_client_is_the_newest_qbittorrent() {
+        let name = default_client_name();
+        assert!(name.starts_with("qbittorrent-"));
+        let newest = client_sort_key(&name);
+        for (other, _) in bundled_profiles().filter(|(n, _)| n.starts_with("qbittorrent-")) {
+            assert!(
+                client_sort_key(other) <= newest,
+                "{other} is newer than {name}"
+            );
+        }
     }
 
     #[test]

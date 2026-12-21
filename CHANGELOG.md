@@ -9,13 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- New defaults, for data directories without a `config.json` (an existing one is left as it is):
-  - `minUploadRate` and `maxUploadRate` are both 10000 kB/s, a constant 10 MB/s shared between
-    the active torrents, instead of a random rate between 30 and 160 kB/s;
-  - `keepTorrentWithZeroLeechers` is `false`: a torrent whose swarm has no leecher or no other
-    seeder is moved to `archived/`, instead of being kept at 0 B/s;
-  - `client` is `qbittorrent-4.6.0.client`, instead of the newest bundled qBittorrent profile. It
-    no longer changes when profiles are added.
+- New data directories get a global upload rate drawn between 3 and 6 MB/s (`minUploadRate` 3000,
+  `maxUploadRate` 6000) instead of 30 to 160 kB/s. An existing `config.json` is left as it is.
 
 ## [0.5.4] - 2026-12-19
 

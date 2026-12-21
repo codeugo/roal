@@ -258,11 +258,7 @@ async fn seeding_lifecycle_with_wall_clock_accounting() {
             ("beta", 2_000_000_000, TRACKER),
             ("gamma", 3_000_000_000, TRACKER),
         ],
-        |c| {
-            c.simultaneous_seed = 2;
-            c.min_upload_rate = 30;
-            c.max_upload_rate = 160;
-        },
+        |c| c.simultaneous_seed = 2,
         Box::new(|_| ok(10, 5, 1000)),
     )
     .await;
@@ -283,7 +279,7 @@ async fn seeding_lifecycle_with_wall_clock_accounting() {
     let active: Vec<&Torrent> = snapshot.torrents.iter().filter(|t| t.active).collect();
     assert_eq!(active.len(), 2);
     let global = snapshot.global_speed.get();
-    assert!((30_000..160_000).contains(&global));
+    assert!((3_000_000..6_000_000).contains(&global));
     for t in &active {
         assert_eq!(
             (t.seeders, t.leechers, t.interval),
@@ -443,7 +439,7 @@ async fn swarm_without_leechers_is_dropped_unless_kept() {
 
     let mut kept = Harness::new(
         &[("lonely", 1000, TRACKER)],
-        |c| c.keep_torrent_with_zero_leechers = true,
+        |_| {},
         Box::new(|_| ok(10, 0, 1800)),
     )
     .await;

@@ -128,9 +128,9 @@ impl DataDir {
         Ok(())
     }
 
-    /// The configuration of a new data directory.
+    /// The defaults, with the newest bundled qBittorrent profile.
     pub fn default_config() -> Config {
-        Config::default_with_client(profile::DEFAULT_CLIENT)
+        Config::default_with_client(profile::default_client_name())
     }
 
     /// Loads and validates `config.json`.
