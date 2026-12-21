@@ -76,9 +76,10 @@ fn start(
     let sink = sink(sender, Arc::clone(&pump_scheduled));
     let leaving = Arc::new(AtomicBool::new(false));
     // Before the engine loads, which can outlast a second launch's patience; requests queue meanwhile.
-    if let Some(server) = server {
+    let server = server.map(Arc::new);
+    if let Some(server) = &server {
         let forward = Arc::clone(&sink);
-        let result = server.serve(Arc::clone(&leaving), move |request| {
+        let result = Arc::clone(server).serve(Arc::clone(&leaving), move |request| {
             forward(Message::SecondLaunch(request));
         });
         if let Err(error) = result {
@@ -87,6 +88,11 @@ fn start(
     }
     let bridge = Bridge::start(&runtime, data_dir.clone(), Arc::clone(&sink)).map_err(|error| {
         tracing::error!(%error, "the engine could not start");
+        // The failure dialog may stay open: a new launch tries again instead of being handed over.
+        leaving.store(true, Ordering::Release);
+        if let Some(server) = &server {
+            server.release();
+        }
         match error {
             roal_core::Error::Conflict(_) => (
                 s.already_running_title.to_owned(),

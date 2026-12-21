@@ -60,7 +60,7 @@ pub(crate) struct Server {
     listener: TcpListener,
     token: String,
     endpoint_file: PathBuf,
-    _lock: File,
+    lock: File,
 }
 
 /// Becomes the instance, or forwards `request` to the running one unless it is quitting.
@@ -119,7 +119,7 @@ fn serve_from(dir: &Path, lock: File) -> io::Result<Server> {
         listener,
         token,
         endpoint_file,
-        _lock: lock,
+        lock,
     })
 }
 
@@ -167,7 +167,7 @@ fn try_forward(dir: &Path, request: &Request) -> io::Result<Reply> {
 impl Server {
     /// Calls `on_request` from a background thread; once `quitting` is set, requests are refused.
     pub(crate) fn serve(
-        self,
+        self: Arc<Self>,
         quitting: Arc<AtomicBool>,
         on_request: impl Fn(Request) + Send + 'static,
     ) -> io::Result<()> {
@@ -183,6 +183,13 @@ impl Server {
                 }
             })
             .map(drop)
+    }
+
+    /// Lets the next launch become the instance while this process still runs.
+    pub(crate) fn release(&self) {
+        if let Err(error) = self.lock.unlock() {
+            tracing::warn!(%error, "cannot release the single-instance lock");
+        }
     }
 
     fn handle(&self, stream: &TcpStream, quitting: &AtomicBool) -> io::Result<Option<Request>> {
@@ -249,7 +256,8 @@ mod tests {
         };
         let (tx, rx) = mpsc::channel();
         let quitting = Arc::new(AtomicBool::new(false));
-        server
+        let server = Arc::new(server);
+        Arc::clone(&server)
             .serve(Arc::clone(&quitting), move |request| {
                 tx.send(request).unwrap();
             })
@@ -272,6 +280,12 @@ mod tests {
             Reply::Quitting
         );
         assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+
+        server.release();
+        assert!(matches!(
+            acquire(dir.path(), &request("again")).unwrap(),
+            Acquired::Primary(_)
+        ));
     }
 
     #[test]
@@ -307,7 +321,7 @@ mod tests {
         };
         let port = server.listener.local_addr().unwrap().port();
         let (tx, rx) = mpsc::channel();
-        server
+        Arc::new(server)
             .serve(Arc::default(), move |request| tx.send(request).unwrap())
             .unwrap();
 
