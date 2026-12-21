@@ -279,7 +279,7 @@ async fn seeding_lifecycle_with_wall_clock_accounting() {
     let active: Vec<&Torrent> = snapshot.torrents.iter().filter(|t| t.active).collect();
     assert_eq!(active.len(), 2);
     let global = snapshot.global_speed.get();
-    assert!((3_000_000..6_000_000).contains(&global));
+    assert!((1_000_000..3_000_000).contains(&global));
     for t in &active {
         assert_eq!(
             (t.seeders, t.leechers, t.interval),

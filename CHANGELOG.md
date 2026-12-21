@@ -9,8 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- New data directories get a global upload rate drawn between 3 and 6 MB/s (`minUploadRate` 3000,
-  `maxUploadRate` 6000) instead of 30 to 160 kB/s. An existing `config.json` is left as it is.
+- New data directories get a global upload rate drawn between 1 and 3 MB/s (`minUploadRate` 1000,
+  `maxUploadRate` 3000) instead of 30 to 160 kB/s. An existing `config.json` is left as it is.
 
 ## [0.5.4] - 2026-12-19
 

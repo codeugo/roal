@@ -35,8 +35,8 @@ impl Config {
     /// The default configuration, emulating the newest bundled qBittorrent profile.
     pub fn default_with_client(client: impl Into<String>) -> Self {
         Self {
-            min_upload_rate: 3000,
-            max_upload_rate: 6000,
+            min_upload_rate: 1000,
+            max_upload_rate: 3000,
             simultaneous_seed: 5,
             client: client.into(),
             keep_torrent_with_zero_leechers: true,
@@ -146,8 +146,8 @@ mod tests {
         assert_eq!(
             json,
             serde_json::json!({
-                "minUploadRate": 3000,
-                "maxUploadRate": 6000,
+                "minUploadRate": 1000,
+                "maxUploadRate": 3000,
                 "simultaneousSeed": 5,
                 "client": "qbittorrent-5.0.0.client",
                 "keepTorrentWithZeroLeechers": true,
@@ -220,7 +220,7 @@ mod tests {
         let raw: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(raw["legacyKey"], "keep me");
-        assert_eq!(raw["minUploadRate"], 3000);
+        assert_eq!(raw["minUploadRate"], 1000);
         assert_eq!(Config::load(&path).unwrap(), c);
     }
 }
