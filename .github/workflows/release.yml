@@ -252,7 +252,7 @@ jobs:
           done
           ls -l dist
 
-      - uses: cargo-bins/cargo-binstall@v1.30.0
+      - uses: cargo-bins/cargo-binstall@v1.31.0
       - name: Install the packaging tools
         run: |
           cargo binstall --no-confirm --locked "cargo-packager@${CARGO_PACKAGER_VERSION}"
